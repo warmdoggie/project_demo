@@ -1,4 +1,4 @@
-const { suggestCopiesWithConfig, validateCopySuggestions } = require("../agents/openaiCompatiblePromptCopyAgent");
+const { suggestCopies, suggestCopiesWithConfig, validateCopySuggestions } = require("../agents/openaiCompatiblePromptCopyAgent");
 const mockCopyAgent = require("../agents/mockPromptCopyAgent");
 
 function expect(condition, message) {
@@ -53,6 +53,36 @@ async function main() {
   expect(result.meta.resolvedModel === "qwen-copy-resolved", "Copy model provenance is retained");
   expect(result.meta.provider === "apimart", "Copy metadata retains the configured provider");
   expect(result.meta.contractVersion === "copy_suggestions.v1" && result.meta.attempts.length === 1, "Copy result retains contract provenance");
+
+  const originalFetch = global.fetch;
+  const originalEnv = Object.fromEntries([
+    "COPY_AGENT_PROVIDER", "COPY_AGENT_MODEL", "PROMPT_AGENT_MAX_TOKENS",
+    "PROMPT_PROVIDER_APIMART_BASE_URL", "PROMPT_PROVIDER_APIMART_API_KEY", "PROMPT_PROVIDER_APIMART_PROXY_URL"
+  ].map((key) => [key, process.env[key]]));
+  let runtimeRequest;
+  try {
+    process.env.COPY_AGENT_PROVIDER = "apimart";
+    process.env.COPY_AGENT_MODEL = "qwen3.7-plus";
+    process.env.PROMPT_AGENT_MAX_TOKENS = "4000";
+    process.env.PROMPT_PROVIDER_APIMART_BASE_URL = "https://example.com/v1";
+    process.env.PROMPT_PROVIDER_APIMART_API_KEY = "secret";
+    process.env.PROMPT_PROVIDER_APIMART_PROXY_URL = "";
+    global.fetch = async (url, options) => {
+      runtimeRequest = JSON.parse(options.body);
+      return {
+        ok: true, status: 200, headers: { get: () => null },
+        json: async () => ({ model: "qwen-copy-resolved", choices: [{ finish_reason: "stop", message: { content: JSON.stringify({ items: result.items }) } }] })
+      };
+    };
+    await suggestCopies({ claims, slots });
+  } finally {
+    global.fetch = originalFetch;
+    for (const [key, value] of Object.entries(originalEnv)) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+  }
+  expect(runtimeRequest.max_tokens === 4000, "Copy runtime forwards the configured prompt token limit");
 
   const validItems = result.items;
   const repairBodies = [];
@@ -111,7 +141,7 @@ async function main() {
     { claimId: "claim_002", copyId: "copy_claim_002_01", text: "CLEAR BOTTLE DESIGN" }
   ] }, claims)), "VALIDATION_ERROR", "Unfounded digits and comparison are rejected");
 
-  console.log(JSON.stringify({ ok: true, cases: 19 }, null, 2));
+  console.log(JSON.stringify({ ok: true, cases: 20 }, null, 2));
 }
 
 main().catch((error) => {

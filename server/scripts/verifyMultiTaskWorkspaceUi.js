@@ -815,6 +815,26 @@ assert(html.indexOf('<script src="workspaceResultReadStore.js"></script>') < htm
 assert(app.includes("intervalMs: 3000"));
 assert(app.includes("disposeGenerationWorkspace"));
 assert(require("../../workspaceTaskList").STATUS_LABELS.partial_completed === "部分完成");
+assert.equal(
+  require("../../workspaceTaskList").taskStatusCopy({ workflowType: "single", state: "generating", progress: 0, activeStage: "polling" }),
+  "已提交 APIMart，正在生成",
+  "Single-image sidebar tasks show their real provider stage instead of 0%"
+);
+assert.equal(
+  require("../../workspaceTaskList").taskStatusCopy({ workflowType: "single", state: "generating", progress: 0, activeStage: "waiting_recovery" }),
+  "APIMart 查询中断，正在恢复",
+  "Single-image sidebar tasks expose interrupted polling recovery"
+);
+assert.equal(
+  require("../../workspaceTaskList").taskStatusCopy({ workflowType: "single", state: "generating", progress: 0, activeStage: "saving" }),
+  "正在保存图片",
+  "Single-image sidebar tasks expose the saving stage"
+);
+assert.equal(
+  require("../../workspaceTaskList").taskStatusCopy({ workflowType: "single", state: "generating", progress: 0, activeStage: "verifying" }),
+  "正在完成图片",
+  "Legacy single-image tasks do not advertise the paused fidelity stage"
+);
 const promptWorkspace = fs.readFileSync(path.join(projectRoot, "promptOptimizationWorkspace.js"), "utf8");
 assert(promptWorkspace.includes("createPromptOptimizationWorkspaceState"));
 assert(promptWorkspace.includes("captureDraft"));
@@ -1352,6 +1372,16 @@ async function verifyDeleteDialogPendingFeedback() {
         removal.resolve();
         await flushDeleteHandler();
         assert.equal(dom.dialog.closeCount(), 1);
+        if (source === "server-task") {
+          dom.openDelete({
+            dataset: { workspaceSource: "server-task", workspaceId: "task_next", workflowType: "single" },
+            children: [{ children: [{ textContent: "Next task" }] }]
+          });
+          assert.equal(dom.dialog.controls.confirm.disabled, false,
+            "Reopening the shared dialog after a server removal must enable confirmation");
+          assert.equal(dom.dialog.controls.cancel.disabled, false,
+            "Reopening the shared dialog after a server removal must enable cancellation");
+        }
       }
     } finally {
       controller.dispose();
@@ -1793,6 +1823,61 @@ async function verifyClickMarksOnlyTheRenderedMarker() {
   }
 }
 
+async function verifyTaskClickShowsActivatingThenActiveState() {
+  const originalDocument = global.document;
+  const dom = fakeTaskListDom();
+  global.document = dom.document;
+  const activation = deferred();
+  let activeRef = { source: "server-task", id: "task_other", workflowType: "sku_image" };
+  const task = {
+    id: "task_visual_feedback", title: "Visual feedback task", workflowType: "sku_image",
+    state: "generating", updatedAt: "2026-08-20T03:00:00.000Z"
+  };
+  const previousTask = {
+    id: "task_other", title: "Previously active task", workflowType: "sku_image",
+    state: "generating", updatedAt: "2026-08-20T02:59:00.000Z"
+  };
+  const controller = mountWorkspaceTaskList({
+    root: dom.root,
+    userId: "user_a",
+    draftStore: { list: async () => [] },
+    fetchSummaries: async () => ({ tasks: [task, previousTask] }),
+    resultReadStore: { list: async () => [], markSeen: async () => {} },
+    coordinator: {
+      activate: async (workspaceRef) => {
+        await activation.promise;
+        activeRef = workspaceRef;
+        return { task };
+      }
+    },
+    getActiveWorkspaceRef: () => activeRef,
+    intervalMs: 60_000
+  });
+  try {
+    controller.start();
+    await controller.refresh();
+    assert.match(dom.rendered()[1].className, /is-active/, "The previously opened task starts selected");
+    const opening = dom.click(dom.rendered()[0]);
+    const [activatingEntry, previousEntry] = dom.rendered();
+    assert.match(activatingEntry.className, /is-activating/, "A clicked task acknowledges activation before its detail loads");
+    assert.match(activatingEntry.className, /is-active/, "The clicked task becomes the sole visual selection immediately");
+    assert.equal(activatingEntry.children[0]["aria-busy"], "true");
+    assert.equal(activatingEntry.children[0]["aria-current"], "true");
+    assert.doesNotMatch(previousEntry.className, /is-active/, "The previous task loses its selected border immediately");
+    assert.equal(previousEntry.children[0]["aria-current"], undefined);
+
+    activation.resolve();
+    await opening;
+    const activeEntry = dom.rendered()[0];
+    assert.match(activeEntry.className, /is-active/, "The opened task remains visibly selected");
+    assert.doesNotMatch(activeEntry.className, /is-activating/);
+    assert.equal(activeEntry.children[0]["aria-current"], "true");
+  } finally {
+    controller.dispose();
+    global.document = originalDocument;
+  }
+}
+
 async function verifyCapturedPromotionHandleStaysInOriginSession() {
   let activeRef = { source: "local-draft", id: "draft_a", workflowType: "suite" };
   let currentUser = { id: "user_a" };
@@ -1907,11 +1992,12 @@ function verifyLatestSessionEpochRejectsStaleInitializer() {
   await verifyUnreadClearsOnlyAfterSuccessfulOpen();
   await verifyActiveRefreshDoesNotConsumeNewerResult();
   await verifyClickMarksOnlyTheRenderedMarker();
+  await verifyTaskClickShowsActivatingThenActiveState();
   await verifyCapturedPromotionHandleStaysInOriginSession();
   await verifyCapturedDraftHandleNeverMutatesNewSession();
   verifyLatestSessionEpochRejectsStaleInitializer();
 })()
-  .then(() => process.stdout.write(`${JSON.stringify({ ok: true, cases: 156 })}\n`))
+  .then(() => process.stdout.write(`${JSON.stringify({ ok: true, cases: 158 })}\n`))
   .catch((error) => {
     process.stderr.write(`${error.stack || error.message}\n`);
     process.exitCode = 1;

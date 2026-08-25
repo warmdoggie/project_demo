@@ -23,6 +23,12 @@
     return `已完成 ${completed}/${requested} · ${Number(job?.progress || 0)}%`;
   }
 
+  function singleJobProgressCopy(job) {
+    const slot = (job?.slots || []).find((candidate) => !TERMINAL.has(candidate?.status));
+    if (slot?.status === "verifying") return "正在完成图片";
+    return slot ? slotStatusCopy(slot) : jobProgressCopy(job);
+  }
+
   function slotStatusCopy(slot = {}) {
     const labels = {
       queued: "等待生成",
@@ -153,6 +159,7 @@
     fidelityAcceptedForVersion,
     hasGeneratedVersion,
     jobProgressCopy,
+    singleJobProgressCopy,
     latestVersionsBySlot,
     isTaskSummaryTerminal,
     versionForSlot,

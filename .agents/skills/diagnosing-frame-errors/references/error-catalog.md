@@ -30,7 +30,65 @@ Search by the visible message first, then by module, workflow, status code, or s
 - Confirmed: `2026-08-24`
 - Supersedes: None
 
+**Prompt analysis**
+
+## `INCOMPLETE_RESPONSE: Prompt copy response was incomplete` during Prompt analysis
+
+- Module: `server/agents/openaiCompatiblePromptCopyAgent.js`, `server/scripts/verifyPromptCopyAgent.js`
+- Trigger: Analyze a Prompt optimization plan whose copy stage must return enough structured output for several claims while `PROMPT_AGENT_MAX_TOKENS` is configured above the copy agent's local fallback.
+- Error signature: `POST /api/prompt-optimizations/:id/analyze` returns HTTP `503`, code `INCOMPLETE_RESPONSE`, message `Prompt copy response was incomplete`, and stage `copy_suggestions`; the Provider response has `finish_reason: length` and the stage records no contract attempts.
+- Misleading wrapper: The message suggests malformed or missing JSON, but the response is rejected before contract parsing because generation stopped at the output-token limit.
+- Root cause: The `suggestCopies()` runtime adapter forwarded the shared timeout but omitted `PROMPT_AGENT_MAX_TOKENS`; `suggestCopiesWithConfig()` therefore used its 1200-token fallback even though the runtime was configured for 4000 tokens.
+- Fix: Forward `process.env.PROMPT_AGENT_MAX_TOKENS` as `maxTokens` from the copy runtime adapter, matching the other Prompt agents.
+- Regression test: `server/scripts/verifyPromptCopyAgent.js` invokes the real runtime adapter with a stubbed Provider and asserts the configured 4000-token limit reaches `max_tokens`; the assertion failed before the repair and passed after it.
+- Verification: `npm.cmd run verify:prompt-copy-agent`; `npm.cmd run verify:prompt-agent-provider`; `npm.cmd run verify:prompt-optimization`; `npm.cmd run encoding:check`; `git diff --check`; live same-plan copy call returned 8 items with `finishReason: stop` in one attempt.
+- Evidence: Inspected working-tree evidence for execution `prompt_execution_1787549690348_c0a7468a40f6`, a live pre-fix reproduction returning `finishReason: length`, observed RED/GREEN verifier evidence, and a post-fix live same-input call on `2026-08-24`.
+- Confirmed: `2026-08-24`
+- Supersedes: None
+
+## `INCOMPLETE_RESPONSE: Prompt agent response was incomplete` during Prompt analysis
+
+- Module: `server/agents/openaiCompatibleTemuPromptAgent.js`, `server/scripts/verifyPromptAgentProvider.js`
+- Trigger: Analyze a Prompt optimization plan on the `legacy_v5` pipeline with APIMart `qwen3.7-plus` when the creative-planning stage needs more than the planner's initial output budget to return its structured JSON.
+- Error signature: `POST /api/prompt-optimizations/:id/analyze` returns HTTP `503`, code `INCOMPLETE_RESPONSE`, message `Prompt agent response was incomplete`, and stage `creative_planning`; the Provider response ends with `finish_reason: length` before Creative IR contract parsing starts.
+- Misleading wrapper: The message suggests malformed or missing JSON, but the planner is rejected immediately on truncation even though the response is otherwise a normal Provider completion.
+- Root cause: `requestCompletion()` in `openaiCompatibleTemuPromptAgent` treated every non-`stop` finish reason as terminal. For `qwen3.7-plus`, the planner's 4000-token output budget was insufficient for this plan, but the agent did not spend its existing transient retry budget on the recoverable `finish_reason: length` case.
+- Fix: Keep the existing transient retry loop, but retry only `finish_reason: length` responses with a doubled planner output budget on each retry (`4000 -> 8000` in the verified reproduction). Preserve exhausted truncation attempts in `promptAttempts` and keep `finishReason: length` on the terminal `INCOMPLETE_RESPONSE` when retries are exhausted.
+- Regression test: `server/scripts/verifyPromptAgentProvider.js` now forces a first planner response with `finish_reason: "length"` at `max_tokens=4000`, verifies RED with `Prompt agent response was incomplete`, then verifies GREEN by succeeding on the retry at `max_tokens=8000` and asserting only the planner output budget changed.
+- Verification: `npm.cmd run verify:prompt-agent-provider`; `npm.cmd run verify:prompt-optimization`; `npm.cmd run verify:prompt-golden-set`; `npm.cmd run encoding:check`; `git diff --check`; live same-plan planner reproduction for execution `prompt_execution_1787555971820_1d75917b4788` finished with `finishReason: stop` after 3 attempts.
+- Evidence: Inspected working-tree evidence for plan `prompt_plan_1787555780560_0dac69f3ab12`, observed RED/GREEN verifier output in `server/scripts/verifyPromptAgentProvider.js`, and a post-fix live same-input reproduction on `2026-08-24`.
+- Confirmed: `2026-08-24`
+- Supersedes: None
+
+## `VALIDATION_ERROR: usage_scene.props[0].name is not allowed` during suite Prompt generation
+
+- Module: `server/agents/creativeIrValidator.js`, `server/agents/openaiCompatibleTemuPromptAgent.js`, `server/scripts/verifyPromptAgentProvider.js`
+- Trigger: Generate a suite whose usage-scene planner selects a genuine contextual prop and returns its artist-facing name in Simplified Chinese, such as `修眉工具`.
+- Error signature: Creative planning fails with code `VALIDATION_ERROR`, issue type `invalid_value`, and field `usage_scene.props[0].name`; execution `prompt_execution_1787619014985_80e178c9a3e6` returned `修眉工具` at that field.
+- Misleading wrapper: The value appears to be an unsupported prop, but the slot skill permits contextual props and the compiler already supports Chinese artist-facing prop names.
+- Root cause: `creativeIrValidator` exposed and enforced a five-value `propName` enum containing only English pedestal and surface tokens, while the slot skill allowed `contextual` and `decorative` props. The planner contract therefore could not represent valid category-specific scene props.
+- Fix: Preserve the five registered English surface tokens for backward compatibility, but validate all other prop names as non-empty Simplified Chinese artist-facing text bounded to 120 characters; stop exposing `propName` as an enum in the planner context. Keep prop type, position, and count allowlists unchanged.
+- Regression test: `server/scripts/verifyPromptAgentProvider.js` validates a `usage_scene` Creative IR item containing `{ type: "contextual", name: "修眉工具", position: "foreground_left" }`; the verifier failed with the production error before the repair and passed afterward.
+- Verification: `npm.cmd run verify:prompt-agent-provider`; `npm.cmd run verify:prompt-compiler`; `npm.cmd run verify:prompt-optimization`; `npm.cmd run verify:prompt-suite-generation`; `npm.cmd run verify:prompt-golden-set`; `npm.cmd run encoding:check`; `git diff --check`
+- Evidence: Inspected execution `prompt_execution_1787619014985_80e178c9a3e6`, reproduced the exact validator failure locally, and observed RED/GREEN verifier evidence in the working tree on `2026-08-25`.
+- Confirmed: `2026-08-25`
+- Supersedes: None
+
 **Workspace lifecycle**
+
+## 删除一次侧栏任务后，后续“删除草稿”或“暂停并移除”弹窗的两个按钮都点不动
+
+- Module: `workspaceTaskList.js`, `server/scripts/verifyMultiTaskWorkspaceUi.js`
+- Trigger: 从侧栏确认暂停并移除一个服务端任务，随后对任意草稿或服务端任务再次打开删除确认弹窗。
+- Error signature: 第二次弹窗正常显示，按钮文案也正确，但取消和确认按钮都保留 `disabled === true`，点击无响应；刷新页面可暂时恢复。
+- Misleading wrapper: 两类弹窗文案不同，看起来像草稿删除和服务端任务移除分别失效，实际共用同一个弹窗和按钮节点。
+- Root cause: 服务端任务确认移除时同时禁用两个按钮并立即关闭弹窗，同时把 `pendingDelete` 清空；`finally` 因而不会重新启用按钮，而 `showDelete()` 再次打开共享弹窗时只更新文案，没有重置残留的禁用状态。
+- Fix: 在 `showDelete()` 这个弹窗状态生产位置，每次展示前显式启用确认和取消按钮。
+- Regression test: `verifyDeleteDialogPendingFeedback` 在 `server/scripts/verifyMultiTaskWorkspaceUi.js` 中走完服务端任务移除成功路径，再次打开共享弹窗并断言两个按钮均可用；修复前断言失败，修复后通过。
+- Verification: `npm.cmd run verify:multi-task-workspace-ui`; `npm.cmd run verify:sidebar-task-visual`; `npm.cmd run verify:sidebar-scroll-layout`; `npm.cmd run verify:workspace-coordinator`; `npm.cmd run encoding:check`; `git diff --check`
+- Evidence: Observed RED/GREEN verifier evidence in the working tree on `2026-08-24`; final verification repeated on `2026-08-25`.
+- Confirmed: `2026-08-25`
+- Supersedes: None
 
 ## 管理员打开其他用户的套图任务后，删除图位无响应且 `智能生成套图 Prompt` 不可用
 

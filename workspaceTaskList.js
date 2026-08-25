@@ -13,6 +13,22 @@
   };
   const GROUPED_WORKFLOWS = Object.freeze(["suite", "single", "sku_image", "precision"]);
   const DEFAULT_TITLES = { suite: "未命名套图", single: "未命名单图", sku_image: "未命名 SKU 图", precision: "未命名精修" };
+  const SINGLE_STAGE_LABELS = {
+    running: "生成中",
+    submitting: "正在提交 APIMart",
+    polling: "已提交 APIMart，正在生成",
+    waiting_recovery: "APIMart 查询中断，正在恢复",
+    saving: "正在保存图片",
+    verifying: "正在完成图片"
+  };
+
+  function taskStatusCopy(entry) {
+    if (entry.workflowType === "single" && ["generating", "partial_completed"].includes(entry.state) && entry.activeStage) {
+      return SINGLE_STAGE_LABELS[entry.activeStage] || `${STATUS_LABELS[entry.state]} ${entry.progress}%`;
+    }
+    return ["generating", "partial_completed"].includes(entry.state)
+      ? `${STATUS_LABELS[entry.state]} ${entry.progress}%` : (STATUS_LABELS[entry.state] || entry.state);
+  }
 
   function mergeWorkspaceEntries({ drafts = [], tasks = [], unreadTaskIds = new Set() }) {
     const localEntries = drafts.map((draft) => ({
@@ -24,7 +40,8 @@
       id: task.id, source: "server-task", title: task.title || DEFAULT_TITLES[task.workflowType],
       workflowType: task.workflowType, ownerUserId: task.ownerUserId, updatedAt: task.updatedAt,
       resultUpdatedAt: task.resultUpdatedAt,
-      state: task.state, progress: Number(task.progress || 0), unread: unreadTaskIds.has(task.id)
+      state: task.state, progress: Number(task.progress || 0), activeStage: task.activeStage,
+      unread: unreadTaskIds.has(task.id)
     }));
     return [...localEntries, ...serverEntries]
       .sort((a, b) => String(b.updatedAt || "").localeCompare(String(a.updatedAt || "")));
@@ -122,12 +139,17 @@
     let pendingDelete = null;
     let deleteRequestVersion = 0;
     const pendingServerRemovals = new Set();
+    let activatingKey = null;
     let timer = null;
     let disposed = false;
 
     function renderEntry(entry) {
       const article = document.createElement("article");
-      article.className = "generation-task-entry";
+      const entryKey = `${entry.source}:${entry.id}`;
+      const activeRef = getActiveWorkspaceRef();
+      const isActivating = activatingKey === entryKey;
+      const isActive = isActivating || (!activatingKey && activeRef?.source === entry.source && activeRef.id === entry.id);
+      article.className = `generation-task-entry${isActive ? " is-active" : ""}${isActivating ? " is-activating" : ""}`;
       article.dataset.workspaceSource = entry.source;
       article.dataset.workspaceId = entry.id;
       article.dataset.workflowType = entry.workflowType;
@@ -137,11 +159,12 @@
       open.type = "button";
       open.className = "generation-task-entry-copy";
       open.dataset.openWorkspace = "";
+      if (isActive) open.setAttribute("aria-current", "true");
+      if (isActivating) open.setAttribute("aria-busy", "true");
       const title = document.createElement("strong");
       title.textContent = entry.title;
       const status = document.createElement("small");
-      status.textContent = ["generating", "partial_completed"].includes(entry.state)
-        ? `${STATUS_LABELS[entry.state]} ${entry.progress}%` : (STATUS_LABELS[entry.state] || entry.state);
+      status.textContent = taskStatusCopy(entry);
       open.append(title, status);
       if (entry.unread) {
         const unread = document.createElement("i");
@@ -247,7 +270,11 @@
       dialog.querySelector("[data-task-delete-message]").textContent = isDraft
         ? "此草稿尚未提交，不包含生成图片。"
         : "未开始的图片将取消；正在生成的图片可能继续完成并保留到保存历史。";
-      dialog.querySelector("[data-confirm-task-delete]").textContent = isDraft ? "删除草稿" : "暂停并移除";
+      const confirm = dialog.querySelector("[data-confirm-task-delete]");
+      const cancel = dialog.querySelector("[data-cancel-task-delete]");
+      confirm.textContent = isDraft ? "删除草稿" : "暂停并移除";
+      confirm.disabled = false;
+      cancel.disabled = false;
       dialog.querySelector("[data-task-delete-feedback]").textContent = "";
       if (!dialog.open) dialog.showModal();
     }
@@ -367,10 +394,19 @@
           id: entry.dataset.workspaceId,
           workflowType: entry.dataset.workflowType
         };
+        const activationKey = `${workspaceRef.source}:${workspaceRef.id}`;
+        activatingKey = activationKey;
+        render(lastGroups);
+        const finishActivation = () => {
+          if (activatingKey !== activationKey) return;
+          activatingKey = null;
+          render(lastGroups);
+        };
         let workspace;
         try {
           workspace = await coordinator.activate(workspaceRef);
         } catch (error) {
+          finishActivation();
           try {
             await onActivationError(error, workspaceRef);
           } catch {
@@ -379,6 +415,7 @@
           return;
         }
         if (!workspace) {
+          finishActivation();
           try {
             await onActivationError(new Error(`Workspace ${entry.dataset.workspaceId} could not be activated`), workspaceRef);
           } catch {
@@ -386,6 +423,7 @@
           }
           return;
         }
+        finishActivation();
         if (entry.dataset.workspaceSource !== "server-task") return;
         if (clickedResultMarker) {
           try {
@@ -425,6 +463,7 @@
     groupWorkspaceEntries,
     mergeWorkspaceEntries,
     mountWorkspaceTaskList,
+    taskStatusCopy,
     taskHasUnreadResult,
     visibleGroupEntries,
     STATUS_LABELS

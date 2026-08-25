@@ -419,6 +419,8 @@ async function planSlotsWithConfig(input, config = {}) {
     let data;
     let providerRequestId;
     let startedAt;
+    let lastFinishReason;
+    let outputTokenLimit = Number(config.maxTokens ?? process.env.PROMPT_AGENT_MAX_TOKENS ?? 4000);
     for (let attemptNumber = 1; attemptNumber <= maxAttempts; attemptNumber += 1) {
       startedAt = Date.now();
       let response;
@@ -432,7 +434,7 @@ async function planSlotsWithConfig(input, config = {}) {
             model: config.model,
             stream: false,
             temperature: Number(config.temperature ?? process.env.PROMPT_AGENT_TEMPERATURE ?? 0.3),
-            max_tokens: Number(config.maxTokens ?? process.env.PROMPT_AGENT_MAX_TOKENS ?? 4000),
+            max_tokens: outputTokenLimit,
             response_format: { type: "json_object" },
             messages
           }),
@@ -457,13 +459,26 @@ async function planSlotsWithConfig(input, config = {}) {
       }
       data = payload?.data && typeof payload.data === "object" && !Array.isArray(payload.data) ? payload.data : payload;
       choice = data?.choices?.[0];
-      if (choice) break;
+      lastFinishReason = choice?.finish_reason || null;
+      if (choice && choice.finish_reason !== "length") break;
 
       failedAttempts.push(failedProviderAttempt(attemptNumber, payload, providerRequestId, Date.now() - startedAt));
       if (attemptNumber < maxAttempts) {
+        if (choice?.finish_reason === "length") outputTokenLimit *= 2;
+        choice = undefined;
         const delayMs = Number(config.retryDelayMs ?? process.env.PROMPT_AGENT_RETRY_DELAY_MS ?? 500);
         await (config.sleep || sleep)(Number.isFinite(delayMs) ? Math.max(0, delayMs) : 500);
       }
+    }
+    if (lastFinishReason === "length" && (!choice || choice.finish_reason === "length")) {
+      const error = providerError("Prompt agent response was incomplete", {
+        provider, model: config.model, code: "INCOMPLETE_RESPONSE", failureCategory: "INCOMPLETE_RESPONSE",
+        finishReason: "length", providerRequestId,
+        providerLatencyMs: failedAttempts.reduce((total, attempt) => total + (attempt.providerLatencyMs || 0), 0),
+        promptAttempts: failedAttempts
+      });
+      error.rawResponse = failedAttempts.at(-1)?.responsePreview || "";
+      throw error;
     }
     if (!choice) {
       const error = providerError("Prompt agent returned no completion choice after retry", {

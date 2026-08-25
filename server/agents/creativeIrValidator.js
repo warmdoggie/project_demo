@@ -14,6 +14,7 @@ const ENUMS = Object.freeze({
   backgroundType: ["studio_gradient", "studio_solid", "lifestyle", "contextual", "split", "infographic", "transparent", "white", "texture"],
   alignment: ["left", "center", "right"]
 });
+const REGISTERED_PROP_NAMES = Object.freeze(["soft acrylic pedestal", "acrylic pedestal", "mirror pedestal", "stone surface", "fabric surface"]);
 const TOKEN_ENUMS = Object.freeze({
   depthLayer: ["foreground_product", "foreground_prop", "midground_product", "midground_prop", "background_graphics", "background_environment"],
   keyLight: ["softbox_left", "softbox_right", "soft_top", "window_left", "window_right", "frontal_soft"],
@@ -22,7 +23,6 @@ const TOKEN_ENUMS = Object.freeze({
   palette: ["brand_primary", "brand_secondary", "soft_white", "pure_white", "neutral_gray", "warm_neutral", "cool_neutral", "black"],
   texture: ["clean", "matte", "glossy", "paper", "stone", "fabric", "subtle_grain"],
   environment: ["studio", "tabletop", "vanity", "bathroom", "interior", "outdoor"],
-  propName: ["soft acrylic pedestal", "acrylic pedestal", "mirror pedestal", "stone surface", "fabric surface"],
   propPosition: ["bottom_center", "bottom_left", "bottom_right", "foreground_left", "foreground_right", "background_left", "background_right"],
   grouping: ["single", "paired", "compact", "series"],
   occlusion: ["none", "partial"],
@@ -71,6 +71,13 @@ function text(value, field, maxLength = 500, nullable = false) {
 function enumValue(value, allowed, field) {
   if (!allowed.includes(value)) fail(`${field} is not allowed`, { field, value, allowed });
   return value;
+}
+
+function propName(value, field, languageContext) {
+  const normalized = text(value, field, 120);
+  return REGISTERED_PROP_NAMES.includes(normalized)
+    ? normalized
+    : assertGeneratedChinese(normalized, field, languageContext);
 }
 
 function number(value, field, min, max, integer = false) {
@@ -357,7 +364,7 @@ function validateCreativeItem(item, slot, factRegistry, context = {}) {
     object(prop, `${slot.id}.props[${index}]`);
     exactKeys(prop, ["type", "name", "position"], `${slot.id}.props[${index}]`);
     enumValue(prop.type, skill.propRules.allowedTypes, `${slot.id}.props[${index}].type`);
-    enumValue(prop.name, TOKEN_ENUMS.propName, `${slot.id}.props[${index}].name`);
+    propName(prop.name, `${slot.id}.props[${index}].name`, languageContext);
     enumValue(prop.position, TOKEN_ENUMS.propPosition, `${slot.id}.props[${index}].position`);
   }
   return JSON.parse(JSON.stringify(item));

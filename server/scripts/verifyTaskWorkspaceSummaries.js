@@ -27,9 +27,10 @@ assert.equal(completedSummary.resultUpdatedAt, "2026-08-12T01:03:00.000Z");
 
 const runningSummary = projectTaskWorkspaceSummary({
   task: { id: "task_running", status: "generating", updatedAt: "2026-08-12T02:00:00.000Z" },
-  jobs: [{ id: "job_running", status: "running", updatedAt: "2026-08-12T02:01:00.000Z" }]
+  jobs: [{ id: "job_running", status: "running", updatedAt: "2026-08-12T02:01:00.000Z", slots: [{ status: "polling", upstreamTaskId: "apimart_single_1" }] }]
 });
 assert.equal(runningSummary.resultUpdatedAt, null);
+assert.equal(runningSummary.activeStage, "polling", "A running workspace summary retains its current provider stage");
 
 const revisionSummary = projectTaskWorkspaceSummary({
   task: { id: "task_revision", status: "generating", updatedAt: "2026-08-12T04:00:00.000Z" },

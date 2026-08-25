@@ -149,6 +149,19 @@ html[data-theme="day"] {
 .generation-task-entry[data-state="generating"] {
   border-color: color-mix(in srgb, var(--accent) 28%, transparent);
 }
+.generation-task-entry.is-active,
+.generation-task-entry.is-activating {
+  border-color: color-mix(in srgb, var(--accent) 76%, transparent);
+  background: color-mix(in srgb, var(--accent) 13%, var(--surface-raised));
+  box-shadow: inset 4px 0 0 var(--accent), 0 7px 18px color-mix(in srgb, var(--accent) 18%, transparent);
+}
+.generation-task-entry.is-active strong {
+  color: var(--accent);
+  font-weight: 650;
+}
+.generation-task-entry.is-activating .generation-task-entry-copy {
+  cursor: progress;
+}
 .generation-task-entry[data-state="failed"],
 .generation-task-entry[data-state="partial_failed"] {
   border-color: color-mix(in srgb, var(--danger) 30%, transparent);
@@ -8146,6 +8159,12 @@ html[data-theme="day"] .generation-task-entry[data-state="generating"] {
   border-color: color-mix(in srgb, var(--accent) 28%, transparent);
 }
 
+html[data-theme="day"] :is(.generation-task-entry.is-active, .generation-task-entry.is-activating) {
+  border-color: color-mix(in srgb, var(--accent) 76%, transparent);
+  background: color-mix(in srgb, var(--accent) 13%, white);
+  box-shadow: inset 4px 0 0 var(--accent), 0 7px 18px color-mix(in srgb, var(--accent) 18%, transparent);
+}
+
 html[data-theme="day"] :is(.generation-task-entry[data-state="failed"], .generation-task-entry[data-state="partial_failed"]) {
   border-color: color-mix(in srgb, var(--danger) 30%, transparent);
 }
@@ -8157,6 +8176,12 @@ html[data-theme="dark"] .generation-task-entry {
 
 html[data-theme="dark"] .generation-task-entry[data-state="generating"] {
   border-color: color-mix(in srgb, var(--accent) 28%, transparent);
+}
+
+html[data-theme="dark"] :is(.generation-task-entry.is-active, .generation-task-entry.is-activating) {
+  border-color: color-mix(in srgb, var(--accent) 76%, transparent);
+  background: color-mix(in srgb, var(--accent) 18%, rgba(30, 30, 35, .9));
+  box-shadow: inset 4px 0 0 var(--accent), 0 7px 18px color-mix(in srgb, var(--accent) 22%, transparent);
 }
 
 html[data-theme="dark"] :is(.generation-task-entry[data-state="failed"], .generation-task-entry[data-state="partial_failed"]) {

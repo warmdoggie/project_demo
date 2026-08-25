@@ -63,6 +63,8 @@
   function createController(options = {}) {
     const request = options.request;
     const pollJob = options.pollJob;
+    const onTaskCreated = options.onTaskCreated || (() => {});
+    const onSubmissionAccepted = options.onSubmissionAccepted || (() => {});
     const createFormData = options.createFormData || (() => new FormData());
     const getModelConfig = options.getModelConfig || (() => (
       options.imageModelSelection?.resolveModelConfig(globalThis.document?.querySelector("#skuImageModelSelect"))
@@ -86,6 +88,13 @@
     let uploadRun = 0;
     let groupRun = 0;
     const listeners = new Set();
+    const notify = (listener, value) => {
+      try {
+        Promise.resolve(listener(value)).catch(() => {});
+      } catch {
+        // Sidebar synchronization is secondary to the owning SKU submission.
+      }
+    };
     const snapshot = () => structuredClone(state);
     const update = (patch) => {
       state = { ...state, ...patch };
@@ -227,7 +236,7 @@
     }
 
     async function ensureUploaded() {
-      if (state.taskId && state.assets.length) return true;
+      if (state.taskId && state.assets.length) return { taskId: state.taskId, assets: [...state.assets] };
       if (!files.length) throw new Error("请选择 1–2 张商品参考图");
       const revision = inputRevision;
       const run = ++uploadRun;
@@ -249,13 +258,13 @@
           method: "POST",
           body: { title, workflowType: "sku_image", imageTypes: ["sku"] }
         });
+        notify(onTaskCreated, created.task);
         const form = createFormData();
         uploadFiles.forEach((file) => form.append("files", file));
         form.append("type", "product_white_bg");
         const uploaded = await request(`/api/tasks/${created.task.id}/assets/upload`, { method: "POST", body: form });
-        if (!isCurrent()) return false;
-        update({ taskId: created.task.id, assets: uploaded.assets, phase: "ready", message: "" });
-        return true;
+        if (isCurrent()) update({ taskId: created.task.id, assets: uploaded.assets, phase: "ready", message: "" });
+        return { taskId: created.task.id, assets: uploaded.assets };
       } catch (error) {
         if (!isCurrent()) return false;
         update({
@@ -268,14 +277,23 @@
       }
     }
 
-    async function runKinds() {
-      if (!state.taskId || !state.assets.length) throw new Error("请选择商品参考图后重新生成");
-      if (!state.userPrompt.trim()) throw new Error("请填写 SKU 图生成要求");
-      const revision = inputRevision;
-      const taskId = state.taskId;
-      const run = ++groupRun;
-      const isCurrent = () => revision === inputRevision && taskId === state.taskId && run === groupRun;
-      update({
+    async function runKinds(options = {}) {
+      const submission = options.submission || {
+        taskId: state.taskId,
+        assets: [...state.assets],
+        facts: { ...state.facts },
+        userPrompt: state.userPrompt.trim(),
+        modelConfig: { ...getModelConfig(), size: "1:1", quality: "draft" },
+        idempotencyKey: globalThis.crypto?.randomUUID?.() || `${Date.now()}`
+      };
+      if (!submission.taskId || !submission.assets.length) throw new Error("请选择商品参考图后重新生成");
+      if (!submission.userPrompt) throw new Error("请填写 SKU 图生成要求");
+      const revision = options.projectionRevision ?? inputRevision;
+      const taskId = submission.taskId;
+      const ownsProjection = revision === inputRevision && taskId === state.taskId;
+      const run = ownsProjection ? ++groupRun : null;
+      const isCurrent = () => ownsProjection && revision === inputRevision && taskId === state.taskId && run === groupRun;
+      if (isCurrent()) update({
         phase: "submitting",
         message: "正在提交生成任务…",
         groups: { texture: { phase: "submitting", job: null, versions: [], assets: [], error: "" } }
@@ -285,12 +303,12 @@
         result = await request(`/api/sku-images/${taskId}/generations`, {
           method: "POST",
           body: {
-            facts: { ...state.facts },
-            assetIds: state.assets.map((asset) => asset.id),
+            facts: { ...submission.facts },
+            assetIds: submission.assets.map((asset) => asset.id),
             kinds: ["texture"],
-            modelConfig: { ...getModelConfig(), size: "1:1", quality: "draft" },
-            userPrompt: state.userPrompt.trim(),
-            idempotencyKey: globalThis.crypto?.randomUUID?.() || `${Date.now()}`
+            modelConfig: { ...submission.modelConfig },
+            userPrompt: submission.userPrompt,
+            idempotencyKey: submission.idempotencyKey
           }
         });
       } catch (error) {
@@ -308,6 +326,8 @@
           groups: { texture: { ...state.groups.texture, phase: "generating", job: acceptedJob } }
         });
       }
+      notify(onSubmissionAccepted, result);
+      if (!isCurrent()) return result;
       await Promise.all(result.jobs.map(async ({ job }) => {
         try {
           const detail = await pollJob({
@@ -337,8 +357,16 @@
 
     async function generate() {
       if (!state.userPrompt.trim()) throw new Error("请填写 SKU 图生成要求");
-      if (!await ensureUploaded()) return;
-      return runKinds();
+      const projectionRevision = inputRevision;
+      const submission = {
+        facts: { ...state.facts },
+        userPrompt: state.userPrompt.trim(),
+        modelConfig: { ...getModelConfig(), size: "1:1", quality: "draft" },
+        idempotencyKey: globalThis.crypto?.randomUUID?.() || `${Date.now()}`
+      };
+      const uploaded = await ensureUploaded();
+      if (!uploaded) return;
+      return runKinds({ projectionRevision, submission: { ...submission, ...uploaded } });
     }
 
     function regenerate() {

@@ -37,6 +37,9 @@ function projectTaskWorkspaceSummary({ task, jobs = [], versions = [], owner }) 
   const latestJob = [...jobs].sort((a, b) => (
     String(a.createdAt) < String(b.createdAt) ? 1 : String(a.createdAt) > String(b.createdAt) ? -1 : 0
   ))[0];
+  const activeStage = (latestJob?.slots || []).find((slot) => (
+    ["running", "submitting", "polling", "waiting_recovery", "saving", "verifying"].includes(slot?.status)
+  ))?.status;
   const result = {
     id: task.id,
     title: task.title,
@@ -49,7 +52,8 @@ function projectTaskWorkspaceSummary({ task, jobs = [], versions = [], owner }) 
     completedCount: Number(latestJob?.completedCount || 0),
     requestedCount: Number(latestJob?.requestedCount || 0),
     failedCount: Number(latestJob?.failedCount || 0),
-    latestJobId: latestJob?.id
+    latestJobId: latestJob?.id,
+    ...(activeStage ? { activeStage } : {})
   };
   return owner === undefined ? result : { ...result, owner };
 }

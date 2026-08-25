@@ -200,7 +200,11 @@ async function suggestCopiesWithConfig(input, config) {
 
 function suggestCopies(input) {
   const config = assertPromptRoleReady("copy_agent");
-  return suggestCopiesWithConfig(input, { ...config, timeoutMs: process.env.PROMPT_AGENT_TIMEOUT_MS });
+  return suggestCopiesWithConfig(input, {
+    ...config,
+    timeoutMs: process.env.PROMPT_AGENT_TIMEOUT_MS,
+    maxTokens: process.env.PROMPT_AGENT_MAX_TOKENS
+  });
 }
 
 module.exports = { RISK_TERMS, SYSTEM_POLICY, suggestCopies, suggestCopiesWithConfig, validateCopySuggestions };

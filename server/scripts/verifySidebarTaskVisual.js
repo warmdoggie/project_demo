@@ -48,6 +48,10 @@ async function main() {
         <button class="generation-task-entry-copy"><strong>Failed task</strong><small>Failed</small></button>
         <button class="generation-task-delete" aria-label="Delete failed task"></button>
       </article>
+      <article class="generation-task-entry is-active" data-state="completed">
+        <button class="generation-task-entry-copy" aria-current="true"><strong>Active task</strong><small>Completed</small></button>
+        <button class="generation-task-delete" aria-label="Delete active task"></button>
+      </article>
       <button class="generation-task-all">查看全部 18 个任务</button>
       </section>
     </div>
@@ -78,11 +82,15 @@ async function main() {
       const all = style('.generation-task-all');
       const normalRow = style('.generation-task-entry[data-state="completed"]');
       const failedRow = style('.generation-task-entry[data-state="failed"]');
+      const activeRow = style('.generation-task-entry.is-active');
       const normalRowBackgroundColor = normalRow.backgroundColor;
       const normalRowBorderColor = normalRow.borderTopColor;
       const normalRowBoxShadow = normalRow.boxShadow;
       const generatingBorderDiffersFromNormal = row.borderTopColor !== normalRow.borderTopColor;
       const failedBorderDiffersFromNormal = failedRow.borderTopColor !== normalRow.borderTopColor;
+      const activeBackgroundDiffersFromNormal = activeRow.backgroundColor !== normalRow.backgroundColor;
+      const activeBorderDiffersFromNormal = activeRow.borderTopColor !== normalRow.borderTopColor;
+      const activeShadowDiffersFromNormal = activeRow.boxShadow !== normalRow.boxShadow;
       const fixture = document.querySelector('.fixture');
       const rowElement = document.querySelector('.generation-task-entry');
       const titleElement = document.querySelector('.generation-task-entry strong');
@@ -133,6 +141,9 @@ async function main() {
         normalRowBoxShadow,
         generatingBorderDiffersFromNormal,
         failedBorderDiffersFromNormal,
+        activeBackgroundDiffersFromNormal,
+        activeBorderDiffersFromNormal,
+        activeShadowDiffersFromNormal,
         fixtureOverflowX: fixture.scrollWidth > fixture.clientWidth,
         titleOverflows: titleElement.scrollWidth > titleElement.clientWidth,
         rowWithinFixture: rowElement.getBoundingClientRect().right <= fixture.getBoundingClientRect().right,
@@ -204,6 +215,9 @@ async function main() {
       normalRowBoxShadow: "rgba(59, 76, 108, 0.08) 0px 5px 14px 0px",
       generatingBorderDiffersFromNormal: true,
       failedBorderDiffersFromNormal: true,
+      activeBackgroundDiffersFromNormal: true,
+      activeBorderDiffersFromNormal: true,
+      activeShadowDiffersFromNormal: true,
       fixtureOverflowX: false,
       titleOverflows: true,
       rowWithinFixture: true,

@@ -197,6 +197,31 @@ expect(
   "Progress copy should use exact completed count"
 );
 expect(
+  lifecycle.singleJobProgressCopy({ requestedCount: 1, progress: 0, slots: [{ status: "submitting" }] })
+    === "正在向 APIMart 提交图片",
+  "A single-image job should expose its submitting stage instead of 0%"
+);
+expect(
+  lifecycle.singleJobProgressCopy({ requestedCount: 1, progress: 0, slots: [{ status: "polling", upstreamTaskId: "task_single_polling" }] })
+    === "任务已提交，正在等待 APIMart 生成结果",
+  "A single-image job should expose its accepted provider stage"
+);
+expect(
+  lifecycle.singleJobProgressCopy({ requestedCount: 1, progress: 0, slots: [{ status: "waiting_recovery", upstreamTaskId: "task_single_recovery" }] })
+    === "APIMart 任务已提交，网络暂时中断，正在恢复查询；不会重复提交",
+  "A single-image job should expose interrupted polling recovery"
+);
+expect(
+  lifecycle.singleJobProgressCopy({ requestedCount: 1, progress: 0, slots: [{ status: "saving", upstreamTaskId: "task_single_saving" }] })
+    === "正在保存图片",
+  "A single-image job should expose its saving stage"
+);
+expect(
+  lifecycle.singleJobProgressCopy({ requestedCount: 1, progress: 0, slots: [{ status: "verifying", upstreamTaskId: "task_legacy_verifying" }] })
+    === "正在完成图片",
+  "A single-image job must not advertise the paused fidelity stage"
+);
+expect(
   lifecycle.jobProgressCopy({ requestedCount: 6, completedCount: 5, failedCount: 1, progress: 100 }) === "成功 5/6 · 1 张失败",
   "Partial failure copy should not imply full success"
 );

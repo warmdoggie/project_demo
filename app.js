@@ -4365,7 +4365,7 @@ async function openTask(taskId, context = {}) {
         }
         setSingleOutputState(outputState);
         if (setSingleJobTerminalState(jobDetail)) return;
-        document.querySelector("#singleCanvasStatus").textContent = GenerationLifecycle.jobProgressCopy(jobDetail.job);
+        document.querySelector("#singleCanvasStatus").textContent = GenerationLifecycle.singleJobProgressCopy(jobDetail.job);
       }
     }).catch((error) => {
       if (singleOpenToken !== singleWorkspaceRuntime.openToken || context.signal?.aborted) return;
@@ -5624,7 +5624,7 @@ async function generateSingle() {
         }
         setSingleOutputState(outputState);
         if (setSingleJobTerminalState(detail)) return;
-        document.querySelector("#singleCanvasStatus").textContent = GenerationLifecycle.jobProgressCopy(detail.job);
+        document.querySelector("#singleCanvasStatus").textContent = GenerationLifecycle.singleJobProgressCopy(detail.job);
       }
     });
     singleSubmissionRegistry.set(clientSubmissionId, polling);
@@ -5742,7 +5742,7 @@ async function resumeTimedOutSingle() {
       }),
       onUpdate: (detail) => {
         singleWorkspaceRuntime.generation = { task, ...detail };
-        document.querySelector("#singleCanvasStatus").textContent = GenerationLifecycle.jobProgressCopy(detail.job);
+        document.querySelector("#singleCanvasStatus").textContent = GenerationLifecycle.singleJobProgressCopy(detail.job);
       }
     });
     if (!completed || !isCurrent()) return;
@@ -5826,7 +5826,7 @@ document.querySelector("#applySingleRevision").addEventListener("click", async (
       signal: singleWorkspaceRuntime.pollController.signal,
       onUpdate: ({ job }) => {
         if (workspaceToken !== singleWorkspaceRuntime.openToken) return;
-        document.querySelector("#singleCanvasStatus").textContent = GenerationLifecycle.jobProgressCopy(job);
+        document.querySelector("#singleCanvasStatus").textContent = GenerationLifecycle.singleJobProgressCopy(job);
       }
     });
     if (!detail || workspaceToken !== singleWorkspaceRuntime.openToken) return;
@@ -6213,7 +6213,13 @@ initAuthControls();
 initProductCardChooser();
 initProductLibrary();
 window.FramePromptOptimizationWorkspace?.mount({ request: apiRequest, imageModelSelection });
-window.FrameSkuImageWorkspace?.mount({ request: apiRequest, pollJob: GenerationLifecycle.pollJob, imageModelSelection });
+window.FrameSkuImageWorkspace?.mount({
+  request: apiRequest,
+  pollJob: GenerationLifecycle.pollJob,
+  imageModelSelection,
+  onTaskCreated: () => generationWorkspaceTaskList?.refresh?.(),
+  onSubmissionAccepted: () => generationWorkspaceTaskList?.refresh?.()
+});
 window.PrecisionWorkspace?.mount({ request: apiRequest, imageModelSelection });
 productStandardizationAvailability.initialize();
 

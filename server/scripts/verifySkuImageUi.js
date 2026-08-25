@@ -672,6 +672,110 @@ async function verifyUploadFailureRetainsInputsForRetry() {
   }
 }
 
+async function verifyResetDuringUploadStillSubmitsOwningTask() {
+  const upload = createDeferred();
+  const requests = [];
+  const accepted = [];
+  const controller = createController({
+    createFormData: () => new TestFormData(),
+    onSubmissionAccepted: (result) => accepted.push(result.jobs[0].job.id),
+    request: async (url, options = {}) => {
+      requests.push({ url, body: options.body });
+      if (url === "/api/tasks") return { task: { id: "task_background" } };
+      if (url === "/api/tasks/task_background/assets/upload") return upload.promise;
+      if (url === "/api/sku-images/task_background/generations") {
+        return { jobs: [{ kind: "texture", job: { id: "job_background" } }] };
+      }
+      throw new Error(`Unexpected background SKU request: ${url}`);
+    },
+    pollJob: async () => { throw new Error("A detached SKU submission must not poll through the new workspace"); }
+  });
+  controller.setFiles([{ name: "background.png" }]);
+  controller.setPrompt("Generate two background-safe SKU images.");
+
+  const generation = controller.generate();
+  await new Promise((resolve) => setImmediate(resolve));
+  controller.reset();
+  upload.resolve({ assets: [{ id: "asset_background" }] });
+  await generation;
+
+  assert.deepEqual(requests.map(({ url }) => url), [
+    "/api/tasks",
+    "/api/tasks/task_background/assets/upload",
+    "/api/sku-images/task_background/generations"
+  ]);
+  assert.equal(controller.getState().phase, "idle", "Detached submission cannot replace the new workspace projection");
+  assert.equal(controller.getState().taskId, null);
+  assert.deepEqual(accepted, ["job_background"]);
+}
+
+async function verifyTaskCreationNotifiesSidebarBeforeUploadFinishes() {
+  const upload = createDeferred();
+  const created = [];
+  const controller = createController({
+    createFormData: () => new TestFormData(),
+    onTaskCreated: (task) => created.push(task.id),
+    request: async (url) => {
+      if (url === "/api/tasks") return { task: { id: "task_visible_while_uploading" } };
+      if (url === "/api/tasks/task_visible_while_uploading/assets/upload") return upload.promise;
+      throw new Error(`Unexpected early-sidebar request: ${url}`);
+    },
+    pollJob: async () => { throw new Error("No poll expected while upload is pending"); }
+  });
+  controller.setFiles([{ name: "visible.png" }]);
+  controller.setPrompt("Show this task in the sidebar as soon as it exists.");
+
+  const generation = controller.generate();
+  await new Promise((resolve) => setImmediate(resolve));
+  try {
+    assert.deepEqual(created, ["task_visible_while_uploading"]);
+  } finally {
+    controller.reset();
+    upload.resolve({ assets: [{ id: "asset_visible" }] });
+    await generation;
+  }
+}
+
+async function verifyAcceptedSidebarRefreshDoesNotDelayGeneratingProjection() {
+  const sidebarRefresh = createDeferred();
+  const pollCompletion = createDeferred();
+  let acceptedNotifications = 0;
+  let pollStarted = false;
+  const controller = createController({
+    createFormData: () => new TestFormData(),
+    onSubmissionAccepted: () => {
+      acceptedNotifications += 1;
+      return sidebarRefresh.promise;
+    },
+    request: async (url) => {
+      if (url === "/api/tasks") return { task: { id: "task_nonblocking_sidebar" } };
+      if (url === "/api/tasks/task_nonblocking_sidebar/assets/upload") return { assets: [{ id: "asset_nonblocking_sidebar" }] };
+      if (url === "/api/sku-images/task_nonblocking_sidebar/generations") {
+        return { jobs: [{ kind: "texture", job: { id: "job_nonblocking_sidebar" } }] };
+      }
+      throw new Error(`Unexpected nonblocking-sidebar request: ${url}`);
+    },
+    pollJob: async () => {
+      pollStarted = true;
+      return pollCompletion.promise;
+    }
+  });
+  controller.setFiles([{ name: "nonblocking.png" }]);
+  controller.setPrompt("Keep generating while the sidebar refreshes.");
+
+  const generation = controller.generate();
+  await new Promise((resolve) => setImmediate(resolve));
+  try {
+    assert.equal(acceptedNotifications, 1);
+    assert.equal(controller.getState().phase, "generating");
+    assert.equal(pollStarted, true);
+  } finally {
+    sidebarRefresh.resolve();
+    pollCompletion.resolve(completedDetail("job_nonblocking_sidebar", "task_nonblocking_sidebar"));
+    await generation;
+  }
+}
+
 async function verifyGenerationCreationRetryReusesUpload() {
   const { controller, failures, requests } = createScenario();
   controller.setFiles([{ name: "generation.png" }]);
@@ -1516,6 +1620,9 @@ async function main() {
   await verifySubmittingGenerationTransition();
   await verifyOneClickTextureLifecycle();
   await verifyUploadFailureRetainsInputsForRetry();
+  await verifyResetDuringUploadStillSubmitsOwningTask();
+  await verifyTaskCreationNotifiesSidebarBeforeUploadFinishes();
+  await verifyAcceptedSidebarRefreshDoesNotDelayGeneratingProjection();
   await verifyGenerationCreationRetryReusesUpload();
   await verifyFileReplacementInvalidatesUpload();
   await verifyFileReplacementInvalidatesGeneration();
@@ -1536,7 +1643,7 @@ async function main() {
   await verifyMountedOneClickReadinessAndResults();
   verifyStaticUiContracts();
 
-  console.log(JSON.stringify({ ok: true, cases: 163 }, null, 2));
+  console.log(JSON.stringify({ ok: true, cases: 166 }, null, 2));
 }
 
 main().catch((error) => {

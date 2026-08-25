@@ -507,6 +507,44 @@ async function main() {
   expect(unresolvedItems[0].copy.factRefs[0] === "fact_invented_claim", "Unknown fact references remain visible to strict validation");
 
   const languageInput = input();
+  const contextualPropInput = input();
+  contextualPropInput.slots = [{
+    id: "usage_scene",
+    slotType: "usage_scene",
+    slotInstanceId: "suite_slot_03",
+    slotIndex: 3,
+    title: "使用场景",
+    description: "展示产品在真实场景中的使用方式"
+  }];
+  const contextualPropCreative = creativeItem({
+    slotId: "usage_scene",
+    slotType: "usage_scene",
+    slotInstanceId: "suite_slot_03",
+    slotIndex: 3,
+    strategyId: "temu.usage_scene.cosmetics.safe_commercial.apimart-gemini.v1",
+    composition: {
+      layoutType: "human_interaction",
+      productAnchor: "center_right",
+      productScalePercent: 35,
+      productRotationDegrees: 0,
+      productCount: 2,
+      negativeSpaceZone: "top_left",
+      depthLayers: ["foreground_product", "background_graphics"]
+    },
+    camera: {
+      shotType: "wide",
+      viewAngle: "top_down",
+      elevation: "eye_level",
+      lensStyle: "commercial_product",
+      depthOfField: "medium"
+    },
+    props: [{ type: "contextual", name: "修眉工具", position: "foreground_left" }]
+  });
+  const contextualPropResult = validateCreativeIr(
+    [contextualPropCreative], contextualPropInput.slots, contextualPropInput.factRegistry, {}
+  );
+  expect(contextualPropResult[0].props[0].name === "修眉工具",
+    "Usage-scene Creative IR accepts a bounded Simplified Chinese contextual prop name");
   const originalInput = exactOriginalInput();
   const originalAwareCreative = creativeItem({
     objective: "突出 FRAME 产品",
@@ -962,6 +1000,24 @@ async function main() {
     }
   });
   expect(emptyChoiceCalls === 2 && recoveredEmptyChoice.items.length === 1, "A transient HTTP 200 response without choices is retried once");
+
+  const truncatedBodies = [];
+  const recoveredTruncation = await planSlotsWithConfig(input(), {
+    baseUrl: "https://example.com/v1", apiKey: "secret", model: "qwen3.7-plus", maxTokens: 4000,
+    transientResponseAttempts: 2, retryDelayMs: 0,
+    fetchImpl: async (url, options) => {
+      truncatedBodies.push(JSON.parse(options.body));
+      if (truncatedBodies.length === 1) {
+        return response({ data: { choices: [{ message: { content: "{\"items\":[" }, finish_reason: "length" }] } });
+      }
+      return response({ data: { choices: [{ message: { content: JSON.stringify({ items: [creativeItem()] }) }, finish_reason: "stop" }] } });
+    }
+  });
+  expect(recoveredTruncation.items.length === 1, "A length-truncated planner response is retried once");
+  expect(
+    truncatedBodies.map((body) => body.max_tokens).join(",") === "4000,8000",
+    "The truncation retry doubles only the planner output budget"
+  );
 
   let exhaustedChoiceCalls = 0;
   const exhaustedChoiceError = await expectReject(() => planSlotsWithConfig(input(), {
