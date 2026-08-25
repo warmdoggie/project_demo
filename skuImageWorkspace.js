@@ -283,7 +283,7 @@
         assets: [...state.assets],
         facts: { ...state.facts },
         userPrompt: state.userPrompt.trim(),
-        modelConfig: { ...getModelConfig(), size: "1:1", quality: "draft" },
+        modelConfig: { ...getModelConfig(), size: "1:1", quality: "high" },
         idempotencyKey: globalThis.crypto?.randomUUID?.() || `${Date.now()}`
       };
       if (!submission.taskId || !submission.assets.length) throw new Error("请选择商品参考图后重新生成");
@@ -361,7 +361,7 @@
       const submission = {
         facts: { ...state.facts },
         userPrompt: state.userPrompt.trim(),
-        modelConfig: { ...getModelConfig(), size: "1:1", quality: "draft" },
+        modelConfig: { ...getModelConfig(), size: "1:1", quality: "high" },
         idempotencyKey: globalThis.crypto?.randomUUID?.() || `${Date.now()}`
       };
       const uploaded = await ensureUploaded();

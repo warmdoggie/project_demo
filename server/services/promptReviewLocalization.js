@@ -55,6 +55,25 @@ function isGeneratedChinese(value, options = {}) {
   return HAN.test(normalized) && !LATIN_WORD.test(scrubAllowedOriginals(normalized, options));
 }
 
+function localizeRegisteredReviewTokens(value, registeredTokens = []) {
+  let localized = String(value || "");
+  [...new Set([
+    ...Object.keys(REVIEW_LABELS).filter((token) => token.includes("_")),
+    ...registeredTokens
+  ])]
+    .map((token) => String(token || "").trim())
+    .filter((token) => token && REVIEW_LABELS[token])
+    .sort((left, right) => right.length - left.length)
+    .forEach((token) => {
+      const escaped = token.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+      localized = localized.replace(
+        new RegExp(`(^|[^A-Za-z0-9_])${escaped}(?=$|[^A-Za-z0-9_])`, "g"),
+        (match, prefix) => `${prefix}${REVIEW_LABELS[token]}`
+      );
+    });
+  return localized;
+}
+
 function assertGeneratedChinese(value, field, options = {}) {
   const normalized = String(value || "").trim();
   if (isGeneratedChinese(normalized, options)) return normalized;
@@ -103,4 +122,4 @@ function assertChineseReviewPrompt(prompt, { allowedOriginals = [], slotInstance
   return prompt;
 }
 
-module.exports = { assertGeneratedChinese, assertChineseReviewPrompt, defaultCopyMeaning, isGeneratedChinese, reviewLabel };
+module.exports = { assertGeneratedChinese, assertChineseReviewPrompt, defaultCopyMeaning, isGeneratedChinese, localizeRegisteredReviewTokens, reviewLabel };

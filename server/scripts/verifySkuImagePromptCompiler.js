@@ -26,6 +26,12 @@ const texture = compileSkuImagePrompt({
 assert.match(texture.userPrompt, /translucent watermelon-red swatch/i);
 assert.match(texture.userPrompt, /#D7193F/);
 assert.match(texture.userPrompt, /preserve.*packaging.*logo.*text/i);
+assert.match(texture.userPrompt, /surface dust.*fingerprints.*cosmetic residue.*non-structural.*scratches.*chipped paint.*allowed changes.*must be removed or repaired/i,
+  "SKU prompts must classify removable surface defects as allowed retouch changes");
+assert.match(texture.userPrompt, /silhouette.*proportions.*structural design.*logo.*package text.*label placement.*base colors/i,
+  "SKU prompts must scope preservation to identity-defining product features");
+assert.doesNotMatch(texture.userPrompt, /packaging, geometry, logo, and visible package text exactly/i,
+  "SKU prompts must not broadly lock all package pixels before a retouch request");
 assert.deepEqual(texture.assetManifest, [{ assetId: "asset_primary", role: "product_identity", order: 0 }]);
 
 const model = compileSkuImagePrompt({
@@ -55,7 +61,7 @@ assert.match(safeSimplified.userPrompt, /omit this free text/i);
 assert.match(safeSimplified.userPrompt, /omit this SKU name/i);
 assert.match(safeSimplified.userPrompt, /omit these notes/i);
 assert.match(safeSimplified.userPrompt, /lip gloss|warm red|#D7193F|glossy liquid/i);
-assert.match(safeSimplified.userPrompt, /Preserve the supplied product packaging/i);
+assert.match(safeSimplified.userPrompt, /Preserve only identity-defining product features/i);
 assert.match(safeSimplified.userPrompt, /simple bright background/i);
 assert.doesNotThrow(() => compileSkuImagePrompt({
   kind: "texture", userPrompt: "", safeSimplified: true, facts: {}, assetIds: ["asset_primary"]

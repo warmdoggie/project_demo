@@ -32,6 +32,34 @@ Search by the visible message first, then by module, workflow, status code, or s
 
 **Prompt analysis**
 
+## `PROMPT_PREPARATION_IDEMPOTENCY_CONFLICT` when retrying a failed restored suite task
+
+- Module: `promptOptimizationWorkspace.js`, `suiteWorkspaceState.js`, `productCardUiAdapters.js`, `server/services/promptOptimizationService.js`, `server/scripts/verifyPromptOptimizationUi.js`
+- Trigger: Reload a server task whose existing Prompt Plan is still `draft` and whose latest analysis execution failed, then click `智能生成套图 Prompt` to retry.
+- Error signature: `POST /api/prompt-optimizations` returns HTTP `409` because the restored task reuses its original preparation key with a different reconstructed fingerprint; the existing Plan, task, and assets are still present.
+- Misleading wrapper: The conflict suggests a duplicate submission, although the user is retrying the same failed Plan and the browser cannot reconstruct hidden facts such as the original `skuFacts` exactly after reload.
+- Root cause: The retry action always entered the new preparation orchestration path, which rebuilt facts/assets and attempted to create a Plan with the old preparation identity instead of invoking the existing draft Plan's analysis endpoint.
+- Fix: For an owned restored server task with a failed `draft` Plan, skip task creation, asset upload/reuse, fact reconstruction, and Plan creation; call only `POST /api/prompt-optimizations/:existingPlanId/analyze`, retain the prior failed execution history, and continue the existing pipeline from the returned Plan.
+- Regression test: `verifyFailedDraftPlanRetriesAnalysisInPlace` in `server/scripts/verifyPromptOptimizationUi.js` restores a failed Plan and asserts exactly one `/analyze` call, zero preparation-orchestrator calls, unchanged assets, and a successful updated Plan.
+- Verification: `npm.cmd run verify:prompt-optimization-ui`; `npm.cmd run verify:product-card-ui`; `npm.cmd run verify:prompt-optimization`; `npm.cmd run verify:prompt-suite-generation`; `npm.cmd run encoding:check`; `git diff --check`
+- Evidence: Production task `task_1787642618802_07ba4b4e517c` retained draft Plan `prompt_plan_1787642619379_28bead55d5cf`, its assets, and a failed `copy_suggestions` stage; observed RED/GREEN verifier evidence on `2026-08-25`.
+- Confirmed: `2026-08-25`
+- Supersedes: None
+
+## `VALIDATION_ERROR: comparison.creativeDirection must use Simplified Chinese` with `paired_comparison`
+
+- Module: `server/services/promptReviewLocalization.js`, `server/agents/creativeIrValidator.js`, `server/agents/openaiCompatibleTemuPromptAgent.js`, `server/scripts/verifyPromptAgentProvider.js`
+- Trigger: The Prompt planner copies a registered structural enum token such as `paired_comparison` into `objective`, `creativeDirection`, or `graphicMotifs` while keeping the structured enum field valid.
+- Error signature: Creative planning returns HTTP `400` with `VALIDATION_ERROR` for an artist-facing field that is otherwise Simplified Chinese, for example `采用 paired_comparison 构图，产品均匀分布`; one language-repair attempt can repeat the same failure.
+- Misleading wrapper: The message makes the whole sentence look untranslated, but only a machine enum token leaked into artist-facing prose.
+- Root cause: Planner and repair policies required Simplified Chinese artist text while also instructing the model to preserve every enum token exactly; validation ran before registered review-label localization.
+- Fix: Preserve enum tokens only in structured enum fields, deterministically replace registered tokens in the three artist-facing fields with their existing Chinese review labels before language validation, and continue rejecting unrelated English and preserving evidence-backed originals.
+- Regression test: `server/scripts/verifyPromptAgentProvider.js` verifies `paired_comparison` becomes `成对对比` in all three artist-facing fields, while existing unrelated-English rejection and verified-original cases remain green.
+- Verification: `npm.cmd run verify:prompt-agent-provider`; `npm.cmd run verify:prompt-optimization`; `npm.cmd run verify:prompt-suite-generation`; `npm.cmd run encoding:check`; `git diff --check`
+- Evidence: Production creative-planning execution `prompt_execution_1787647420572_1a53492161c6` reported the exact comparison-field validation failure; local RED/GREEN reproduction confirmed the token boundary on `2026-08-25`.
+- Confirmed: `2026-08-25`
+- Supersedes: None
+
 ## `INCOMPLETE_RESPONSE: Prompt copy response was incomplete` during Prompt analysis
 
 - Module: `server/agents/openaiCompatiblePromptCopyAgent.js`, `server/scripts/verifyPromptCopyAgent.js`

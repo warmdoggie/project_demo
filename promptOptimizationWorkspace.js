@@ -1107,11 +1107,52 @@ if (typeof document !== "undefined") (function definePromptOptimizationWorkspace
   async function createPromptOptimizationPlan() {
     if (state.readOnly) return;
     const operation = beginSuiteOperation();
-    if (operationSnapshot(operation)?.activity?.planning) return;
+    const initialSnapshot = operationSnapshot(operation);
+    if (initialSnapshot?.activity?.planning) return;
     let taskPromotion = null;
     let captured = null;
     let planningStarted = false;
     try {
+      const failedDraftPlan = operation.workspaceRef.source === "server-task"
+        && initialSnapshot?.plan?.status === "draft"
+        && initialSnapshot.plan.promptExecutions?.some((execution) => execution?.status === "failed");
+      if (failedDraftPlan) {
+        updateOperationActivity(operation, {
+          planning: true,
+          message: "正在使用原任务、原方案和原素材重新分析…",
+          tone: "working"
+        });
+        planningStarted = true;
+        const analyzed = await apiRequest(`/api/prompt-optimizations/${initialSnapshot.plan.id}/analyze`, {
+          method: "POST",
+          body: {}
+        });
+        let completedPlan = analyzed.plan;
+        let completedItems = [];
+        if (completedPlan.pipelineVersion === "identity_creative_v1") {
+          const reviewed = await apiRequest(`/api/prompt-optimizations/${completedPlan.id}/review`, {
+            method: "PATCH", body: { verifiedClaimIds: [], approvedCopies: [] }
+          });
+          const planned = await apiRequest(`/api/prompt-optimizations/${reviewed.plan.id}/generate`, { method: "POST", body: {} });
+          completedPlan = planned.plan;
+          completedItems = planned.items;
+        }
+        updateSuiteOperation(operation, (snapshot) => ({
+          ...snapshot,
+          plan: completedPlan,
+          items: completedItems,
+          stage: "prompts",
+          activity: {
+            ...(snapshot.activity || {}),
+            planning: false,
+            message: completedPlan.pipelineVersion === "identity_creative_v1"
+              ? "识别与创意规划完成，请确认产品锁定项和套图差异。"
+              : "重新分析完成，请确认商品观察和卖点文案。",
+            tone: "success"
+          }
+        }));
+        return;
+      }
       const formValues = rawWorkspaceFormValues();
       captured = {
         productName: formValues.temuProductName,

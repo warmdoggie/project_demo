@@ -544,6 +544,55 @@ async function verifyServerRetryBindsExistingTask() {
   assert.equal(input.existingTask.id, detail.task.id);
 }
 
+async function verifyFailedDraftPlanRetriesAnalysisInPlace() {
+  let creationCalls = 0;
+  const requests = [];
+  const harness = createWorkspaceBehaviorHarness({
+    async runPromptOptimizationPlanCreation() {
+      creationCalls += 1;
+      throw new Error("A failed restored Plan must not be created again");
+    }
+  });
+  const failedPlan = {
+    ...planResultFor("task_failed_analysis_retry", "Failed Retry"),
+    status: "draft",
+    promptExecutions: [{
+      id: "prompt_execution_failed_retry",
+      kind: "analysis",
+      status: "failed",
+      stages: [{ stage: "copy_suggestions", status: "failed", errorCode: "INCOMPLETE_RESPONSE" }]
+    }]
+  };
+  const detail = taskDetailFor("task_failed_analysis_retry", "Failed Retry Product", { plan: failedPlan });
+  detail.assets = [{ id: "asset_failed_retry", type: "product_standard" }];
+  const workspaceApi = harness.mount({
+    request: async (apiPath, options) => {
+      requests.push({ apiPath, options });
+      return {
+        plan: {
+          ...failedPlan,
+          status: "analyzed",
+          promptExecutions: [{ id: "prompt_execution_retry", kind: "analysis", status: "succeeded", stages: [] }]
+        },
+        items: []
+      };
+    }
+  });
+  await workspaceApi.openServerTask(detail, {
+    workspaceRef: { source: "server-task", id: detail.task.id }
+  });
+
+  await workspaceApi.createPromptOptimizationPlan();
+
+  assert.equal(creationCalls, 0, "Retrying a failed restored Plan skips task, asset, and Plan creation");
+  assert.deepEqual(requests.map(({ apiPath }) => apiPath), [
+    `/api/prompt-optimizations/${failedPlan.id}/analyze`
+  ]);
+  assert.equal(workspaceApi.getWorkspaceSnapshot(`server-task:${detail.task.id}`).plan.status, "analyzed");
+  assert.equal(workspaceApi.getWorkspaceSnapshot(`server-task:${detail.task.id}`).standardAssets[0].id, "asset_failed_retry");
+  assert.equal(workspaceApi.getWorkspaceSnapshot(`server-task:${detail.task.id}`).activity.tone, "success");
+}
+
 async function verifyReloadedPreparingTaskCannotCreateDuplicatePlan() {
   let planningCalls = 0;
   const harness = createWorkspaceBehaviorHarness({
@@ -1853,6 +1902,7 @@ async function verifyIdentityReloadedReplanPreservesDirection() {
   const tests = [
     verifyDraftCapturePreservesSubmissionIdentity,
     verifyServerRetryBindsExistingTask,
+    verifyFailedDraftPlanRetriesAnalysisInPlace,
     verifyReloadedPreparingTaskCannotCreateDuplicatePlan,
     verifyUncachedServerTaskLocksFormUntilDetailArrives,
     verifyReloadedCopyMeaningUsesUiOwnedLabel,
@@ -1903,7 +1953,7 @@ async function verifyIdentityReloadedReplanPreservesDirection() {
   }
   if (failures.length) throw new AggregateError(failures, `${failures.length} prompt workspace behavior cases failed`);
 })()
-  .then(() => console.log(JSON.stringify({ ok: true, cases: 207 }, null, 2)))
+  .then(() => console.log(JSON.stringify({ ok: true, cases: 208 }, null, 2)))
   .catch((error) => {
     console.error(error);
     process.exit(1);

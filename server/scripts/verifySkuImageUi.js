@@ -631,6 +631,8 @@ async function verifyOneClickTextureLifecycle() {
   const generation = requests.find((item) => item.url.endsWith("/generations"));
   assert.deepEqual(generation.body.kinds, ["texture"]);
   assert.equal(generation.body.userPrompt, "Create a clean translucent texture swatch.");
+  assert.equal(generation.body.modelConfig.quality, "high",
+    "SKU generation must retain fine retouch details instead of forcing draft/low quality");
   const firstIdempotencyKey = generation.body.idempotencyKey;
   assert.deepEqual(controller.getState().groups.texture.versions.map((version) => version.id), [
     "task_1_generation_1_v1",

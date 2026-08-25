@@ -45,7 +45,8 @@ function compileSkuImagePrompt({ kind, userPrompt, facts: inputFacts = {}, asset
   const ids = [...new Set(assetIds.map(text).filter(Boolean))];
   if (!ids.length || ids.length > 2) throw invalid("SKU image generation requires one or two product assets");
   const color = [facts.colorDescription, facts.colorValue].filter(Boolean).join(" / ");
-  const identity = "Preserve the supplied product packaging, geometry, logo, and visible package text exactly.";
+  const identity = "Preserve only identity-defining product features: packaging silhouette, proportions, structural design, logo, visible package text, label placement, and intended base colors.";
+  const retouchScope = "Surface dust, fingerprints, cosmetic residue, non-structural hairline scratches, and chipped paint are allowed changes and must be removed or repaired when requested, while matching the surrounding material.";
   const context = [
     facts.productType && `product type: ${facts.productType}`,
     facts.skuName && `SKU: ${facts.skuName}`,
@@ -57,7 +58,7 @@ function compileSkuImagePrompt({ kind, userPrompt, facts: inputFacts = {}, asset
     ? "Create a clean SKU product image with a large visible cosmetic swatch behind or around the product."
     : `Show the supplied product beside a clean ${MODEL_REGIONS.get(facts.productType) || "application close-up"} with the real applied makeup effect.`;
   const background = "Use a simple bright background and no advertising layout.";
-  const renderedPromptText = [identity, requestedPrompt, context && `Optional product context: ${context}.`, task,
+  const renderedPromptText = [identity, retouchScope, requestedPrompt, context && `Optional product context: ${context}.`, task,
     safeSimplified === true ? background : ""]
     .filter(Boolean)
     .join(" ");

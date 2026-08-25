@@ -402,7 +402,7 @@ async function planSlotsWithConfig(input, config = {}) {
     "Each objective and creativeDirection must be at most 500 characters.",
     "Write objective, creativeDirection, and every graphicMotifs entry in Simplified Chinese for artist review.",
     "Convert manual visualStyle and user_text Style IR intent into Simplified Chinese creativeDirection for each requested slot; never copy raw English style prose into artist-facing fields.",
-    "Keep enum tokens, IDs, brand names, SKU values, color numbers, package text, and approved English copy exactly as supplied.",
+    "Keep enum tokens exact only in structured enum fields. Translate any copied enum token in objective, creativeDirection, or graphicMotifs into Simplified Chinese; keep IDs, brand names, SKU values, color numbers, package text, and approved English copy exactly as supplied.",
     "Use only the supplied facts and each slot skill allowlists. Never invent claims, SKUs, copy, packaging text, dimensions, or accessories.",
     "Every copy.factRefs entry must exactly copy an ID from allowedFactIds; never add prefixes or construct fact IDs.",
     "Every copy.claimRefs entry must exactly copy an ID from allowedClaimIds. Fact Registry IDs are not Claim Registry IDs and must never appear in claimRefs unless the exact ID is also present in allowedClaimIds.",
@@ -552,7 +552,7 @@ async function planSlotsWithConfig(input, config = {}) {
         const repairPolicy = claimReferenceRepair
           ? "Repair claim references: change only invalid claimRefs, use only exact IDs from allowedClaimIds, and preserve every other Creative IR field."
           : languageRepair
-          ? "Rewrite only the listed artist-facing fields in Simplified Chinese. Preserve enum tokens, IDs, product facts, approved copy references, asset references and userDirection."
+          ? "Rewrite only the listed artist-facing fields in Simplified Chinese. Translate copied enum tokens there, while preserving structured enum fields, IDs, product facts, approved copy references, asset references and userDirection."
           : semanticRepair
           ? "Repair the listed semantic creative conflict by changing only composition, camera or background fields. Keep product facts, approved copy references, asset references and userDirection unchanged."
           : lengthRepair

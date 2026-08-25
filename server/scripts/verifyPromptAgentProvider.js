@@ -555,6 +555,21 @@ async function main() {
     [originalAwareCreative], originalInput.slots, originalInput.factRegistry, { platform: originalInput.platform }
   );
   expect(directOriginal[0].creativeDirection.includes("SKU 03"), "Creative IR accepts exact verified fact originals and backed identifiers inside Chinese prose");
+  const localizedEnumCreative = creativeItem({
+    objective: "突出 paired_comparison 构图关系",
+    creativeDirection: "采用 paired_comparison 构图，产品均匀分布",
+    artDirection: { visualDensity: "low", styleStrength: "medium", graphicMotifs: ["强化 paired_comparison 对比关系"] }
+  });
+  const localizedEnumResult = validateCreativeIr(
+    [localizedEnumCreative], originalInput.slots, originalInput.factRegistry, { platform: originalInput.platform }
+  );
+  expect(localizedEnumResult[0].objective.includes("成对对比") && !localizedEnumResult[0].objective.includes("paired_comparison"),
+    "Registered enum tokens copied into artist-facing objectives are localized before validation");
+  expect(localizedEnumResult[0].creativeDirection.includes("成对对比") && !localizedEnumResult[0].creativeDirection.includes("paired_comparison"),
+    "Registered enum tokens copied into creativeDirection are localized before validation");
+  expect(localizedEnumResult[0].artDirection.graphicMotifs[0].includes("成对对比")
+    && !localizedEnumResult[0].artDirection.graphicMotifs[0].includes("paired_comparison"),
+  "Registered enum tokens copied into graphicMotifs are localized before validation");
   const visualIdentityOriginalInput = input();
   visualIdentityOriginalInput.productVisualIr = {
     productCount: 1,
@@ -1190,7 +1205,7 @@ async function main() {
   expect(liveFailure.report.requestedModel === "qwen-live-test", "Failed live preflight retains the requested model");
   expect(!JSON.stringify(liveFailure.report).includes("live-test-secret"), "Failed live preflight does not expose the API key");
 
-  console.log(JSON.stringify({ ok: true, cases: 64 }, null, 2));
+  console.log(JSON.stringify({ ok: true, cases: 65 }, null, 2));
 }
 
 main().catch((error) => {
