@@ -1,12 +1,13 @@
 const { createHttpError } = require("../utils/errors");
 
-const DEFAULT_IMAGE_MODEL_ID = "gemini-3-pro-image-preview-official";
+const NANO_BANANA_MODEL_ID = "gemini-3-pro-image-preview-official";
 const GPT_IMAGE_MODEL_ID = "gpt-image-2";
+const DEFAULT_IMAGE_MODEL_ID = GPT_IMAGE_MODEL_ID;
 const PIPELINE_IMAGE_MODEL_IDS = Object.freeze({
-  identity_creative_v1: DEFAULT_IMAGE_MODEL_ID
+  identity_creative_v1: NANO_BANANA_MODEL_ID
 });
 const IMAGE_MODELS = Object.freeze([
-  Object.freeze({ id: DEFAULT_IMAGE_MODEL_ID, label: "Nano Banana Pro", provider: "apimart" }),
+  Object.freeze({ id: NANO_BANANA_MODEL_ID, label: "Nano Banana Pro", provider: "apimart" }),
   Object.freeze({ id: GPT_IMAGE_MODEL_ID, label: "GPT Image 2", provider: "apimart" })
 ]);
 const IMAGE_MODELS_BY_ID = new Map(IMAGE_MODELS.map((model) => [model.id, model]));
@@ -34,6 +35,7 @@ function assertSelectableImageModel({ provider, model, pipelineVersion } = {}) {
 module.exports = {
   DEFAULT_IMAGE_MODEL_ID,
   GPT_IMAGE_MODEL_ID,
+  NANO_BANANA_MODEL_ID,
   assertSelectableImageModel,
   listPublicImageModels
 };

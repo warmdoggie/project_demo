@@ -56,6 +56,8 @@ async function main() {
     "precision sends selectable overrides only through the guided-edit path");
   assert.equal(htmlSource.includes('id="precisionImageModelControl"'), true,
     "the precision model control has a stable capability-visibility target");
+  const initial = loadController({ request: async () => ({ models: catalog, defaultModelId: GPT }) });
+  assert.equal(initial.getDefaultModelId(), GPT, "the client starts with GPT Image 2 as the default");
   const authenticatedRequests = [];
   const authenticated = loadController({
     request: async (url, options = {}) => {
@@ -131,7 +133,7 @@ async function main() {
     "a catalog response cannot introduce a third selectable model");
   assert.equal(Array.from(rogueCatalog.listModels(), (model) => model.provider).join(","), "apimart,apimart",
     "catalog metadata cannot change the fixed APIMart provider");
-  assert.equal(rogueCatalog.resolveModelId("rogue-image-model"), GEMINI,
+  assert.equal(rogueCatalog.resolveModelId("rogue-image-model"), GPT,
     "a rogue catalog default is never emitted in a generation request");
 
   const degraded = loadController({
@@ -139,10 +141,10 @@ async function main() {
     getCurrentUser: () => ({ id: "designer-degraded", isLocalDemo: false })
   });
   await assert.rejects(() => degraded.load(), /catalog unavailable/);
-  assert.equal(Array.from(degraded.listModels(), (model) => model.id).join(","), GEMINI,
-    "catalog failure leaves Gemini as the only selectable model");
-  assert.equal(degraded.resolveModelId(GPT), GEMINI,
-    "catalog failure cannot emit GPT as a degraded submission");
+  assert.equal(Array.from(degraded.listModels(), (model) => model.id).join(","), `${GEMINI},${GPT}`,
+    "catalog failure preserves both reviewed model choices");
+  assert.equal(degraded.resolveModelId(""), GPT,
+    "catalog failure keeps GPT Image 2 as the default submission");
 
   const failedSave = loadController({
     request: async (url) => {
@@ -190,7 +192,7 @@ async function main() {
   assert.equal(refreshedIdentitySelector.options.some((option) => option.value === GPT), false,
     "catalog notifications rerender the locked selector with the current allowed models");
 
-  console.log(JSON.stringify({ ok: true, cases: 24, providerCalls: 0 }));
+  console.log(JSON.stringify({ ok: true, cases: 25, providerCalls: 0 }));
 }
 
 main().catch((error) => {

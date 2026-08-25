@@ -63,7 +63,7 @@ async function main() {
       idempotencyKey: "sku-provider-default"
     }, actor);
     assert.equal(providerDefault.job.modelConfig.provider, "apimart");
-    assert.equal(providerDefault.job.modelConfig.model, "gemini-3-pro-image-preview-official");
+    assert.equal(providerDefault.job.modelConfig.model, "gpt-image-2");
   } finally {
     if (previousProvider === undefined) delete process.env.AI_PROVIDER;
     else process.env.AI_PROVIDER = previousProvider;

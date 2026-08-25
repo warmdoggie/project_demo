@@ -3,17 +3,18 @@
   if (typeof module === "object" && module.exports) module.exports = api;
   if (root) root.FrameImageModelSelection = api;
 }(typeof window !== "undefined" ? window : globalThis, () => {
-  const DEFAULT_MODEL_ID = "gemini-3-pro-image-preview-official";
+  const NANO_MODEL_ID = "gemini-3-pro-image-preview-official";
   const GPT_MODEL_ID = "gpt-image-2";
+  const DEFAULT_MODEL_ID = GPT_MODEL_ID;
   const PIPELINE_MODEL_IDS = Object.freeze({
     legacy_v5: GPT_MODEL_ID,
-    identity_creative_v1: DEFAULT_MODEL_ID
+    identity_creative_v1: NANO_MODEL_ID
   });
   const FALLBACK_MODELS = Object.freeze([
-    Object.freeze({ id: DEFAULT_MODEL_ID, label: "Nano Banana Pro", provider: "apimart" }),
+    Object.freeze({ id: NANO_MODEL_ID, label: "Nano Banana Pro", provider: "apimart" }),
     Object.freeze({ id: GPT_MODEL_ID, label: "GPT Image 2", provider: "apimart" })
   ]);
-  const DEGRADED_MODELS = Object.freeze([FALLBACK_MODELS[0]]);
+  const DEGRADED_MODELS = FALLBACK_MODELS;
 
   function create({ request, getCurrentUser = () => null, storage } = {}) {
     if (typeof request !== "function") throw new Error("Image model request client is required");

@@ -27,7 +27,7 @@ function verifyCatalog() {
   const gemini = "gemini-3-pro-image-preview-official";
   const gpt = "gpt-image-2";
 
-  assert.equal(DEFAULT_IMAGE_MODEL_ID, gemini, "Gemini is the system default");
+  assert.equal(DEFAULT_IMAGE_MODEL_ID, gpt, "GPT Image 2 is the system default");
   assert.deepEqual(listPublicImageModels(), [
     { id: gemini, label: "Nano Banana Pro", provider: "apimart" },
     { id: gpt, label: "GPT Image 2", provider: "apimart" }
@@ -92,7 +92,7 @@ async function verifyPreferences() {
   await writeDatabase({ users: [{ ...storedUser, preferences: { ...storedUser.preferences, imageModelId: "retired-model" } }] });
   assert.deepEqual(
     await preferenceService.getImageModelPreferences(actor),
-    { defaultModelId: "gemini-3-pro-image-preview-official" },
+    { defaultModelId: "gpt-image-2" },
     "a stale stored preference falls back without breaking catalog reads"
   );
   await assert.rejects(
@@ -126,7 +126,7 @@ async function verifyHttp() {
         { id: "gemini-3-pro-image-preview-official", label: "Nano Banana Pro", provider: "apimart" },
         { id: "gpt-image-2", label: "GPT Image 2", provider: "apimart" }
       ],
-      defaultModelId: "gemini-3-pro-image-preview-official"
+      defaultModelId: "gpt-image-2"
     });
     const invalid = await request(baseUrl, "/api/image-model-preferences", {
       method: "PUT",

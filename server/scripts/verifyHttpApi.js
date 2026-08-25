@@ -440,7 +440,7 @@ async function main() {
     const earlySuiteStart = await request(baseUrl, `/api/prompt-optimizations/${promptPlanId}/generate-suite`, {
       method: "POST",
       headers: { "Content-Type": "application/json", Cookie: cookie },
-      body: JSON.stringify({ modelConfig: { provider: "apimart", model: "gemini-3-pro-image-preview-official" } })
+      body: JSON.stringify({ modelConfig: { provider: "apimart", model: "gpt-image-2" } })
     });
     expect(
       earlySuiteStart.response.status === 409 && earlySuiteStart.payload.error.code === "PLAN_NOT_CONFIRMED",
@@ -478,7 +478,7 @@ async function main() {
     const earlyStart = await request(baseUrl, "/api/prompt-optimization-items/missing/generation-jobs", {
       method: "POST",
       headers: { "Content-Type": "application/json", Cookie: cookie },
-      body: JSON.stringify({ modelConfig: { provider: "apimart", model: "gemini-3-pro-image-preview-official" } })
+      body: JSON.stringify({ modelConfig: { provider: "apimart", model: "gpt-image-2" } })
     });
     expect([404, 409].includes(earlyStart.response.status), "Unconfirmed prompt item cannot start generation");
     const generatedPromptPlan = await request(baseUrl, `/api/prompt-optimizations/${promptPlanId}/generate`, {
@@ -506,7 +506,7 @@ async function main() {
     const promptSuiteJobs = await request(baseUrl, `/api/prompt-optimizations/${promptPlanId}/generate-suite`, {
       method: "POST",
       headers: { "Content-Type": "application/json", Cookie: cookie },
-      body: JSON.stringify({ modelConfig: { provider: "apimart", model: "gemini-3-pro-image-preview-official" } })
+      body: JSON.stringify({ modelConfig: { provider: "apimart", model: "gpt-image-2" } })
     });
     expect(promptSuiteJobs.response.status === 202, "Confirmed suite should start asynchronously");
     expect(promptSuiteJobs.payload.data.jobs.length === 2, "Suite endpoint should return one job per prompt item");
@@ -517,19 +517,19 @@ async function main() {
     const promptJob = await request(baseUrl, `/api/prompt-optimization-items/${promptItemId}/generation-jobs`, {
       method: "POST",
       headers: { "Content-Type": "application/json", Cookie: cookie },
-      body: JSON.stringify({ modelConfig: { provider: "apimart", model: "gemini-3-pro-image-preview-official" } })
+      body: JSON.stringify({ modelConfig: { provider: "apimart", model: "gpt-image-2" } })
     });
     const repeatedPromptJob = await request(baseUrl, `/api/prompt-optimization-items/${promptItemId}/generation-jobs`, {
       method: "POST",
       headers: { "Content-Type": "application/json", Cookie: cookie },
-      body: JSON.stringify({ modelConfig: { provider: "apimart", model: "gemini-3-pro-image-preview-official" } })
+      body: JSON.stringify({ modelConfig: { provider: "apimart", model: "gpt-image-2" } })
     });
     expect(promptJob.response.status === 202, "Confirmed prompt item should start one image job");
     expect(repeatedPromptJob.payload.data.job.id === promptJob.payload.data.job.id, "Prompt item generation should be idempotent");
     const regeneratedPromptJob = await request(baseUrl, `/api/prompt-optimization-items/${promptItemId}/regenerate`, {
       method: "POST",
       headers: { "Content-Type": "application/json", Cookie: cookie },
-      body: JSON.stringify({ modelConfig: { provider: "apimart", model: "gemini-3-pro-image-preview-official" } })
+      body: JSON.stringify({ modelConfig: { provider: "apimart", model: "gpt-image-2" } })
     });
     expect(
       regeneratedPromptJob.response.status === 202 && regeneratedPromptJob.payload.data.job.id !== promptJob.payload.data.job.id,
@@ -578,7 +578,7 @@ async function main() {
         requestedCount: 6,
         imageType: "main",
         prompt: { userPrompt: "Generate six HTTP candidates" },
-        modelConfig: { provider: "apimart", model: "gemini-3-pro-image-preview-official" },
+        modelConfig: { provider: "apimart", model: "gpt-image-2" },
         idempotencyKey: "http-suite-lifecycle"
       })
     });

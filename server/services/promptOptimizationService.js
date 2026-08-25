@@ -41,7 +41,7 @@ const { resolvePlanningStyleIr } = require("./styleIrRecoveryService");
 const identityCreativePlanner = require("../agents/identityCreativePlanner");
 const identityCreativeLayoutPlanner = require("../agents/identityCreativeLayoutPlanner");
 const { nanoNegativeInstructionTexts } = require("../providers/nanoBananaRequestCompiler");
-const { DEFAULT_IMAGE_MODEL_ID, GPT_IMAGE_MODEL_ID, assertSelectableImageModel } = require("../config/imageModelCatalog");
+const { GPT_IMAGE_MODEL_ID, NANO_BANANA_MODEL_ID, assertSelectableImageModel } = require("../config/imageModelCatalog");
 const { assertCanonicalIdentityPromptItem, compileIdentityExecutionPackage } = require("./canonicalIdentityExecutionPackage");
 const { getPromptExecutionLeaseMs } = require("./promptExecutionLease");
 const { validateConceptSet } = identityCreativePlanner;
@@ -1649,10 +1649,10 @@ async function startIdentityItemGeneration({ itemId, input = {}, actorInput }) {
     throw createHttpError(400, "PROVIDER_CONTRACT_INVALID", "Identity generation requires explicit Nano reference roles");
   }
   const suppliedModel = text(input.modelConfig?.model);
-  if (suppliedModel && suppliedModel !== DEFAULT_IMAGE_MODEL_ID) {
+  if (suppliedModel && suppliedModel !== NANO_BANANA_MODEL_ID) {
     throw createHttpError(400, "PROVIDER_CONTRACT_INVALID", "identity_creative_v1 requires a verified Nano Banana Pro model", { model: suppliedModel });
   }
-  const model = DEFAULT_IMAGE_MODEL_ID;
+  const model = NANO_BANANA_MODEL_ID;
   const baseIdempotencyKey = `prompt-item:${item.id}:${item.promptVersion}`;
   const previousAttempts = db.generationJobs.filter((job) => (
     job.promptOptimizationItemId === item.id && String(job.idempotencyKey || "").startsWith(baseIdempotencyKey)

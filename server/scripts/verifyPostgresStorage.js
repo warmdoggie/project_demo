@@ -42,9 +42,40 @@ async function main() {
       createdAt: "2026-01-02T03:04:05.000Z",
       updatedAt: "2026-01-03T04:05:06.000Z"
     };
-    await storageRepository.updateDatabase((db) => ({ ...db, tasks: [roundTripTask] }));
+    const stableErrorEvent = {
+      id: "error-event-must-not-be-rewritten",
+      createdAt: "2026-01-01T00:00:00.000Z",
+      message: "Unrelated durable diagnostic"
+    };
+    await storageRepository.updateDatabase((db) => ({
+      ...db,
+      tasks: [roundTripTask],
+      errorEvents: [stableErrorEvent]
+    }));
     const persisted = await storageRepository.readDatabase();
     assert.deepStrictEqual(persisted.tasks, [roundTripTask], "PostgreSQL repository should round-trip current records");
+
+    const stableTimestamp = "2000-01-01T00:00:00.000Z";
+    await postgresRepository.getPool().query(
+      "UPDATE records SET updated_at = $1::timestamptz WHERE collection = 'errorEvents' AND id = $2",
+      [stableTimestamp, stableErrorEvent.id]
+    );
+    await storageRepository.updateDatabase((db) => ({
+      ...db,
+      tasks: db.tasks.map((task) => task.id === roundTripTask.id ? { ...task, title: "Incremental task update" } : task)
+    }));
+    const incrementalRows = await postgresRepository.getPool().query(
+      "SELECT collection, id, data, updated_at FROM records WHERE id = ANY($1::text[]) ORDER BY collection, id",
+      [[stableErrorEvent.id, roundTripTask.id]]
+    );
+    const unchangedErrorEvent = incrementalRows.rows.find((row) => row.id === stableErrorEvent.id);
+    const changedTask = incrementalRows.rows.find((row) => row.id === roundTripTask.id);
+    assert.strictEqual(unchangedErrorEvent.updated_at.toISOString(), stableTimestamp,
+      "Updating one task must not rewrite an unrelated persisted error event");
+    assert.deepStrictEqual(unchangedErrorEvent.data, stableErrorEvent,
+      "Incremental persistence must preserve unrelated durable diagnostics");
+    assert.strictEqual(changedTask.data.title, "Incremental task update",
+      "Incremental persistence should update the changed record");
 
     const httpVerifier = fs.readFileSync(path.join(__dirname, "verifyHttpApi.js"), "utf8");
     assert(httpVerifier.includes("createTemporaryPostgresDatabase"),
@@ -52,7 +83,7 @@ async function main() {
     assert(httpVerifier.includes('STORAGE_DRIVER: "postgres"'),
       "HTTP verification should pass PostgreSQL to the child server");
 
-    console.log(JSON.stringify({ ok: true, cases: 10 }, null, 2));
+    console.log(JSON.stringify({ ok: true, cases: 13 }, null, 2));
   } finally {
     if (postgresRepository) await postgresRepository.getPool().end();
     await adminPool.query(`DROP DATABASE IF EXISTS ${databaseName} WITH (FORCE)`);

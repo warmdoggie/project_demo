@@ -1,4 +1,5 @@
 const { Pool } = require("pg");
+const { isDeepStrictEqual } = require("node:util");
 const { emptyDatabase } = require("./jsonRepository");
 const { ensureCommerceSchema } = require("./commerceSchema");
 
@@ -191,8 +192,26 @@ async function listErrorEventRecords(filters = {}) {
 async function updateDatabase(updater) {
   return withMutationTransaction(async (client) => {
     const current = await readDatabaseWithClient(client);
+    const before = structuredClone(current);
     const normalized = normalizeDatabase(await updater(current));
-    await replaceAllRecords(client, normalized);
+    const now = new Date().toISOString();
+    for (const collection of collections) {
+      const previousById = new Map(before[collection].map((record) => [recordId(record), record]).filter(([id]) => id));
+      const nextById = new Map(normalized[collection].map((record) => [recordId(record), record]).filter(([id]) => id));
+      const removedIds = [...previousById.keys()].filter((id) => !nextById.has(id));
+      if (removedIds.length) {
+        await client.query("DELETE FROM records WHERE collection = $1 AND id = ANY($2::text[])", [collection, removedIds]);
+      }
+      for (const [id, record] of nextById) {
+        if (previousById.has(id) && isDeepStrictEqual(previousById.get(id), record)) continue;
+        await client.query(
+          `INSERT INTO records (collection, id, data, created_at, updated_at)
+           VALUES ($1, $2, $3::jsonb, $4, $5)
+           ON CONFLICT (collection, id) DO UPDATE SET data = EXCLUDED.data, updated_at = EXCLUDED.updated_at`,
+          [collection, id, JSON.stringify(record), record.createdAt || now, record.updatedAt || now]
+        );
+      }
+    }
     return normalized;
   });
 }
