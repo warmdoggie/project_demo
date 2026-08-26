@@ -102,6 +102,20 @@ Search by the visible message first, then by module, workflow, status code, or s
 - Confirmed: `2026-08-25`
 - Supersedes: None
 
+## `VALIDATION_ERROR: Creative IR references assets with unknown or incorrect roles` after a model-corrupted asset ID
+
+- Module: `server/agents/openaiCompatibleTemuPromptAgent.js`, `server/agents/creativeIrValidator.js`, `server/scripts/verifyPromptAgentProvider.js`
+- Trigger: Generate a suite Prompt when `qwen3.7-plus` must reproduce multiple opaque product asset IDs in Creative IR `referenceControl` and changes part of one ID suffix while generating the JSON response.
+- Error signature: Creative planning returns HTTP `400`, code `VALIDATION_ERROR`, and message `Creative IR references assets with unknown or incorrect roles`; `invalidProductAssets` contains the generated ID even though its timestamp prefix matches a real uploaded asset. Execution `prompt_execution_1787711907624_ed982856cedf` changed `asset_1787711795115_d699d17da8c7` to `asset_1787711795115_d692a491463`.
+- Misleading wrapper: The message suggests an upload-role or user-selection problem, but all six uploads were valid and five IDs were copied exactly; only one opaque suffix was regenerated incorrectly by the model.
+- Root cause: The creative planner contract asked a probabilistic model to reproduce server-owned asset identifiers, and `validateCreativeIr()` trusted the returned `referenceControl` until its role lookup rejected the model-corrupted ID.
+- Fix: Before Creative IR validation, deterministically bind `referenceControl.productIdentityAssetIds` and `styleAssetIds` from the server-owned `assetManifest`; keep the existing validator as a fail-closed check for genuine server-side manifest conflicts and spend no Provider repair call on deterministic data.
+- Regression test: `server/scripts/verifyPromptAgentProvider.js` reproduces the exact corrupted suffix, requires the returned Creative IR to contain the two literal server-owned product asset IDs, and asserts that recovery completes after one Provider call; a negative case keeps rejecting one server-owned asset assigned both roles without Provider repair. The production reproduction failed before the repair and passed afterward.
+- Verification: `npm.cmd run verify:prompt-agent-provider`; `npm.cmd run verify:prompt-contract-runner`; `npm.cmd run verify:prompt-optimization`; `npm.cmd run verify:prompt-suite-generation`; `npm.cmd run verify:prompt-golden-set`; `npm.cmd run encoding:check`; `git diff --check`
+- Evidence: Production execution `prompt_execution_1787711907624_ed982856cedf`, stage `prompt_stage_1787711907624_ccd2c06a620a`, response SHA-256 `b9117d13cb28596b8a737ef2aa73519bd051a5de10d2e2201bc18c6012130daa`, uploaded-asset comparison, and observed RED/GREEN verifier evidence on `2026-08-26`.
+- Confirmed: `2026-08-26`
+- Supersedes: None
+
 **Workspace lifecycle**
 
 ## 删除一次侧栏任务后，后续“删除草稿”或“暂停并移除”弹窗的两个按钮都点不动

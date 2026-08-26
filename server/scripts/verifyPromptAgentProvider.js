@@ -625,6 +625,64 @@ async function main() {
   });
   expect(originalFirstAttemptCalls === 1 && originalFirstAttempt.items[0].objective === "突出 FRAME 产品", "Provider accepts verified originals on the first Creative IR attempt without repair");
 
+  const assetReferenceInput = input();
+  assetReferenceInput.facts = {
+    ...assetReferenceInput.facts,
+    sourceAssetIds: [
+      "asset_1787711794195_ce192a491463",
+      "asset_1787711795115_d699d17da8c7"
+    ]
+  };
+  assetReferenceInput.factRegistry = buildFactRegistry(assetReferenceInput.facts);
+  assetReferenceInput.standardAssets = assetReferenceInput.facts.sourceAssetIds.map((id) => ({ id }));
+  let assetReferenceCalls = 0;
+  const restoredAssetReferences = await planSlotsWithConfig(assetReferenceInput, {
+    baseUrl: "https://example.com/v1", apiKey: "secret", model: "qwen3.7-plus",
+    fetchImpl: async () => {
+      assetReferenceCalls += 1;
+      return response({
+        model: "qwen-resolved",
+        choices: [{
+          message: {
+            content: JSON.stringify({ items: [creativeItem({
+              referenceControl: {
+                productIdentityAssetIds: [
+                  "asset_1787711794195_ce192a491463",
+                  "asset_1787711795115_d692a491463"
+                ],
+                styleAssetIds: []
+              }
+            })] })
+          },
+          finish_reason: "stop"
+        }]
+      });
+    }
+  });
+  assert.deepEqual(restoredAssetReferences.items[0].referenceControl, {
+    productIdentityAssetIds: [
+      "asset_1787711794195_ce192a491463",
+      "asset_1787711795115_d699d17da8c7"
+    ],
+    styleAssetIds: []
+  }, "Server-owned asset references replace a model-corrupted asset ID");
+  assert.equal(assetReferenceCalls, 1, "Asset reference restoration does not spend a Provider repair call");
+
+  const conflictingAssetRoleInput = input();
+  conflictingAssetRoleInput.styleReferenceAssets = [{ id: "asset_standard" }];
+  let conflictingAssetRoleCalls = 0;
+  await expectReject(() => planSlotsWithConfig(conflictingAssetRoleInput, {
+    baseUrl: "https://example.com/v1", apiKey: "secret", model: "qwen3.7-plus",
+    fetchImpl: async () => {
+      conflictingAssetRoleCalls += 1;
+      return response({
+        model: "qwen-resolved",
+        choices: [{ message: { content: JSON.stringify({ items: [creativeItem()] }) }, finish_reason: "stop" }]
+      });
+    }
+  }), "VALIDATION_ERROR", "A server-owned asset manifest with conflicting roles remains rejected");
+  assert.equal(conflictingAssetRoleCalls, 1, "A genuine asset role conflict fails closed without Provider repair");
+
   const englishCreative = creativeItem({
     objective: "Premium hero image",
     creativeDirection: "Place the product on a soft acrylic pedestal"

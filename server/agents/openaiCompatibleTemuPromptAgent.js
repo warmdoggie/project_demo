@@ -139,6 +139,23 @@ function restoreMissingSlotIdentity(items, slots) {
   });
 }
 
+function bindServerOwnedAssetReferences(items, assetManifest) {
+  if (!Array.isArray(items)) return items;
+  const referenceControl = {
+    productIdentityAssetIds: (assetManifest || [])
+      .filter((asset) => asset.role === "product_identity")
+      .map((asset) => asset.assetId),
+    styleAssetIds: (assetManifest || [])
+      .filter((asset) => asset.role === "style_reference")
+      .map((asset) => asset.assetId)
+  };
+  return items.map((item) => (
+    item && typeof item === "object" && !Array.isArray(item)
+      ? { ...item, referenceControl: { ...referenceControl } }
+      : item
+  ));
+}
+
 function applyClaimReferenceRepair(baselineItems, repairedItems, allowedClaimIds) {
   if (!Array.isArray(baselineItems) || !Array.isArray(repairedItems) || baselineItems.length !== repairedItems.length) {
     return repairedItems;
@@ -524,7 +541,10 @@ async function planSlotsWithConfig(input, config = {}) {
       rawContent: first.rawContent,
       validate: (value) => {
         latestNormalizedItems = normalizeCreativeIrFactReferences(
-          restoreMissingSlotIdentity(normalizeCreativeItems(value, input.slots), input.slots),
+          bindServerOwnedAssetReferences(
+            restoreMissingSlotIdentity(normalizeCreativeItems(value, input.slots), input.slots),
+            contract.assetManifest
+          ),
           factRegistry
         );
         const candidateItems = claimReferenceRepairActive
