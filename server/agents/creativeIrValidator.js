@@ -69,7 +69,15 @@ function text(value, field, maxLength = 500, nullable = false) {
 }
 
 function enumValue(value, allowed, field) {
-  if (!allowed.includes(value)) fail(`${field} is not allowed`, { field, value, allowed });
+  if (!allowed.includes(value)) {
+    fail(`${field} is not allowed`, {
+      field,
+      value,
+      allowed,
+      repairable: true,
+      issues: [{ field, issueType: "invalid_value", expected: allowed, actual: value }]
+    });
+  }
   return value;
 }
 

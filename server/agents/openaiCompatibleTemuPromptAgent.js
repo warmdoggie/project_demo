@@ -182,6 +182,99 @@ function applyClaimReferenceRepair(baselineItems, repairedItems, allowedClaimIds
   });
 }
 
+function enumAllowedValues(expected) {
+  try {
+    const values = JSON.parse(expected);
+    return Array.isArray(values) && values.length > 0 && values.every((value) => typeof value === "string")
+      ? values
+      : null;
+  } catch (error) {
+    return null;
+  }
+}
+
+function enumFieldPath(field) {
+  const source = String(field || "");
+  const firstDot = source.indexOf(".");
+  const slotType = source.slice(0, firstDot);
+  if (firstDot <= 0 || !/^[A-Za-z][A-Za-z0-9_]*$/.test(slotType)) return null;
+  const remainder = source.slice(firstDot + 1);
+  const path = [];
+  let cursor = 0;
+  while (cursor < remainder.length) {
+    const property = /^[A-Za-z][A-Za-z0-9_]*/.exec(remainder.slice(cursor));
+    if (!property) return null;
+    path.push(property[0]);
+    cursor += property[0].length;
+    while (remainder[cursor] === "[") {
+      const indexed = /^\[(0|[1-9][0-9]*)\]/.exec(remainder.slice(cursor));
+      if (!indexed) return null;
+      const index = Number(indexed[1]);
+      if (!Number.isSafeInteger(index) || index > 1000) return null;
+      path.push(index);
+      cursor += indexed[0].length;
+    }
+    if (cursor === remainder.length) break;
+    if (remainder[cursor] !== ".") return null;
+    cursor += 1;
+  }
+  return path.length ? { slotType, path } : null;
+}
+
+function hasNestedSegment(source, segment) {
+  if (!source || typeof source !== "object") return false;
+  return typeof segment === "number"
+    ? Array.isArray(source) && segment < source.length && Object.hasOwn(source, segment)
+    : !Array.isArray(source) && Object.hasOwn(source, segment);
+}
+
+function nestedValue(source, path) {
+  let value = source;
+  for (const segment of path) {
+    if (!hasNestedSegment(value, segment)) return undefined;
+    value = value[segment];
+  }
+  return value;
+}
+
+function replaceNestedValue(source, path, replacement) {
+  if (!path.length || !hasNestedSegment(source, path[0])) return null;
+  const [segment, ...rest] = path;
+  const child = rest.length ? replaceNestedValue(source[segment], rest, replacement) : replacement;
+  if (child === null) return null;
+  if (Array.isArray(source)) {
+    const result = [...source];
+    result[segment] = child;
+    return result;
+  }
+  return { ...source, [segment]: child };
+}
+
+function applyEnumValueRepair(baselineItems, repairedItems, issues) {
+  if (!Array.isArray(baselineItems) || !Array.isArray(repairedItems) || baselineItems.length !== repairedItems.length) {
+    return baselineItems;
+  }
+  let result = baselineItems;
+  for (const issue of issues || []) {
+    const allowed = enumAllowedValues(issue?.expected);
+    const parsedPath = enumFieldPath(issue?.field);
+    if (!allowed || !parsedPath) return baselineItems;
+    const { slotType, path } = parsedPath;
+    const candidates = baselineItems.map((item, index) => ({ item, index })).filter(({ item }) => (
+      String(item?.slotType || item?.slotId || "") === slotType
+      && nestedValue(item, path) === issue.actual
+    ));
+    if (candidates.length !== 1) return baselineItems;
+    const index = candidates[0].index;
+    const replacement = nestedValue(repairedItems[index], path);
+    if (!allowed.includes(replacement)) return baselineItems;
+    const replacedItem = replaceNestedValue(result[index], path, replacement);
+    if (!replacedItem) return baselineItems;
+    result = result.map((item, itemIndex) => itemIndex === index ? replacedItem : item);
+  }
+  return result;
+}
+
 function plannerInput(input, factRegistry) {
   const allowedClaims = (input.claimRegistry || [])
     .filter((claim) => ["verified", "approved"].includes(claim.status));
@@ -537,6 +630,9 @@ async function planSlotsWithConfig(input, config = {}) {
   let latestNormalizedItems;
   let claimRepairBaseline;
   let claimReferenceRepairActive = false;
+  let enumRepairBaseline;
+  let enumRepairIssues;
+  let enumRepairActive = false;
   try {
     contracted = await runPromptContract({
       contractName,
@@ -551,7 +647,9 @@ async function planSlotsWithConfig(input, config = {}) {
         );
         const candidateItems = claimReferenceRepairActive
           ? applyClaimReferenceRepair(claimRepairBaseline, latestNormalizedItems, contract.allowedClaimIds)
-          : latestNormalizedItems;
+          : enumRepairActive
+            ? applyEnumValueRepair(enumRepairBaseline, latestNormalizedItems, enumRepairIssues)
+            : latestNormalizedItems;
         const validated = validateCreativeIr(candidateItems, input.slots, factRegistry, {
           approvedCopy: input.approvedCopy || {},
           claimRegistry: input.claimRegistry || [],
@@ -569,6 +667,12 @@ async function planSlotsWithConfig(input, config = {}) {
           claimReferenceRepairActive = true;
         }
         const semanticRepair = issues.some((issue) => issue.issueType === "semantic");
+        const enumRepair = issues.some((issue) => issue.issueType === "invalid_value" && issue.expected !== undefined);
+        if (enumRepair) {
+          enumRepairBaseline = latestNormalizedItems;
+          enumRepairIssues = issues.filter((issue) => issue.issueType === "invalid_value" && issue.expected !== undefined);
+          enumRepairActive = true;
+        }
         const lengthRepair = issues.some((issue) => issue.issueType === "max_length");
         const languageRepair = issues.some((issue) => issue.issueType === "language");
         const repairPolicy = claimReferenceRepair
@@ -577,6 +681,8 @@ async function planSlotsWithConfig(input, config = {}) {
           ? "Rewrite only the listed artist-facing fields in Simplified Chinese. Translate copied enum tokens there, while preserving structured enum fields, IDs, product facts, approved copy references, asset references and userDirection."
           : semanticRepair
           ? "Repair the listed semantic creative conflict by changing only composition, camera or background fields. Keep product facts, approved copy references, asset references and userDirection unchanged."
+          : enumRepair
+          ? "Repair only the listed invalid enum fields by copying one of their exact allowed values. Preserve every other Creative IR field."
           : lengthRepair
             ? "Shorten only the listed fields to their supplied maximum lengths. Preserve their meaning, product facts, approved copy references, asset references and userDirection."
             : "Repair JSON structure only; do not change creative facts.";

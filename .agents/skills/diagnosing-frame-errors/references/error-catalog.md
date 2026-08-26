@@ -158,6 +158,20 @@ Search by the visible message first, then by module, workflow, status code, or s
 - Confirmed: `2026-08-26`
 - Supersedes: None
 
+## `VALIDATION_ERROR: comparison.composition.negativeSpaceZone is not allowed`
+
+- Module: `server/agents/creativeIrValidator.js`, `server/agents/openaiCompatibleTemuPromptAgent.js`, `server/scripts/verifyPromptAgentProvider.js`
+- Trigger: Generate a `comparison` Creative IR item when the text model selects a negative-space enum outside that slot's allowlist, such as `top_left` instead of `top_center` or `bottom_center`.
+- Error signature: Creative planning returns HTTP `400`, code `VALIDATION_ERROR`, issue type `invalid_value`, and message `comparison.composition.negativeSpaceZone is not allowed`; the failed stage records only one Provider attempt even though one schema-repair attempt is configured.
+- Misleading wrapper: The UI retains an earlier successful planning execution, so its execution count can look like the current request retried twice; production evidence showed the failed stage itself had `attemptCount: 1`.
+- Root cause: `enumValue()` exposed the rejected value and allowlist but did not mark the error repairable or emit the allowlist in its validation issue. `runPromptContract()` therefore failed before invoking the existing repair callback.
+- Fix: Mark only validator failures backed by an explicit enum allowlist as repairable, emit the exact allowed and actual values in the issue, and instruct the repair model to change only listed enum fields by copying an exact allowed value. Server-side merge applies only an unambiguous replacement from that allowlist to the recorded baseline; all other model changes are discarded. Keep all other semantic validation failures fail-closed and retain the one-repair-attempt limit.
+- Regression test: `server/scripts/verifyPromptAgentProvider.js` reproduces a `comparison` response with `negativeSpaceZone: "top_left"`, returns `top_center` plus an unrelated creative-field mutation on the bounded repair call, and asserts the repair receives the exact field, `["top_center","bottom_center"]` allowlist, and rejected value while the unrelated mutation is discarded. It also repairs the indexed enum path `background.palette[0]` without accepting another field mutation. A second invalid enum response remains terminal after exactly two Provider calls. The verifier failed with the production error, the preservation assertion, and the indexed-path error before the complete repair, and passed afterward.
+- Verification: `npm.cmd run verify:prompt-contract-runner`; `npm.cmd run verify:prompt-agent-provider`; `npm.cmd run verify:prompt-compiler`; `npm.cmd run verify:prompt-optimization`; `npm.cmd run verify:prompt-suite-generation`; `npm.cmd run verify:prompt-golden-set`; `npm.cmd run encoding:check`; `git diff --check`
+- Evidence: Production plan `prompt_plan_1787733090410_879416ef8c88`, execution `prompt_execution_1787733546316_94a4af8a6999`, stage `prompt_stage_1787733546316_72e1124cf910`, response SHA-256 `8dc52c30d6cc5f83f2f0e5f1c5437ad5e4c3495424e73bd921d60161e6da9c58`, and observed RED/GREEN verifier evidence on `2026-08-26`.
+- Confirmed: `2026-08-26`
+- Supersedes: None
+
 **Workspace lifecycle**
 
 ## 删除一次侧栏任务后，后续“删除草稿”或“暂停并移除”弹窗的两个按钮都点不动

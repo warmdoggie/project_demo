@@ -1158,6 +1158,98 @@ async function main() {
     "Length repair receives the field, limit and actual length"
   );
 
+  const comparisonInput = input();
+  comparisonInput.slots = [{
+    id: "comparison",
+    slotType: "comparison",
+    slotInstanceId: "suite_slot_02",
+    slotIndex: 2,
+    title: "Comparison",
+    description: "Show the verified product comparison"
+  }];
+  const comparisonItem = creativeItem({
+    slotId: "comparison",
+    slotType: "comparison",
+    slotInstanceId: "suite_slot_02",
+    slotIndex: 2,
+    strategyId: "temu.comparison.general.default.apimart-gemini.v1",
+    composition: {
+      layoutType: "paired_comparison",
+      productAnchor: "distributed",
+      productScalePercent: 38,
+      productRotationDegrees: 0,
+      productCount: 2,
+      negativeSpaceZone: "top_left",
+      depthLayers: ["foreground_product", "background_environment"]
+    },
+    productPresentation: { grouping: "paired", occlusion: "none", contactSurface: "acrylic pedestal" },
+    copy: { approvedCopyId: null, zone: "top_center", alignment: "left", factRefs: ["product_name"], claimRefs: [] },
+    props: []
+  });
+  const enumRepairBodies = [];
+  const enumRepaired = await planSlotsWithConfig(comparisonInput, {
+    baseUrl: "https://example.com/v1", apiKey: "secret", model: "qwen3.7-plus",
+    fetchImpl: async (url, options) => {
+      enumRepairBodies.push(JSON.parse(options.body));
+      const item = enumRepairBodies.length === 1
+        ? comparisonItem
+        : {
+            ...comparisonItem,
+            creativeDirection: "服务商尝试改写其他创意字段",
+            composition: { ...comparisonItem.composition, negativeSpaceZone: "top_center" }
+          };
+      return response({ model: "qwen-resolved", choices: [{ message: { content: JSON.stringify({ items: [item] }) }, finish_reason: "stop" }] });
+    }
+  });
+  expect(enumRepairBodies.length === 2 && enumRepaired.items[0].composition.negativeSpaceZone === "top_center",
+    "An enum value outside a slot allowlist triggers one bounded repair request");
+  expect(enumRepaired.items[0].creativeDirection === comparisonItem.creativeDirection,
+    "Enum repair preserves every Creative IR field outside the listed enum path");
+  expect(enumRepairBodies[1].messages[0].content.includes("exact allowed values"),
+    "Enum repair is narrowly instructed to copy one of the supplied allowed values");
+  const enumRepairRequest = JSON.parse(enumRepairBodies[1].messages.at(-1).content);
+  expect(enumRepairRequest.issues.some((issue) => issue.field === "comparison.composition.negativeSpaceZone"
+    && issue.issueType === "invalid_value"
+    && issue.expected === '["top_center","bottom_center"]'
+    && issue.actual === "top_left"),
+  "Enum repair receives the exact field, allowed values and rejected value");
+
+  let repeatedInvalidEnumCalls = 0;
+  const repeatedInvalidEnumError = await expectReject(() => planSlotsWithConfig(comparisonInput, {
+    baseUrl: "https://example.com/v1", apiKey: "secret", model: "qwen3.7-plus",
+    fetchImpl: async () => {
+      repeatedInvalidEnumCalls += 1;
+      return response({ model: "qwen-resolved", choices: [{ message: { content: JSON.stringify({ items: [comparisonItem] }) }, finish_reason: "stop" }] });
+    }
+  }), "VALIDATION_ERROR", "A second invalid enum response remains rejected");
+  expect(repeatedInvalidEnumCalls === 2 && repeatedInvalidEnumError.promptAttempts.length === 2,
+    "Invalid enum values receive at most one repair request and retain both attempts");
+
+  const indexedEnumItem = {
+    ...comparisonItem,
+    composition: { ...comparisonItem.composition, negativeSpaceZone: "top_center" },
+    background: { ...comparisonItem.background, palette: ["not_allowed", "soft_white"] }
+  };
+  let indexedEnumCalls = 0;
+  const indexedEnumRepaired = await planSlotsWithConfig(comparisonInput, {
+    baseUrl: "https://example.com/v1", apiKey: "secret", model: "qwen3.7-plus",
+    fetchImpl: async () => {
+      indexedEnumCalls += 1;
+      const item = indexedEnumCalls === 1
+        ? indexedEnumItem
+        : {
+            ...indexedEnumItem,
+            objective: "服务商尝试改写数组枚举之外的字段",
+            background: { ...indexedEnumItem.background, palette: ["neutral_gray", "soft_white"] }
+          };
+      return response({ model: "qwen-resolved", choices: [{ message: { content: JSON.stringify({ items: [item] }) }, finish_reason: "stop" }] });
+    }
+  });
+  expect(indexedEnumCalls === 2 && indexedEnumRepaired.items[0].background.palette[0] === "neutral_gray",
+    "An indexed enum path accepts one exact allowlisted repair value");
+  expect(indexedEnumRepaired.items[0].objective === indexedEnumItem.objective,
+    "Indexed enum repair preserves every field outside the listed array path");
+
   const topLevel = await planSlotsWithConfig(input(), {
     baseUrl: "https://example.com/v1", apiKey: "secret", model: "qwen3.6-flash",
     fetchImpl: async () => response({
@@ -1279,7 +1371,7 @@ async function main() {
   expect(liveFailure.report.requestedModel === "qwen-live-test", "Failed live preflight retains the requested model");
   expect(!JSON.stringify(liveFailure.report).includes("live-test-secret"), "Failed live preflight does not expose the API key");
 
-  console.log(JSON.stringify({ ok: true, cases: 65 }, null, 2));
+  console.log(JSON.stringify({ ok: true, cases: 68 }, null, 2));
 }
 
 main().catch((error) => {
