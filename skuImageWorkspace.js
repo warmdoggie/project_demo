@@ -78,6 +78,7 @@
       taskId: null,
       assets: [],
       userPrompt: "",
+      repairProductDefects: false,
       facts: { productType: "", skuName: "", colorDescription: "", colorValue: "", textureType: "", notes: "" },
       groups: {
         texture: { phase: "idle", job: null, versions: [], assets: [], error: "" }
@@ -142,6 +143,10 @@
       update({ userPrompt: String(value || "") });
     }
 
+    function setRepairProductDefects(value) {
+      update({ repairProductDefects: value === true });
+    }
+
     function reset() {
       inputRevision += 1;
       uploadRun += 1;
@@ -152,6 +157,7 @@
         taskId: null,
         assets: [],
         userPrompt: "",
+        repairProductDefects: false,
         facts: { productType: "", skuName: "", colorDescription: "", colorValue: "", textureType: "", notes: "" },
         groups: { texture: { phase: "idle", job: null, versions: [], assets: [], error: "" } },
         message: ""
@@ -185,6 +191,7 @@
         taskId: task.id,
         assets: productAssets,
         userPrompt: String(task.brief?.skuImagePrompt || ""),
+        repairProductDefects: task.brief?.skuImageOptions?.repairProductDefects === true,
         facts: {
           productType: String(facts.productType || ""),
           skuName: String(facts.skuName || ""),
@@ -283,7 +290,8 @@
         assets: [...state.assets],
         facts: { ...state.facts },
         userPrompt: state.userPrompt.trim(),
-        modelConfig: { ...getModelConfig(), size: "1:1", quality: "high" },
+        repairProductDefects: state.repairProductDefects,
+        modelConfig: { ...getModelConfig(), size: "1:1", quality: state.repairProductDefects ? "high" : "draft" },
         idempotencyKey: globalThis.crypto?.randomUUID?.() || `${Date.now()}`
       };
       if (!submission.taskId || !submission.assets.length) throw new Error("请选择商品参考图后重新生成");
@@ -308,6 +316,7 @@
             kinds: ["texture"],
             modelConfig: { ...submission.modelConfig },
             userPrompt: submission.userPrompt,
+            repairProductDefects: submission.repairProductDefects === true,
             idempotencyKey: submission.idempotencyKey
           }
         });
@@ -361,7 +370,8 @@
       const submission = {
         facts: { ...state.facts },
         userPrompt: state.userPrompt.trim(),
-        modelConfig: { ...getModelConfig(), size: "1:1", quality: "high" },
+        repairProductDefects: state.repairProductDefects,
+        modelConfig: { ...getModelConfig(), size: "1:1", quality: state.repairProductDefects ? "high" : "draft" },
         idempotencyKey: globalThis.crypto?.randomUUID?.() || `${Date.now()}`
       };
       const uploaded = await ensureUploaded();
@@ -398,6 +408,7 @@
       setField,
       setFiles,
       setPrompt,
+      setRepairProductDefects,
       subscribe(listener) {
         listeners.add(listener);
         listener(snapshot());
@@ -512,12 +523,9 @@
         });
       }
       const fields = {
-        skuImageProductType: "productType",
-        skuImageSkuName: "skuName",
         skuImageColorDescription: "colorDescription",
         skuImageColorValue: "colorValue",
-        skuImageTextureType: "textureType",
-        skuImageNotes: "notes"
+        skuImageTextureType: "textureType"
       };
       Object.entries(fields).forEach(([id, key]) => {
         const input = byId(id);
@@ -525,6 +533,10 @@
       });
       const prompt = byId("skuImageUserPrompt");
       if (prompt && documentRef.activeElement !== prompt) prompt.value = state.userPrompt;
+      const repairProductDefects = byId("skuImageRepairProductDefects");
+      if (repairProductDefects && documentRef.activeElement !== repairProductDefects) {
+        repairProductDefects.checked = state.repairProductDefects === true;
+      }
       const hasProductInput = Boolean(selectedFileCount || state.assets.length);
       const generationReady = Boolean(hasProductInput && state.userPrompt.trim());
       const generate = byId("skuImageGenerate");
@@ -569,15 +581,13 @@
       if (element) element.addEventListener(event, handler);
     };
     const fields = {
-      skuImageProductType: "productType",
-      skuImageSkuName: "skuName",
       skuImageColorDescription: "colorDescription",
       skuImageColorValue: "colorValue",
-      skuImageTextureType: "textureType",
-      skuImageNotes: "notes"
+      skuImageTextureType: "textureType"
     };
     Object.entries(fields).forEach(([id, key]) => bind(id, "input", (event) => controller.setField(key, event.target.value)));
     bind("skuImageUserPrompt", "input", (event) => controller.setPrompt(event.target.value));
+    bind("skuImageRepairProductDefects", "change", (event) => controller.setRepairProductDefects(event.target.checked));
     bind("skuImageFiles", "change", (event) => {
       const incomingFiles = [...(event.target.files || [])];
       const merged = uploadFiles?.mergeImageFiles(selectedFiles, incomingFiles, 2)

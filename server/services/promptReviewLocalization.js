@@ -44,9 +44,17 @@ const DEFAULT_COPY_MEANINGS = Object.freeze({
 
 function scrubAllowedOriginals(value, { allowedOriginals = [], allowedIdentifiers = [] } = {}) {
   let scrubbed = String(value || "");
-  [...new Set([...allowedOriginals, ...allowedIdentifiers].map((item) => String(item || "").trim()).filter(Boolean))]
+  const registered = [...new Set([...allowedOriginals, ...allowedIdentifiers].map((item) => String(item || "").trim()).filter(Boolean))];
+  registered
     .sort((left, right) => right.length - left.length)
     .forEach((original) => { scrubbed = scrubbed.split(original).join(""); });
+  const registeredLatinPhrases = registered
+    .map((original) => (original.match(/[A-Za-z]{2,}/g) || []).join(" ").toLowerCase())
+    .filter(Boolean);
+  scrubbed = scrubbed.replace(/[A-Za-z]{2,}(?:[\s-]+[A-Za-z]{2,})+/g, (candidate) => {
+    const normalized = (candidate.match(/[A-Za-z]{2,}/g) || []).join(" ").toLowerCase();
+    return registeredLatinPhrases.some((original) => original.includes(normalized)) ? "" : candidate;
+  });
   return scrubbed;
 }
 

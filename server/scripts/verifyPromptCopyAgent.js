@@ -100,6 +100,26 @@ async function main() {
   expect(repairBodies.length === 2 && repaired.meta.attempts.length === 2, "Schema-invalid copy response repairs exactly once");
   expect(repairBodies[1].messages.at(-1).content.includes("unknown"), "Copy repair request contains schema differences");
 
+  const languageRepairBodies = [];
+  const languageRepairPayloads = [{ items: [
+    { claimId: "claim_001", copyId: "copy_claim_001_01", text: "\u6c34\u6da6\u5149\u6cfd" },
+    { claimId: "claim_002", copyId: "copy_claim_002_01", text: "\u900f\u660e\u74f6\u8eab" }
+  ] }, { items: validItems }];
+  const languageRepaired = await suggestCopiesWithConfig({ claims, slots }, {
+    baseUrl: "https://example.com/v1", apiKey: "secret", model: "qwen3.7-plus",
+    fetchImpl: async (url, options) => {
+      languageRepairBodies.push(JSON.parse(options.body));
+      return { ok: true, status: 200, json: async () => ({
+        model: "qwen-copy-resolved",
+        choices: [{ finish_reason: "stop", message: { content: JSON.stringify(languageRepairPayloads.shift()) } }]
+      }) };
+    }
+  });
+  const languageRepairInput = JSON.parse(languageRepairBodies[1].messages.at(-1).content);
+  expect(languageRepairBodies.length === 2 && languageRepaired.meta.attempts.length === 2, "Non-ASCII copy response repairs exactly once");
+  expect(languageRepairInput.issues.every((issue) => issue.issueType === "language"), "Copy repair receives language issues for non-ASCII suggestions");
+  expect(languageRepaired.items.every((item) => /^[\x00-\x7F]+$/.test(item.text)), "Language repair returns ASCII-only English copy");
+
   const cardinalityRepairBodies = [];
   const singleClaim = [claims[0]];
   const duplicatedBySlot = {
@@ -141,7 +161,7 @@ async function main() {
     { claimId: "claim_002", copyId: "copy_claim_002_01", text: "CLEAR BOTTLE DESIGN" }
   ] }, claims)), "VALIDATION_ERROR", "Unfounded digits and comparison are rejected");
 
-  console.log(JSON.stringify({ ok: true, cases: 20 }, null, 2));
+  console.log(JSON.stringify({ ok: true, cases: 23 }, null, 2));
 }
 
 main().catch((error) => {

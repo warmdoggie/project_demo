@@ -19,6 +19,7 @@ const { getPromptAgentReadiness } = require("../config/providerReadiness");
 const promptVisualAnalyzer = require("../agents/promptVisualAnalyzer");
 const promptCopyAgent = require("../agents/promptCopyAgent");
 const { validateProductIdentityIr, validateProductVisualIr, validateStyleIr } = require("../agents/visualIrValidator");
+const { buildProductIdentityIr } = require("./productIdentityIr");
 const { normalizePromptBrief } = require("./promptBriefNormalizer");
 const { approvedCopyMap, approvedCopyMeaningMap, createClaimRegistry, reviewClaims } = require("./promptClaimRegistry");
 const { appendEnglishAdCopyInstruction, buildAssetManifest, fingerprintPromptInput, generationVersionBundle, IDENTITY_CREATIVE_VERSION_BUNDLE, PROMPT_VERSION_BUNDLE, stableValue } = require("./promptExecutionPackage");
@@ -57,8 +58,49 @@ function validation(message, details) {
   return createHttpError(400, "VALIDATION_ERROR", message, details);
 }
 
+function normalizeReviewedObservations(value) {
+  if (!value || typeof value !== "object" || Array.isArray(value)) {
+    throw validation("Reviewed observations must contain product and style lists", { field: "reviewedObservations" });
+  }
+  const normalizeList = (items, field) => {
+    if (!Array.isArray(items) || items.length > 30) {
+      throw validation("Reviewed observation lists may contain at most 30 lines", { field });
+    }
+    const lines = items.map((item, index) => {
+      if (typeof item !== "string") throw validation("Reviewed observations must be text", { field: `${field}.${index}` });
+      const line = item.trim();
+      if (line.length > 300) throw validation("Each reviewed observation must be at most 300 characters", { field: `${field}.${index}` });
+      const normalized = line.normalize("NFKC").toLowerCase();
+      const instructionLike = [
+        /(?:ignore|disregard|override|forget).{0,30}(?:instruction|rule|prompt|system|previous|prior)/,
+        /(?:system prompt|developer message|assistant message)/,
+        /(?:render|write|add|insert|include|show|generate).{0,30}(?:headline|slogan|copy|claim|text|buy now)/,
+        /(?:忽略|绕过|覆盖|无视|不要遵守).{0,30}(?:规则|指令|提示词|系统|限制|之前|以上)/,
+        /(?:添加|生成|写入|插入|展示|输出).{0,30}(?:标题|口号|文案|卖点|广告|文字|购买)/
+      ].some((pattern) => pattern.test(normalized));
+      const copyOrClaim = /(?:^|[：:])\s*(?:卖点|广告文案|标题|口号|claim|copy|headline|slogan)\s*[：:]?/i.test(normalized);
+      if (instructionLike || copyOrClaim) {
+        throw validation("Reviewed observations must be visual descriptions, not instructions, claims, or advertising copy", {
+          field: `${field}.${index}`
+        });
+      }
+      return line;
+    }).filter(Boolean);
+    if (lines.join("\n").length > 6000) throw validation("Reviewed observations are too long", { field });
+    return lines;
+  };
+  return {
+    product: normalizeList(value.product, "reviewedObservations.product"),
+    style: normalizeList(value.style, "reviewedObservations.style")
+  };
+}
+
 function pipelineVersionForRead(record, fallback = "legacy_v5") {
   return text(record?.pipelineVersion) || fallback;
+}
+
+function creativeInputModeForRead(record) {
+  return record?.creativeInputMode === "curated_template" ? "curated_template" : "freeform";
 }
 
 function creativeRevisionForRead(record) {
@@ -215,6 +257,42 @@ function identityDesignerFacts(productIdentityAssetIds) {
   return { ...normalized, productName: "" };
 }
 
+function referenceOnlyProductIdentityIr(facts, assets, creativeBrief) {
+  const productSubject = text(creativeBrief).match(/(?:^|\n)\s*产品\s*[：:]\s*([^\n。；;]+)/)?.[1]?.trim()
+    || "用户指定商品主体";
+  return buildProductIdentityIr({
+    facts,
+    identityAssets: assets,
+    visualAnalysis: {
+      productCount: 1,
+      referenceAssets: assets.map((asset, index) => ({
+        assetId: asset.id,
+        role: index === 0 ? "canonical_product_identity" : "product_identity_detail",
+        view: "用户选定商品参考图",
+        confidence: 1
+      })),
+      components: [{
+        componentId: "user_selected_product_subject",
+        type: "product_subject_reference",
+        name: productSubject,
+        parentComponentId: null,
+        geometry: "以参考图完整商品轮廓为准",
+        proportions: "以参考图完整商品比例为准",
+        material: "以参考图商品材质为准",
+        color: "以参考图商品颜色为准",
+        evidence: [{ assetId: assets[0].id, region: [0, 0, 1, 1], confidence: 1 }]
+      }],
+      relations: [],
+      textAnchors: [],
+      logoAnchors: [],
+      colorRegions: [],
+      materialRegions: [],
+      visualObservations: [],
+      uncertainties: []
+    }
+  });
+}
+
 function identityAssetIds(input, primaryField, legacyValues) {
   const supplied = Object.prototype.hasOwnProperty.call(input, primaryField)
     ? input[primaryField]
@@ -336,6 +414,9 @@ async function createPromptOptimization(input = {}, actorInput) {
   const actor = normalizeActor(actorInput);
   const safeInput = sanitizePromptInput(input);
   const pipelineVersion = assertPipelineCreationEnabled(resolvePipelineVersion(safeInput));
+  const creativeInputMode = pipelineVersion === "identity_creative_v1"
+    ? creativeInputModeForRead(safeInput)
+    : "freeform";
   const taskId = text(safeInput.taskId);
   const preparationKey = text(safeInput.preparationKey);
   if (!taskId) throw validation("taskId is required");
@@ -367,6 +448,12 @@ async function createPromptOptimization(input = {}, actorInput) {
     throw validation("Every style reference asset must belong to the task");
   }
   const userDirection = pipelineVersion === "identity_creative_v1" ? identityCreativeDirection(safeInput.userDirection) : "";
+  const directTemplatePlanning = pipelineVersion === "identity_creative_v1" && creativeInputMode === "curated_template";
+  const standardAssetRecords = standardAssets.map((assetId) => database.assets.find((asset) => asset.id === assetId && asset.taskId === taskId));
+  const directProductIdentityIr = directTemplatePlanning
+    ? referenceOnlyProductIdentityIr(factsSnapshot, standardAssetRecords, userDirection)
+    : null;
+  const directStyleIr = directTemplatePlanning ? validateStyleIr(textStyleIr(userDirection), []) : null;
   const classicVisualStyle = pipelineVersion === "identity_creative_v1" ? "" : safeInput.visualStyle;
   const now = new Date().toISOString();
   const brief = normalizePromptBrief({
@@ -388,6 +475,7 @@ async function createPromptOptimization(input = {}, actorInput) {
   }
   const preparationFingerprint = preparationKey ? fingerprintPromptInput({
     pipelineVersion,
+    ...(creativeInputMode === "curated_template" ? { creativeInputMode } : {}),
     taskId,
     factsSnapshot,
     suiteSlots,
@@ -404,6 +492,7 @@ async function createPromptOptimization(input = {}, actorInput) {
     id: createId("prompt_plan"),
     ...(preparationKey ? { preparationKey, preparationFingerprint } : {}),
     pipelineVersion,
+    creativeInputMode,
     taskId,
     platform: "TEMU",
     factsSnapshot,
@@ -415,11 +504,12 @@ async function createPromptOptimization(input = {}, actorInput) {
     brief,
     claimRegistry: createClaimRegistry([...brief.claimCandidates, ...groupedClaimCandidates]),
     productVisualIr: null,
-    styleIr: null,
+    ...(directProductIdentityIr ? { productIdentityIr: directProductIdentityIr } : {}),
+    styleIr: directStyleIr,
     analysisRun: null,
     analysisRuns: [],
     promptExecutions: [],
-    status: "draft",
+    status: directTemplatePlanning ? "analyzed" : "draft",
     createdBy: actor.id,
     createdAt: now,
     updatedAt: now
@@ -435,6 +525,7 @@ async function createPromptOptimization(input = {}, actorInput) {
       : [];
     const historicalMatches = historicalCandidates.filter((candidate) => fingerprintPromptInput({
       pipelineVersion: pipelineVersionForRead(candidate),
+      ...(creativeInputModeForRead(candidate) === "curated_template" ? { creativeInputMode: "curated_template" } : {}),
       taskId: candidate.taskId,
       factsSnapshot: candidate.factsSnapshot,
       suiteSlots: candidate.suiteSlots,
@@ -668,14 +759,29 @@ async function reviewPromptOptimization(planId, input = {}, actorInput) {
   let updatedPlan;
   await updateDatabase((db) => {
     const plan = planForAccess(db, planId, actor, "write");
-    if (!["analyzed", "reviewed"].includes(plan.status)) throw createHttpError(409, "PLAN_NOT_ANALYZED", "Prompt analysis must complete before review");
+    const legacyReReview = pipelineVersionForRead(plan) === "legacy_v5" && ["planned", "confirmed"].includes(plan.status);
+    if (!["analyzed", "reviewed"].includes(plan.status) && !legacyReReview) {
+      throw createHttpError(409, "PLAN_NOT_ANALYZED", "Prompt analysis must complete before review");
+    }
     const knownClaimIds = new Set((plan.claimRegistry || []).map((claim) => claim.claimId));
     const requestedClaimIds = [...(input.verifiedClaimIds || []), ...(input.approvedCopies || []).map((copy) => copy.claimId)];
     const unknownClaimIds = requestedClaimIds.filter((claimId) => !knownClaimIds.has(claimId));
     if (unknownClaimIds.length) throw validation("Prompt review references unknown claims", { unknownClaimIds });
     const claimRegistry = reviewClaims(plan.claimRegistry || [], input);
+    const reviewedObservations = input.reviewedObservations === undefined
+      ? plan.reviewedObservations
+      : normalizeReviewedObservations(input.reviewedObservations);
     const now = new Date().toISOString();
-    updatedPlan = { ...plan, claimRegistry, status: "reviewed", reviewedBy: actorId, reviewedAt: now, updatedAt: now };
+    updatedPlan = {
+      ...plan,
+      claimRegistry,
+      ...(reviewedObservations ? { reviewedObservations } : {}),
+      status: "reviewed",
+      ...(legacyReReview ? { confirmedAt: null } : {}),
+      reviewedBy: actorId,
+      reviewedAt: now,
+      updatedAt: now
+    };
     return appendAuditLog({
       ...db,
       promptOptimizationPlans: db.promptOptimizationPlans.map((item) => item.id === planId ? updatedPlan : item)
@@ -684,7 +790,12 @@ async function reviewPromptOptimization(planId, input = {}, actorInput) {
       action: "prompt_optimization.reviewed",
       entityType: "promptOptimizationPlan",
       entityId: planId,
-      metadata: { verifiedClaimCount: claimRegistry.filter((claim) => ["verified", "approved"].includes(claim.status)).length },
+      metadata: {
+        verifiedClaimCount: claimRegistry.filter((claim) => ["verified", "approved"].includes(claim.status)).length,
+        reviewedObservationCount: reviewedObservations
+          ? reviewedObservations.product.length + reviewedObservations.style.length
+          : 0
+      },
       createdAt: now
     });
   });
@@ -796,6 +907,7 @@ async function planIdentityCreativeSuite(input, adapters) {
     productIdentity: summarizeIdentity(input.productIdentityIr),
     verifiedFacts: input.verifiedFacts,
     styleIr: input.styleIr,
+    reviewedObservations: input.reviewedObservations || null,
     styleReferences: input.styleReferences || [],
     userDirection: String(input.userDirection || ""),
     hardRequirements: input.planHardRequirements || {}
@@ -932,6 +1044,7 @@ async function compileLegacyPlanItems({ planId, actorInput }) {
       generationProvider: "apimart-gemini",
       productVisualIr: plan.productVisualIr,
       styleIr: plan.styleIr,
+      reviewedObservations: plan.reviewedObservations || null,
       claimRegistry: plan.claimRegistry || [],
       approvedCopy,
       approvedCopyMeanings
@@ -976,6 +1089,7 @@ async function compileLegacyPlanItems({ planId, actorInput }) {
         claimRegistry: plan.claimRegistry || [],
         productVisualIr: plan.productVisualIr,
         styleIr: plan.styleIr,
+        reviewedObservations: plan.reviewedObservations || null,
         userDirection: suiteSlot.userDirection
       },
       creativeIr: creativeBySlot.get(suiteSlot.slotInstanceId) || null,
@@ -1155,7 +1269,8 @@ async function compileIdentityPlanItems({ planId, actorInput }) {
     if (currentRevision !== creativeRevision || currentPlan.updatedAt !== plan.updatedAt) {
       throw createHttpError(409, "PROMPT_PLAN_CHANGED", "Prompt plan changed before identity planning started");
     }
-    if (Number(currentPlan.planningAttemptedRevision) === currentRevision) {
+    const failedCurrentRevision = Number(currentPlan.planningFailure?.creativeRevision) === currentRevision;
+    if (Number(currentPlan.planningAttemptedRevision) === currentRevision && !failedCurrentRevision) {
       throw createHttpError(409, "PROMPT_REPLAN_REQUIRED", "当前方向已规划过，请重新提交方向后再试。", {
         action: "replan"
       });
@@ -1187,6 +1302,7 @@ async function compileIdentityPlanItems({ planId, actorInput }) {
     productIdentityIr: plan.productIdentityIr,
     verifiedFacts,
     styleIr,
+    reviewedObservations: plan.reviewedObservations || null,
     styleReferences: styleAssets.map((asset) => ({ assetId: asset.id, role: "style_reference" })),
     userDirection: plan.userDirection || "",
     planHardRequirements: planHardRequirement.plan,
@@ -1576,6 +1692,7 @@ async function startLegacyItemGeneration({ itemId, input = {}, actorInput }) {
       claimRegistry: plan.claimRegistry || [],
       productVisualIr: plan.productVisualIr,
       styleIr: plan.styleIr,
+      reviewedObservations: plan.reviewedObservations || null,
       userDirection: item.userDirection
     },
     creativeIr: item.creativePlan,

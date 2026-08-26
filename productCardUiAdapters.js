@@ -435,6 +435,7 @@
         taskId: task.id,
         preparationKey: input.clientSubmissionId || task.id,
         pipelineVersion: input.pipelineVersion,
+        creativeInputMode: input.creativeInputMode,
         ...(identityMode ? {} : { productFacts }),
         suiteSlots: input.suiteSlots,
         styleReferenceAssetIds: styleAssets.map((asset) => asset.id),
@@ -457,7 +458,7 @@
     if (created.replayed && activeExecution) {
       return { productCardSubmission, task, standardAssets, styleAssets, productFacts, plan: created.plan, pending: true };
     }
-    if (created.replayed && created.plan?.status !== "draft") {
+    if ((created.replayed && created.plan?.status !== "draft") || created.plan?.status === "analyzed") {
       return { productCardSubmission, task, standardAssets, styleAssets, productFacts, plan: created.plan };
     }
     const analyzed = await options.apiRequest(`/api/prompt-optimizations/${created.plan.id}/analyze`, {

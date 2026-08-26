@@ -78,7 +78,8 @@ if (typeof document !== "undefined") (function definePromptOptimizationWorkspace
     readOnly: false,
     foreignTask: false,
     copying: false,
-    copyRequestId: ""
+    copyRequestId: "",
+    analysisReviewExpanded: false
   };
   const localFilesByInput = new Map([
     ["temuProductIdentityFiles", []],
@@ -94,12 +95,25 @@ if (typeof document !== "undefined") (function definePromptOptimizationWorkspace
   const workspaceFieldIds = [
     "temuProductName", "temuBrand", "temuDimensions", "temuPackageText", "temuSkus",
     "temuClaims", "temuUsageAdvice", "temuModelProfile", "temuVisualStyle",
-    "temuPromptPipelineVersion", "temuCreativeDirection"
+    "temuPromptPipelineVersion", "temuCreativeInputMode", "temuCreativeDirection",
+    "temuSuiteTemplateId", "temuSuiteTemplateMarket", "temuSuiteTemplateImageCount",
+    "temuSuiteTemplateShadeCount", "temuSuiteTemplateCustomDetails", "temuSuiteTemplateDraft"
   ];
+  const inputHistory = global.FrameInputHistory?.mountInputHistories(root, {
+    fieldIds: [
+      "temuProductName", "temuBrand", "temuDimensions", "temuPackageText", "temuSkus",
+      "temuClaims", "temuUsageAdvice", "temuModelProfile", "temuVisualStyle"
+    ],
+    storage: global.FrameInputHistory.safeBrowserStorage(global),
+    getIdentityKey: () => global.FrameWorkspaceAccess?.getIdentityKey?.() || "guest"
+  });
   const readOnlyControlIds = [
     "temuCreatePlan", "temuApproveAnalysis", "temuGenerateSuite",
+    "temuReturnToAnalysis",
     "temuAddSuiteSlot", "temuProductIdentityFiles", "temuCreativeReferenceFiles", "temuPromptPipelineVersion", "temuCreativeDirection",
-    "temuReplanDirection", "temuReplanCreative"
+    "temuCreativeInputMode", "temuSuiteTemplateId", "temuSuiteTemplateMarket", "temuSuiteTemplateImageCount",
+    "temuSuiteTemplateShadeCount", "temuSuiteTemplateCustomDetails", "temuSuiteTemplateDraft", "temuApplySuiteTemplate",
+    "temuReplanDirection", "temuReplanCreative", "temuProductObservationsInput", "temuStyleObservationsInput"
   ];
   let activeRender = Promise.resolve();
   let renderSequence = 0;
@@ -177,31 +191,63 @@ if (typeof document !== "undefined") (function definePromptOptimizationWorkspace
     });
   }
 
+  function completedSuiteRegenerationSlotIds(snapshot = state) {
+    if (!snapshot.items.length) return [];
+    const successfulStatuses = new Set(["succeeded", "manual_review_required"]);
+    const latestJobsByItemId = new Map();
+    snapshot.jobs.map((entry) => entry?.job || entry).filter(Boolean).forEach((job) => {
+      const itemId = job.promptOptimizationItemId;
+      if (!itemId) return;
+      const previous = latestJobsByItemId.get(itemId);
+      if (!previous || String(job.createdAt || "").localeCompare(String(previous.createdAt || "")) > 0) {
+        latestJobsByItemId.set(itemId, job);
+      }
+    });
+    if (!snapshot.items.every((item) => successfulStatuses.has(latestJobsByItemId.get(item.id)?.status))) return [];
+    return snapshot.items.map((item) => item.slotInstanceId || item.slotId).filter(Boolean);
+  }
+
   function applyActivityState() {
     const createButton = document.querySelector("#temuCreatePlan");
     const approveButton = document.querySelector("#temuApproveAnalysis");
     const generateSuiteButton = document.querySelector("#temuGenerateSuite");
+    const returnToAnalysisButton = document.querySelector("#temuReturnToAnalysis");
     const cancelSuiteButton = document.querySelector("#temuCancelGeneration");
     const replanInput = document.querySelector("#temuReplanDirection");
     const replanButton = document.querySelector("#temuReplanCreative");
     const analysisStatus = document.querySelector("#temuAnalysisActionStatus");
     const suiteProgress = document.querySelector("#temuSuiteProgress");
-    const showingAnalysis = Boolean(state.plan) && state.items.length === 0;
+    const showingAnalysis = Boolean(state.plan) && (state.items.length === 0 || state.analysisReviewExpanded);
     const showingPrompts = state.items.length > 0;
     const identityConfirmationReady = state.plan?.pipelineVersion === "identity_creative_v1"
       && Boolean(state.plan?.confirmationSummary);
-    if (approveButton) approveButton.textContent = state.activity.approving ? "正在生成 Prompt…" : "确认并生成 Prompt";
+    const completedRegenerationSlotIds = completedSuiteRegenerationSlotIds();
+    if (approveButton) approveButton.textContent = state.activity.approving
+      ? "正在生成 Prompt…"
+      : state.items.length
+        ? "确认修改并重新生成 Prompt"
+        : "确认并生成 Prompt";
+    if (returnToAnalysisButton) {
+      returnToAnalysisButton.textContent = state.analysisReviewExpanded ? "返回详细 Prompt" : "返回分析结果并修改";
+      returnToAnalysisButton.disabled = Boolean(state.activity.approving);
+    }
     if (generateSuiteButton) {
       generateSuiteButton.textContent = state.activity.generating
         ? "正在启动整套生成…"
+        : completedRegenerationSlotIds.length
+          ? "重新生成整套并进入成片"
         : identityConfirmationReady
           ? "确认以上内容并生成整套"
           : "生成整套并进入成片";
     }
     if (replanButton) {
+      const retryingDetailedPrompt = state.plan?.status === "reviewed"
+        && Number(state.plan?.planningFailure?.creativeRevision) === Number(state.plan?.creativeRevision || 1);
       replanButton.textContent = state.activity.approving
         ? "正在重新规划…"
-        : "修改方向并重新规划（不生图）";
+        : retryingDetailedPrompt
+          ? "重新生成详细 Prompt（不重新分析）"
+          : "修改方向并重新规划（不生图）";
     }
     if (state.readOnly) return;
     if (createButton) createButton.disabled = Boolean(state.activity.planning);
@@ -213,6 +259,7 @@ if (typeof document !== "undefined") (function definePromptOptimizationWorkspace
     }
     const terminalJobs = new Set(["succeeded", "manual_review_required", "partial_failed", "failed", "partial_cancelled", "cancelled"]);
     const activeJobs = state.jobs.filter((job) => !terminalJobs.has((job?.job || job)?.status));
+    if (generateSuiteButton) generateSuiteButton.disabled = Boolean(state.activity.generating) || activeJobs.length > 0;
     if (cancelSuiteButton) cancelSuiteButton.hidden = activeJobs.length === 0;
     if (replanInput) replanInput.disabled = Boolean(state.activity.approving);
     if (replanButton) replanButton.disabled = Boolean(state.activity.approving);
@@ -443,6 +490,17 @@ if (typeof document !== "undefined") (function definePromptOptimizationWorkspace
     return selectedPipelineVersion() === "identity_creative_v1";
   }
 
+  function syncCreativeInputModeUi() {
+    const modeSelector = document.querySelector("#temuCreativeInputMode");
+    const selectedTemplateMode = modeSelector?.value === "curated_template";
+    const templateMode = isIdentityMode() && selectedTemplateMode;
+    if (modeSelector) modeSelector.value = selectedTemplateMode ? "curated_template" : "freeform";
+    const freeformPanel = root.querySelector("[data-freeform-creative-input]");
+    const templatePanel = root.querySelector("[data-suite-template-input]");
+    if (freeformPanel) freeformPanel.hidden = !isIdentityMode() || templateMode;
+    if (templatePanel) templatePanel.hidden = !templateMode;
+  }
+
   function syncPipelineModeUi(version = selectedPipelineVersion()) {
       const identityMode = version === "identity_creative_v1";
       const selector = document.querySelector("#temuPromptPipelineVersion");
@@ -459,6 +517,7 @@ if (typeof document !== "undefined") (function definePromptOptimizationWorkspace
       legacyInputs.open = !identityMode;
     }
     root.querySelectorAll("[data-identity-only]").forEach((element) => { element.hidden = !identityMode; });
+    syncCreativeInputModeUi();
     const hint = document.querySelector("#temuPipelineModeHint");
     if (hint) hint.textContent = identityMode
       ? "Nano Banana Pro：只需产品身份图，可选创意参考图和一句话方向；生成前会先给你确认。"
@@ -590,7 +649,11 @@ if (typeof document !== "undefined") (function definePromptOptimizationWorkspace
     activeWorkspaceState = createPromptOptimizationWorkspaceState(snapshot);
     workspaceFieldIds.forEach((id) => {
       const field = document.querySelector(`#${id}`);
-      if (field) field.value = String(snapshot.formValues?.[id] || (id === "temuPromptPipelineVersion" ? "legacy_v5" : ""));
+      const fallback = id === "temuPromptPipelineVersion" ? "legacy_v5"
+        : id === "temuCreativeInputMode" ? "freeform"
+          : id === "temuSuiteTemplateId" ? "charm_lip_oil"
+            : "";
+      if (field) field.value = String(snapshot.formValues?.[id] || fallback);
     });
 
     const plannedSlots = snapshot.plan?.suiteSlots || [];
@@ -626,6 +689,7 @@ if (typeof document !== "undefined") (function definePromptOptimizationWorkspace
     state.standardAssets = [...(snapshot.standardAssets || [])];
     state.styleAssets = [...(snapshot.styleAssets || [])];
     state.activity = { ...(snapshot.activity || {}) };
+    state.analysisReviewExpanded = Boolean(snapshot.analysisReviewExpanded);
     const replanInput = document.querySelector("#temuReplanDirection");
     const nextReplanSnapshotKey = `${snapshot.key}:${state.plan?.id || ""}:${state.plan?.creativeRevision || 1}`;
     if (replanInput && nextReplanSnapshotKey !== replanDirectionSnapshotKey) {
@@ -644,6 +708,7 @@ if (typeof document !== "undefined") (function definePromptOptimizationWorkspace
 
     document.querySelector("#temuPlanItems").innerHTML = "";
     document.querySelector("#temuAnalysisReview").hidden = true;
+    document.querySelector("#temuReturnToAnalysis").hidden = true;
     document.querySelector("#temuEmptyState").hidden = false;
     document.querySelector("#temuGenerateBar").hidden = true;
     document.querySelector("#temuGenerationConfirmation").hidden = true;
@@ -685,6 +750,14 @@ if (typeof document !== "undefined") (function definePromptOptimizationWorkspace
         document.querySelector("#temuPlanState").textContent = "等待重新规划";
       } else if (state.items.length) {
         renderPromptOptimizationItems({ items: state.items });
+        const canReturnToAnalysis = state.plan.pipelineVersion !== "identity_creative_v1"
+          && ["reviewed", "planned", "confirmed"].includes(state.plan.status)
+          && !state.readOnly;
+        document.querySelector("#temuReturnToAnalysis").hidden = !canReturnToAnalysis;
+        if (canReturnToAnalysis && state.analysisReviewExpanded) {
+          renderPromptAnalysisReview(state.plan);
+          document.querySelector("#temuAnalysisReview").hidden = false;
+        }
         renderGenerationConfirmation(state.plan.pipelineVersion === "identity_creative_v1" ? state.plan.confirmationSummary : null, state.plan);
         document.querySelector("#temuEmptyState").hidden = true;
         document.querySelector("#temuGenerateBar").hidden = false;
@@ -761,8 +834,17 @@ if (typeof document !== "undefined") (function definePromptOptimizationWorkspace
     const standardLibraryAssets = window.FrameAssetLibrary?.get("temuProductIdentityFiles") || [];
     const productCardAssets = window.FrameProductCardChooser?.productCardAssetsForWorkflow("promptOptimization") || [];
     const styleLibraryAssets = window.FrameAssetLibrary?.get("temuCreativeReferenceFiles") || [];
+    const suiteBriefInput = identityMode && global.FrameSuiteBriefTemplates?.readSuiteBriefForm(document) || {
+      mode: "freeform",
+      freeformDirection: value("temuCreativeDirection"),
+      templateDraft: ""
+    };
+    const identitySlotCount = identityMode
+      ? (global.FrameSuiteBriefTemplates?.resolveSuiteImageCount(suiteBriefInput, IDENTITY_DEFAULT_SUITE_TYPES.length)
+        || IDENTITY_DEFAULT_SUITE_TYPES.length)
+      : IDENTITY_DEFAULT_SUITE_TYPES.length;
     const suiteSlots = identityMode
-      ? IDENTITY_DEFAULT_SUITE_TYPES.map((slotType, index) => ({
+      ? IDENTITY_DEFAULT_SUITE_TYPES.slice(0, identitySlotCount).map((slotType, index) => ({
         slotType,
         slotInstanceId: `suite_slot_${String(index + 1).padStart(2, "0")}`,
         slotIndex: index + 1,
@@ -788,9 +870,12 @@ if (typeof document !== "undefined") (function definePromptOptimizationWorkspace
     return {
       productName,
       pipelineVersion,
+      creativeInputMode: identityMode ? suiteBriefInput.mode : "freeform",
       productIdentityAssetIds: [...standardLibraryAssets, ...productCardAssets].map((asset) => asset.id).filter(Boolean),
       creativeReferenceAssetIds: styleLibraryAssets.map((asset) => asset.id).filter(Boolean),
-      userDirection: identityMode ? value("temuCreativeDirection") : "",
+      userDirection: identityMode
+        ? (global.FrameSuiteBriefTemplates?.resolveSuiteCreativeDirection(suiteBriefInput) ?? value("temuCreativeDirection"))
+        : "",
       clientSubmissionId: activeWorkspaceState.capture().clientSubmissionId,
       existingTask: state.task || null,
       standardFiles,
@@ -888,7 +973,7 @@ if (typeof document !== "undefined") (function definePromptOptimizationWorkspace
     };
     const statusLabels = { started: "运行中", succeeded: "成功", failed: "失败", skipped: "已跳过" };
     summary.textContent = `${executions.length} 次执行 · ${statusLabels[executions[0].status] || executions[0].status}`;
-    timeline.innerHTML = executions.map((execution) => {
+    const renderExecution = (execution, historical = false) => {
       const stages = (execution.stages || []).map((stage) => {
         const model = stage.resolvedModel || stage.requestedModel || stage.componentVersion || stage.role || "-";
         const attempts = stage.attempts?.length || 0;
@@ -905,7 +990,7 @@ if (typeof document !== "undefined") (function definePromptOptimizationWorkspace
           `<span>Stage ${escape(stage.id)}</span>`,
           stage.responseHash ? `<span>SHA-256 ${escape(stage.responseHash)}</span>` : ""
         ].filter(Boolean).join("");
-        const expanded = stage.status === "failed" || stage.id === focusStageRunId ? " open" : "";
+        const expanded = (!historical && stage.status === "failed") || stage.id === focusStageRunId ? " open" : "";
         return `<details class="temu-run-stage" data-status="${escape(stage.status)}" data-stage-run-id="${escape(stage.id)}"${expanded}>
           <summary><span><b>${escape(stageLabels[stage.stage] || stage.stage)}</b><small>${escape(statusLabels[stage.status] || stage.status)}</small></span><span>${escape(model)} · ${escape(Number.isFinite(stage.elapsedMs) ? String(stage.elapsedMs) : "-")} ms · ${escape(String(attempts))} 次</span></summary>
           <div class="temu-run-stage-body">
@@ -917,10 +1002,20 @@ if (typeof document !== "undefined") (function definePromptOptimizationWorkspace
         </details>`;
       }).join("");
       return `<article class="temu-run-execution" data-status="${escape(execution.status)}">
-        <header><b>${execution.kind === "analysis" ? "分析执行" : "提示词规划执行"}</b><span>${escape(execution.startedAt)} · ${escape(statusLabels[execution.status] || execution.status)}</span></header>
+        <header><b>${execution.kind === "analysis" ? "商品分析" : "详细 Prompt 规划"}</b><span>${escape(execution.startedAt)} · ${escape(statusLabels[execution.status] || execution.status)}</span></header>
         ${stages}
       </article>`;
-    }).join("");
+    };
+    const latest = executions[0];
+    const history = executions.slice(1);
+    const focusedInHistory = history.some((execution) => (execution.stages || []).some((stage) => stage.id === focusStageRunId));
+    timeline.innerHTML = `<section class="temu-run-current">
+      <h4>最新一次</h4>
+      ${renderExecution(latest)}
+    </section>${history.length ? `<details class="temu-run-history"${focusedInHistory ? " open" : ""}>
+      <summary>历史执行（${history.length}）</summary>
+      <div>${history.map((execution) => renderExecution(execution, true)).join("")}</div>
+    </details>` : ""}`;
   }
 
   async function refreshPromptExecutionLog(focusStageRunId = "", existingOperation = null) {
@@ -935,8 +1030,23 @@ if (typeof document !== "undefined") (function definePromptOptimizationWorkspace
     }
   }
 
-  function observationList(items) {
-    return `<ul>${items.filter(Boolean).map((item) => `<li>${escape(item)}</li>`).join("")}</ul>`;
+  function observationEditor(id, items) {
+    return `<textarea id="${id}" class="temu-observation-editor" rows="8" maxlength="6000"${state.readOnly ? " disabled" : ""}>${escape(items.filter(Boolean).join("\n"))}</textarea>
+      <small>可直接修改；每行一项。人工确认后的内容会用于后续 Prompt。</small>`;
+  }
+
+  function observationValue(value) {
+    const labels = {
+      logo: "标志", brand_name: "品牌名称", product_name: "商品名称",
+      package_text: "包装文字", package_identity_text: "包装识别文字",
+      capacity_text: "容量文字", size_text: "尺寸文字",
+      low: "低", medium: "中等", high: "高",
+      top_left: "左上方", top_right: "右上方", top_center: "上方中心",
+      bottom_center: "下方中心", bottom_left: "左下方", bottom_right: "右下方", side_panel: "侧边信息区",
+      front: "正面", front_three_quarter: "正面四分之三角度", side: "侧面", top_down: "俯拍",
+      low_angle: "低角度仰拍", eye_level: "平视", multiple: "多个有效角度"
+    };
+    return labels[value] || value;
   }
 
   function renderPromptAnalysisReview(plan) {
@@ -947,25 +1057,35 @@ if (typeof document !== "undefined") (function definePromptOptimizationWorkspace
       `外形：${product.geometry.containerShape} / ${product.geometry.capShape} / ${product.geometry.proportions}`,
       product.materials.length ? `材质：${product.materials.join("、")}` : "",
       product.colors.length ? `颜色：${product.colors.map((item) => `${item.role} ${item.value}`).join("、")}` : "",
-      ...(product.identityAnchors || []).map((anchor) => `${anchor.type}：${anchor.value}${anchor.confidence < 0.75 ? " · 需人工核对" : ""}`),
+      ...(product.identityAnchors || []).map((anchor) => `${observationValue(anchor.type)}：${anchor.value}${anchor.confidence < 0.75 ? " · 需人工核对" : ""}`),
       ...(product.uncertainties || []).map((item) => `需人工核对：${item}`)
     ] : ["未返回商品视觉观察"];
     const styleItems = style ? [
       `来源：${style.sourceType === "image_reference" ? "风格参考图" : "文字风格描述"}`,
-      `构图：${style.composition.layoutFamily} / ${style.composition.visualDensity} / 留白 ${style.composition.negativeSpace}`,
-      `镜头：${style.camera.viewAngle} / ${style.camera.lensCharacter}`,
-      `灯光：${style.lighting.key} / ${style.lighting.contrast} / ${style.lighting.shadow}`,
+      `构图：${style.composition.layoutFamily} / ${observationValue(style.composition.visualDensity)} / 留白 ${observationValue(style.composition.negativeSpace)}`,
+      `镜头：${observationValue(style.camera.viewAngle)} / ${style.camera.lensCharacter}`,
+      `灯光：${style.lighting.key} / ${observationValue(style.lighting.contrast)} / ${style.lighting.shadow}`,
       `配色：${[...style.palette.dominant, ...style.palette.accent].join("、")}`,
       style.graphicMotifs.length ? `图形元素：${style.graphicMotifs.join("、")}` : ""
     ] : ["未返回风格观察"];
-    document.querySelector("#temuProductObservations").innerHTML = observationList(productItems);
-    document.querySelector("#temuStyleObservations").innerHTML = observationList(styleItems);
+    const reviewed = plan.reviewedObservations || {};
+    document.querySelector("#temuProductObservations").innerHTML = observationEditor(
+      "temuProductObservationsInput",
+      Array.isArray(reviewed.product) ? reviewed.product : productItems
+    );
+    document.querySelector("#temuStyleObservations").innerHTML = observationEditor(
+      "temuStyleObservationsInput",
+      Array.isArray(reviewed.style) ? reviewed.style : styleItems
+    );
     const claimTarget = document.querySelector("#temuClaimReview");
     const claims = plan.claimRegistry || [];
     claimTarget.innerHTML = claims.length ? `<h4>卖点与图片英文文案</h4>${claims.map((claim) => {
-      const suggestion = claim.copyCandidates?.find((copy) => copy.status === "suggested") || claim.copyCandidates?.[0];
+      const suggestion = claim.copyCandidates?.find((copy) => copy.status === "approved")
+        || claim.copyCandidates?.find((copy) => copy.status === "suggested")
+        || claim.copyCandidates?.[0];
+      const checked = ["approved", "verified"].includes(claim.status) ? " checked" : "";
       return `<article class="temu-claim-review" data-claim-id="${escape(claim.claimId)}">
-        <label class="temu-claim-check"><input type="checkbox" data-claim-verified><span><b>${escape(claim.value)}</b><small>勾选表示你已核验该卖点真实有效</small></span></label>
+        <label class="temu-claim-check"><input type="checkbox" data-claim-verified${checked}><span><b>${escape(claim.value)}</b><small>勾选表示你已核验该卖点真实有效</small></span></label>
         <label><span>图片内英文文案</span><input data-claim-copy data-copy-id="${escape(suggestion?.copyId || `copy_${claim.claimId}_approved`)}" value="${escape(suggestion?.text || "")}" placeholder="1–8 个英文单词"></label>
       </article>`;
     }).join("")}` : "<p>没有待核验卖点；可直接确认商品与风格观察。</p>";
@@ -1012,11 +1132,21 @@ if (typeof document !== "undefined") (function definePromptOptimizationWorkspace
     const operation = beginSuiteOperation();
     const snapshot = operationSnapshot(operation);
     const userDirection = value("temuReplanDirection");
-    updateOperationActivity(operation, { approving: true, message: "正在按新方向重新规划，不会启动生图…", tone: "working" });
+    const retryingDetailedPrompt = Number(snapshot.plan?.planningFailure?.creativeRevision) === Number(snapshot.plan?.creativeRevision || 1)
+      && userDirection === String(snapshot.plan?.userDirection || "");
+    updateOperationActivity(operation, {
+      approving: true,
+      message: retryingDetailedPrompt
+        ? "正在复用商品分析重新生成详细 Prompt，不会重新分析或启动生图…"
+        : "正在按新方向重新规划，不会启动生图…",
+      tone: "working"
+    });
     try {
-      const updated = await apiRequest(`/api/prompt-optimizations/${snapshot.plan.id}/direction`, {
-        method: "PATCH", body: { userDirection }
-      });
+      const updated = retryingDetailedPrompt
+        ? { plan: snapshot.plan, items: [] }
+        : await apiRequest(`/api/prompt-optimizations/${snapshot.plan.id}/direction`, {
+          method: "PATCH", body: { userDirection }
+        });
       updateSuiteOperation(operation, (current) => ({
         ...current,
         plan: updated.plan,
@@ -1030,9 +1160,10 @@ if (typeof document !== "undefined") (function definePromptOptimizationWorkspace
       const planned = await apiRequest(`/api/prompt-optimizations/${updated.plan.id}/generate`, { method: "POST", body: {} });
       updateSuiteOperation(operation, (current) => ({
         ...current,
-        plan: planned.plan,
-        items: planned.items,
-        stage: "prompts",
+          plan: planned.plan,
+          items: planned.items,
+          analysisReviewExpanded: false,
+          stage: "prompts",
         activity: {
           ...(current.activity || {}), approving: false,
           message: "已按新方向重新规划，请确认产品锁定项和创意差异。", tone: "success"
@@ -1062,7 +1193,14 @@ if (typeof document !== "undefined") (function definePromptOptimizationWorkspace
     if (sellingPointSelected && document.querySelectorAll(".temu-claim-review").length && !verifiedClaimIds.length) {
       throw new Error("卖点图需要至少核验一个真实卖点并确认英文文案。");
     }
-    return { verifiedClaimIds, approvedCopies };
+    return {
+      verifiedClaimIds,
+      approvedCopies,
+      reviewedObservations: {
+        product: lines("temuProductObservationsInput"),
+        style: lines("temuStyleObservationsInput")
+      }
+    };
   }
 
   async function approvePromptAnalysis() {
@@ -1088,6 +1226,7 @@ if (typeof document !== "undefined") (function definePromptOptimizationWorkspace
         ...current,
         plan: planned.plan,
         items: planned.items,
+        analysisReviewExpanded: false,
         stage: "prompts",
         activity: {
           ...(current.activity || {}),
@@ -1104,6 +1243,17 @@ if (typeof document !== "undefined") (function definePromptOptimizationWorkspace
       await refreshPromptExecutionLog(error.details?.stageRunId, operation);
     }
   }
+
+  function toggleSavedAnalysisReview() {
+    if (state.readOnly || state.plan?.pipelineVersion === "identity_creative_v1" || !state.items.length) return;
+    const operation = beginSuiteOperation();
+    updateSuiteOperation(operation, (snapshot) => ({
+      ...snapshot,
+      analysisReviewExpanded: !snapshot.analysisReviewExpanded,
+      stage: "prompts"
+    }));
+  }
+
   async function createPromptOptimizationPlan() {
     if (state.readOnly) return;
     const operation = beginSuiteOperation();
@@ -1162,13 +1312,17 @@ if (typeof document !== "undefined") (function definePromptOptimizationWorkspace
       };
       captured = captureDraft();
       const input = collectPromptOptimizationInput();
+      inputHistory?.recordAll();
+      const directTemplatePlanning = input.creativeInputMode === "curated_template";
       updateSuiteOperation(operation, (snapshot) => ({
         ...snapshot,
         ...captured,
         activity: {
           ...(snapshot.activity || {}),
           planning: true,
-          message: "正在上传素材并分析商品与风格…",
+          message: directTemplatePlanning
+            ? "正在上传素材并构思不同图位文案…"
+            : "正在上传素材并分析商品与风格…",
           tone: "working"
         }
       }));
@@ -1231,7 +1385,9 @@ if (typeof document !== "undefined") (function definePromptOptimizationWorkspace
           ...(snapshot.activity || {}),
           planning: false,
           message: completedPlan.pipelineVersion === "identity_creative_v1"
-            ? "识别与创意规划完成，请确认产品锁定项和套图差异。"
+            ? (completedPlan.creativeInputMode === "curated_template"
+              ? "不同图位文案与套图 Prompt 已生成，请逐张确认。"
+              : "识别与创意规划完成，请确认产品锁定项和套图差异。")
             : "分析完成，请先确认商品观察和卖点文案。",
           tone: "success"
         }
@@ -1367,6 +1523,7 @@ if (typeof document !== "undefined") (function definePromptOptimizationWorkspace
     const cardDrafts = [...document.querySelectorAll("[data-temu-item-id]")].map(capturePromptCard);
     let plan = snapshot.plan;
     let items = snapshot.items;
+    const regenerateSlotIds = completedSuiteRegenerationSlotIds(snapshot);
     updateOperationActivity(operation, { generating: true, message: "正在保存 Prompt 并启动整套生成…", tone: "working" });
     try {
       for (const draft of cardDrafts) {
@@ -1386,7 +1543,10 @@ if (typeof document !== "undefined") (function definePromptOptimizationWorkspace
       }
       const started = await apiRequest(`/api/prompt-optimizations/${plan.id}/generate-suite`, {
         method: "POST",
-        body: { modelConfig: { ...selectedModelConfig(plan.pipelineVersion), size: "1:1", quality: "high" } }
+        body: {
+          modelConfig: { ...selectedModelConfig(plan.pipelineVersion), size: "1:1", quality: "high" },
+          ...(regenerateSlotIds.length ? { regenerateSlotIds } : {})
+        }
       });
       updateSuiteOperation(operation, (current) => ({
         ...current,
@@ -1587,6 +1747,7 @@ if (typeof document !== "undefined") (function definePromptOptimizationWorkspace
     invalidateCurrentPlan();
   });
   document.querySelector("#temuCreatePlan").addEventListener("click", createPromptOptimizationPlan);
+  document.querySelector("#temuReturnToAnalysis")?.addEventListener("click", toggleSavedAnalysisReview);
   document.querySelector("#temuCopyForeignTask")?.addEventListener("click", copyForeignTask);
   document.querySelector("#temuApproveAnalysis").addEventListener("click", approvePromptAnalysis);
   document.querySelector("#temuGenerateSuite").addEventListener("click", generatePromptSuite);
@@ -1596,6 +1757,40 @@ if (typeof document !== "undefined") (function definePromptOptimizationWorkspace
     syncPipelineModeUi();
     if (state.plan) invalidateCurrentPlan();
     captureDraft();
+  });
+  document.querySelector("#temuCreativeInputMode")?.addEventListener("change", () => {
+    syncCreativeInputModeUi();
+    if (value("temuCreativeInputMode") === "curated_template" && !value("temuSuiteTemplateDraft")) {
+      try {
+        global.FrameSuiteBriefTemplates?.applySuiteBriefTemplateToForm(document);
+      } catch (error) {
+        setFormStatus(error.message, "error");
+      }
+    }
+    if (state.plan) invalidateCurrentPlan();
+    captureDraft();
+  });
+  document.querySelector("#temuSuiteTemplateId")?.addEventListener("change", (event) => {
+    const template = global.FrameSuiteBriefTemplates?.listSuiteBriefTemplates()
+      .find((candidate) => candidate.id === event.target.value);
+    if (template) {
+      document.querySelector("#temuSuiteTemplateMarket").value = template.targetMarket;
+      document.querySelector("#temuSuiteTemplateImageCount").value = String(template.imageCount);
+      document.querySelector("#temuSuiteTemplateShadeCount").value = String(template.shadeCount);
+    }
+    global.FrameSuiteBriefTemplates?.applySuiteBriefTemplateToForm(document);
+    if (state.plan) invalidateCurrentPlan();
+    captureDraft();
+  });
+  document.querySelector("#temuApplySuiteTemplate")?.addEventListener("click", () => {
+    try {
+      global.FrameSuiteBriefTemplates?.applySuiteBriefTemplateToForm(document);
+      if (state.plan) invalidateCurrentPlan();
+      captureDraft();
+      setFormStatus("已按当前细节更新套图概括提示词。", "success");
+    } catch (error) {
+      setFormStatus(error.message, "error");
+    }
   });
   ["temuProductIdentityFiles", "temuCreativeReferenceFiles"].forEach((inputId) => {
     document.querySelector(`#${inputId}`)?.addEventListener("change", (event) => {

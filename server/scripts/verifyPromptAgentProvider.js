@@ -555,6 +555,22 @@ async function main() {
     [originalAwareCreative], originalInput.slots, originalInput.factRegistry, { platform: originalInput.platform }
   );
   expect(directOriginal[0].creativeDirection.includes("SKU 03"), "Creative IR accepts exact verified fact originals and backed identifiers inside Chinese prose");
+  const composedOriginalInput = input();
+  composedOriginalInput.facts = {
+    ...composedOriginalInput.facts,
+    productName: "Velvet Lip Gloss - Pre-merge Preview",
+    skus: [{ id: "03", label: "Coral" }]
+  };
+  composedOriginalInput.factRegistry = buildFactRegistry(composedOriginalInput.facts);
+  const composedOriginalCreative = creativeItem({
+    objective: "\u7a81\u51fa FRAME Velvet Lip Gloss (Coral) \u7684\u6838\u5fc3\u5356\u70b9"
+  });
+  const composedOriginal = validateCreativeIr(
+    [composedOriginalCreative], composedOriginalInput.slots, composedOriginalInput.factRegistry,
+    { platform: composedOriginalInput.platform }
+  );
+  expect(composedOriginal[0].objective.includes("FRAME Velvet Lip Gloss (Coral)"),
+    "Creative IR accepts a Chinese sentence containing a composite of registered brand, contiguous product-name text, and SKU label");
   const localizedEnumCreative = creativeItem({
     objective: "突出 paired_comparison 构图关系",
     creativeDirection: "采用 paired_comparison 构图，产品均匀分布",

@@ -1040,6 +1040,9 @@ window.FrameWorkspaceCoordinator?.bindWorkspaceCreationFallback({
   }
 });
 const FrameWorkspaceAccess = {
+  getIdentityKey() {
+    return currentUser?.id && currentUser?.role ? `${currentUser.id}:${currentUser.role}` : "guest";
+  },
   canRead(ownerUserId) {
     return Boolean(
       currentUser?.id
@@ -3545,6 +3548,34 @@ function renderSuiteJob(detail) {
     }
     const version = GenerationLifecycle.versionForSlot(detail.versions || [], slot);
     const asset = version ? assetsById.get(version.assetId) : null;
+    if (!readOnly && slot.status === "failed" && slot.promptOptimizationItemId) {
+      const retry = document.createElement("button");
+      retry.type = "button";
+      retry.className = "fidelity-retry-action";
+      retry.textContent = "重新生成此图";
+      retry.addEventListener("click", async (event) => {
+        event.preventDefault();
+        event.stopPropagation();
+        const operation = captureSuiteOperation(job.taskId);
+        retry.disabled = true;
+        retry.textContent = "正在重新启动…";
+        try {
+          await apiRequest(`/api/prompt-optimization-items/${slot.promptOptimizationItemId}/regenerate`, {
+            method: "POST",
+            body: { modelConfig: { ...selectedImageModelConfig("temuImageModelSelect", job.pipelineVersion), size: "1:1", quality: "high" } }
+          });
+          Promise.resolve(generationWorkspaceTaskList?.refresh?.()).catch(() => {});
+          if (!suiteOperationIsCurrent(operation)) return;
+          await openTask(job.taskId);
+        } catch (error) {
+          if (!suiteOperationIsCurrent(operation)) return;
+          retry.disabled = false;
+          retry.textContent = "重新生成此图";
+          setSuiteFeedback(`重新生成失败：${error.message}`);
+        }
+      });
+      artboard.append(retry);
+    }
     if (!asset || !version) return;
     const fidelityAccepted = GenerationLifecycle.fidelityAcceptedForVersion(version, detail.fidelityVerificationEnabled);
     if (selector) {
@@ -3609,34 +3640,6 @@ function renderSuiteJob(detail) {
         });
       });
       artboard.append(review);
-    }
-    if (!readOnly && slot.status === "failed" && slot.promptOptimizationItemId) {
-      const retry = document.createElement("button");
-      retry.type = "button";
-      retry.className = "fidelity-retry-action";
-      retry.textContent = "按保真问题重新生成";
-      retry.addEventListener("click", async (event) => {
-        event.preventDefault();
-        event.stopPropagation();
-        const operation = captureSuiteOperation(job.taskId);
-        retry.disabled = true;
-        retry.textContent = "正在重新启动…";
-        try {
-          await apiRequest(`/api/prompt-optimization-items/${slot.promptOptimizationItemId}/regenerate`, {
-            method: "POST",
-            body: { modelConfig: { ...selectedImageModelConfig("temuImageModelSelect", job.pipelineVersion), size: "1:1", quality: "high" } }
-          });
-          Promise.resolve(generationWorkspaceTaskList?.refresh?.()).catch(() => {});
-          if (!suiteOperationIsCurrent(operation)) return;
-          await openTask(job.taskId);
-        } catch (error) {
-          if (!suiteOperationIsCurrent(operation)) return;
-          retry.disabled = false;
-          retry.textContent = "按保真问题重新生成";
-          setSuiteFeedback(`重新生成失败：${error.message}`);
-        }
-      });
-      artboard.append(retry);
     }
   });
   const progressCopy = GenerationLifecycle.jobProgressCopy(job);

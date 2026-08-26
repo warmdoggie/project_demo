@@ -775,6 +775,41 @@ async function verifyBehavior() {
   assert.equal(identityTaskRequest.visualStyle, "");
   assert.equal(Object.prototype.hasOwnProperty.call(identityTaskRequest, "productFacts"), false);
 
+  const templateApiPaths = [];
+  await runPromptOptimizationPlanCreation({
+    collectInput: () => ({
+      pipelineVersion: "identity_creative_v1",
+      creativeInputMode: "curated_template",
+      productName: "Template Product",
+      clientSubmissionId: "template-direct-submission",
+      existingTask: null,
+      standardFiles: [{ name: "template-product.png" }], standardLibraryAssets: [],
+      styleFiles: [], styleLibraryAssets: [], productCardAssets: [],
+      suiteSlots: [{ slotInstanceId: "template_slot_01", slotIndex: 1, slotType: "hero" }],
+      selectedSlotIds: ["hero"], visualStyle: "", userDirection: "直接构思不同图位文案"
+    }),
+    productCardChooser: {
+      async prepareProductCardSubmission() {
+        return { productFacts: {}, productCardSource: null, expectedSelection: null };
+      },
+      async createBackendTask() {
+        return { id: "task_template_direct" };
+      }
+    },
+    uploadAssets: async () => [{ id: "asset_template_direct", type: "product_standard" }],
+    reuseAssets: async () => [],
+    apiRequest: async (apiPath, options) => {
+      templateApiPaths.push(apiPath);
+      if (apiPath === "/api/prompt-optimizations") {
+        assert.equal(options.body.creativeInputMode, "curated_template");
+        return { plan: { id: "plan_template_direct", pipelineVersion: "identity_creative_v1", status: "analyzed" } };
+      }
+      return { plan: { id: "plan_template_direct", pipelineVersion: "identity_creative_v1", status: "analyzed" } };
+    }
+  });
+  assert.deepEqual(templateApiPaths, ["/api/prompt-optimizations"],
+    "Curated template preparation must not call the visual analysis endpoint");
+
   const creationProgress = { taskId: "", standardAssetIds: [], styleAssetIds: [], planId: "" };
   await assert.rejects(() => runPromptOptimizationPlanCreation({
     collectInput: () => ({

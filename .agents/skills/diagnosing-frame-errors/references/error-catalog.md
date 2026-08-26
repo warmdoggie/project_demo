@@ -32,6 +32,20 @@ Search by the visible message first, then by module, workflow, status code, or s
 
 **Prompt analysis**
 
+## `Visual analyzer provider is unavailable` after submitting a curated suite template
+
+- Module: `promptOptimizationWorkspace.js`, `productCardUiAdapters.js`, `server/services/promptOptimizationService.js`, `server/scripts/verifyPromptOptimizationUi.js`, `server/scripts/verifyProductCardUi.js`, `server/scripts/verifyPromptOptimization.js`
+- Trigger: Select `套图模板规划`, prepare an editable curated suite brief, retain product reference images for later generation, then click `智能生成套图 Prompt` while the visual analyzer role is unavailable.
+- Error signature: The UI says `正在上传素材并分析商品与风格…`, calls `POST /api/prompt-optimizations/:id/analyze`, and surfaces `Visual analyzer provider is unavailable` instead of producing different slot copy and Prompts from the template brief.
+- Misleading wrapper: The failure suggests that visual product analysis is required, although the curated path is a text-planning workflow whose selected product images only need to remain attached as generation references.
+- Root cause: The curated-template feature isolated its form fields and slot count but did not propagate its execution mode across workspace, preparation adapter, and Plan persistence. Every newly created Plan therefore remained `draft`, and the shared adapter unconditionally entered the legacy visual-analysis endpoint; merely skipping that request also left identity planning and Prompt compilation without a product reference signal.
+- Fix: Persist `creativeInputMode=curated_template`; create those Plans directly in `analyzed` state with deterministic text Style IR and a whole-image product-reference anchor derived only from the user's explicit product-image selection; do not create visual observations or analyzer executions; skip `/analyze` and continue through review plus text planning. Keep `freeform` on the existing analysis path and show mode-accurate progress copy.
+- Regression test: `server/scripts/verifyPromptOptimizationUi.js` proves the selected mode reaches preparation; `server/scripts/verifyProductCardUi.js` proves the curated request makes no `/analyze` call; `server/scripts/verifyPromptOptimization.js` proves no visual execution or invented observation is recorded and the Plan proceeds to generated slot items. These checks failed before the repair and passed afterward.
+- Verification: `npm.cmd run verify:prompt-optimization-ui`; `npm.cmd run verify:product-card-ui`; `npm.cmd run verify:prompt-identity-planning`; `npm.cmd run verify:prompt-suite-generation`; `npm.cmd run encoding:check`; `git diff --check`
+- Evidence: Observed working-tree RED/GREEN evidence on `2026-08-26`, including the original Provider error, missing mode propagation, an attempted direct Plan blocked by missing product planning signal, and the final direct text-planning path.
+- Confirmed: `2026-08-26`
+- Supersedes: None
+
 ## `PROMPT_PREPARATION_IDEMPOTENCY_CONFLICT` when retrying a failed restored suite task
 
 - Module: `promptOptimizationWorkspace.js`, `suiteWorkspaceState.js`, `productCardUiAdapters.js`, `server/services/promptOptimizationService.js`, `server/scripts/verifyPromptOptimizationUi.js`
@@ -58,6 +72,34 @@ Search by the visible message first, then by module, workflow, status code, or s
 - Verification: `npm.cmd run verify:prompt-agent-provider`; `npm.cmd run verify:prompt-optimization`; `npm.cmd run verify:prompt-suite-generation`; `npm.cmd run encoding:check`; `git diff --check`
 - Evidence: Production creative-planning execution `prompt_execution_1787647420572_1a53492161c6` reported the exact comparison-field validation failure; local RED/GREEN reproduction confirmed the token boundary on `2026-08-25`.
 - Confirmed: `2026-08-25`
+- Supersedes: None
+
+## `VALIDATION_ERROR: core_selling_point.objective must use Simplified Chinese` with a registered product name
+
+- Module: `server/services/promptReviewLocalization.js`, `server/agents/creativeIrValidator.js`, `server/scripts/verifyPromptAgentProvider.js`
+- Trigger: Replan detailed Prompts when the planner writes otherwise Chinese artist-facing text containing a composite display name assembled from registered brand, a contiguous portion of the registered product name, and a registered SKU label, for example `FRAME Velvet Lip Gloss (Coral)`.
+- Error signature: Creative planning returns HTTP `400` with `VALIDATION_ERROR` and `core_selling_point.objective must use Simplified Chinese`; the bounded language-repair attempt repeats the same registered product wording and fails again.
+- Misleading wrapper: The response preview looks Chinese and the visible English is legitimate product identity, but the validator reports the whole field as untranslated.
+- Root cause: The language scrubber allowed only complete exact fact strings. It removed the separately registered brand and SKU label, but could not recognize `Velvet Lip Gloss` as a contiguous portion of the exact registered value `Velvet Lip Gloss - Pre-merge Preview`, so the remaining product-name text was treated as unexplained English.
+- Fix: After removing complete registered originals, allow only multi-word Latin phrases whose normalized word sequence is contiguous within a registered original; continue rejecting unrelated English and non-contiguous recombinations.
+- Regression test: `server/scripts/verifyPromptAgentProvider.js` reproduces the production composite `FRAME Velvet Lip Gloss (Coral)` in Chinese objective text and proves it passes, while the existing unrelated-English rejection remains green.
+- Verification: `npm.cmd run verify:prompt-agent-provider`; `npm.cmd run verify:prompt-optimization`; `npm.cmd run verify:prompt-suite-generation`; `npm.cmd run verify:prompt-golden-set`; `npm.cmd run encoding:check`; `git diff --check`
+- Evidence: Production Plan `prompt_plan_1787708228493_2b60a43a2d40`, execution `prompt_execution_1787730891295_d46c883b46d5`, and stage `prompt_stage_1787730891295_151a79565f55` recorded the same objective failure on both Provider attempts; observed focused RED/GREEN verifier evidence on `2026-08-26`.
+- Confirmed: `2026-08-26`
+- Supersedes: None
+
+## `Copy suggestion must be English-only ASCII text` during Prompt analysis
+
+- Module: `server/agents/openaiCompatiblePromptCopyAgent.js`, `server/agents/promptContractRunner.js`, `server/scripts/verifyPromptCopyAgent.js`
+- Trigger: Analyze a Prompt optimization plan when the copy model returns otherwise valid JSON whose suggestion text contains non-ASCII characters or no English letters.
+- Error signature: The `copy_suggestions` stage returns HTTP `400`, code `VALIDATION_ERROR`, and message `Copy suggestion must be English-only ASCII text`; the recorded attempt has no validation issues and no repair request is made.
+- Misleading wrapper: The message describes the invalid model output correctly, but exposing it as a local system error suggests the user must rewrite input even though the existing contract runner can make one bounded repair request.
+- Root cause: `validateCopySuggestions()` rejected non-English text without field-level issues or `repairable: true`, so `runPromptContract()` could not route the language violation through its existing repair attempt.
+- Fix: Mark the suggestion text as a repairable `language` issue and instruct the bounded repair request to rewrite only the listed text as short English-only ASCII copy while preserving IDs, order, and source-claim meaning.
+- Regression test: `server/scripts/verifyPromptCopyAgent.js` sends Chinese suggestion text on the first Provider response, verifies one language repair request, and requires the second response to return ASCII-only English copy; the test failed before the repair and passed afterward.
+- Verification: `npm.cmd run verify:prompt-copy-agent`; `npm.cmd run verify:prompt-contract-runner`; `npm.cmd run verify:prompt-optimization`; `npm.cmd run encoding:check`
+- Evidence: Observed RED (`Copy suggestion must be English-only ASCII text` with one attempt and empty `validationIssues`) and GREEN (23 prompt-copy cases) working-tree evidence on `2026-08-26`.
+- Confirmed: `2026-08-26`
 - Supersedes: None
 
 ## `INCOMPLETE_RESPONSE: Prompt copy response was incomplete` during Prompt analysis
@@ -264,6 +306,20 @@ Search by the visible message first, then by module, workflow, status code, or s
 
 **Image generation**
 
+## 三张套图长期停在“正在保存图片”，生成总耗时随 PostgreSQL 历史数据增长
+
+- Module: `server/repositories/postgresRepository.js`, `server/repositories/storageRepository.js`, `server/services/generationService.js`, `server/scripts/verifyPostgresStorage.js`
+- Trigger: Generate several suite images concurrently after the shared PostgreSQL `records` table has accumulated a large durable error-event and audit history.
+- Error signature: All result cards show `正在保存图片` and the suite remains `0/N`; the Provider attempts later succeed without retry or error, but individual saving tails complete minutes apart while serialized database mutations drain.
+- Misleading wrapper: The UI copy suggests that image bytes or OSS are slow. In the verified development reproduction the generated files used local object storage and were only 1.1–1.8 MB; the long tail was the metadata transaction behind the saving state.
+- Root cause: Generic `updateDatabase()` read the snapshot and called `replaceAllRecords()`, deleting and reinserting every row in every collection for each one-record status change. The process-local mutation queue and PostgreSQL advisory lock correctly serialized writers, so three concurrent completions each waited for full rewrites that included 20,000 retained error events and thousands of audit rows.
+- Fix: Keep the existing snapshot updater contract, transaction, process queue, and cross-process advisory lock, but capture the pre-update snapshot and persist only stable-ID additions, actual JSON changes, and removals. Unchanged durable records retain their row and `updated_at`; error retention remains intact.
+- Regression test: `server/scripts/verifyPostgresStorage.js` fixes an unrelated error event's row timestamp, updates one task through the real PostgreSQL repository, and asserts the error event data and timestamp remain untouched while the task changes; the assertion failed before the repair and passed afterward.
+- Verification: `npm.cmd run verify:postgres`; `npm.cmd run verify:error-events`; `npm.cmd run verify:generation-state`; `npm.cmd run verify:generation-slot-claims`; `npm.cmd run verify:async-generation`; `npm.cmd run verify:generated-object-persistence`
+- Evidence: Task `task_1787620278789_6c01e1067f8c` had three one-attempt APIMart Jobs visible in saving state at `2026-08-25T01:30:26Z`, then completed at `01:31:38Z`, `01:32:32Z`, and `01:36:58Z` without error events. The live 25,264-row post-fix no-change transaction completed in 501 ms with unchanged row count and maximum `updated_at`; observed RED/GREEN verifier evidence on `2026-08-25`.
+- Confirmed: `2026-08-25`
+- Supersedes: None
+
 ## APIMart suite failure resubmits itself and a broken image appears successful
 
 - Module: `server/providers/apimartProvider.js`, `server/providers/openaiCompatibleProvider.js`, `server/services/generationRunner.js`, generation slot storage
@@ -353,6 +409,20 @@ Search by the visible message first, then by module, workflow, status code, or s
 - Supersedes: None
 
 **Product images and generation recovery**
+
+## 已完成整套后再次点击“生成整套并进入成片”，图片和进度保持原样
+
+- Module: `promptOptimizationWorkspace.js`, `server/services/promptSuiteGenerationService.js`, `server/scripts/verifyPromptOptimizationUi.js`
+- Trigger: 打开已有 Prompt 和 4–6 张成功成片的套图任务，回到 Prompt 阶段，再次点击底部 `生成整套并进入成片`。
+- Error signature: 请求成功但仍返回上一轮的 Generation Job ID；右侧继续显示原版 V1，完成数量和图片均不变化，也没有可见错误。
+- Misleading wrapper: 按钮和进度文案表示正在启动整套生成，但服务端把这次用户主动操作解释成首次提交的幂等重放。
+- Root cause: `generatePromptSuite()` 没有区分首次启动与已完成后的主动再次生成，始终以空的重生成目标调用 `/generate-suite`；`startPromptSuiteGeneration()` 对所有非失败的最新 Job 按首次提交规则直接复用，因此成功图位不会创建新尝试。
+- Fix: 仅当当前 Plan 的每个 Prompt Item 的最新 Job 都已成功或进入人工审核时，把全部当前 `slotInstanceId` 作为 `regenerateSlotIds` 提交；服务端沿用已有显式图位重生成路径，为每个图位创建新的幂等尝试。首次提交仍不传该字段，活动 Job 期间禁用整套按钮，并把已完成状态的按钮明确标为 `重新生成整套并进入成片`。
+- Regression test: `verifyCompletedSuiteClickRegeneratesEveryCurrentSlot` in `server/scripts/verifyPromptOptimizationUi.js` 恢复一套已完成任务，修复前观察到请求没有 `regenerateSlotIds`，修复后要求提交全部当前图位并把新 Job 投影回工作区。
+- Verification: `npm.cmd run verify:prompt-optimization-ui`; `npm.cmd run verify:prompt-suite-generation`; `npm.cmd run verify:generation-ui`; `npm.cmd run verify:async-generation`; `npm.cmd run encoding:check`; `git diff --check`
+- Evidence: 用户截图复现已完成 4/4 后再次点击仍显示原版 V1；工作区中观察到回归测试 RED（`regenerateSlotIds` 为 `undefined`）和 GREEN（209 项通过）证据，日期 `2026-08-26`。
+- Confirmed: `2026-08-26`
+- Supersedes: None
 
 ## `商品原图已失效，请在商品卡中重新上传后再生成`
 

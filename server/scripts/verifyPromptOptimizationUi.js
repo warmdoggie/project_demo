@@ -7,9 +7,149 @@ const {
   routePromptWorkspaceWheel
 } = require("../../promptOptimizationWorkspace");
 const suiteWorkspaceState = require("../../suiteWorkspaceState");
+const suiteBriefTemplates = require("../../suiteBriefTemplates");
+const inputHistory = require("../../inputHistory");
 
 function expect(condition, message) {
   if (!condition) throw new Error(message);
+}
+
+assert.equal(typeof inputHistory.createInputHistoryStore, "function", "Input history exposes a testable persistent store");
+assert.equal(typeof inputHistory.mountInputHistories, "function", "Input history exposes the form-field interaction controller");
+assert.equal(typeof inputHistory.safeBrowserStorage, "function", "Input history safely resolves browser storage");
+
+function createMemoryStorage(initial = {}) {
+  const values = new Map(Object.entries(initial));
+  return {
+    getItem(key) { return values.has(key) ? values.get(key) : null; },
+    setItem(key, value) { values.set(key, String(value)); }
+  };
+}
+
+{
+  const storage = createMemoryStorage();
+  const history = inputHistory.createInputHistoryStore({ storage, storageKey: "test-history", limit: 3 });
+  assert.deepEqual(history.list("temuProductName"), [], "A field without history starts empty");
+  history.add("temuProductName", "  Rose Lip Oil  ");
+  history.add("temuProductName", "Coral Lip Oil");
+  history.add("temuProductName", "Rose Lip Oil");
+  assert.deepEqual(history.list("temuProductName"), ["Rose Lip Oil", "Coral Lip Oil"],
+    "Adding trims values, moves duplicates to the front, and does not duplicate them");
+  history.add("temuProductName", "Clear Lip Oil");
+  history.add("temuProductName", "Berry Lip Oil");
+  assert.deepEqual(history.list("temuProductName"), ["Berry Lip Oil", "Clear Lip Oil", "Rose Lip Oil"],
+    "History retains only the configured number of recent values");
+  history.add("temuBrand", "FRAME");
+  assert.deepEqual(history.list("temuBrand"), ["FRAME"], "Each form field keeps independent history");
+  history.remove("temuProductName", "Clear Lip Oil");
+  assert.deepEqual(history.list("temuProductName"), ["Berry Lip Oil", "Rose Lip Oil"],
+    "Removing one value preserves the other field history entries");
+  history.add("temuProductName", "   ");
+  assert.deepEqual(history.list("temuProductName"), ["Berry Lip Oil", "Rose Lip Oil"], "Blank values are not recorded");
+  const restored = inputHistory.createInputHistoryStore({ storage, storageKey: "test-history", limit: 3 });
+  assert.deepEqual(restored.list("temuProductName"), ["Berry Lip Oil", "Rose Lip Oil"],
+    "History is restored from browser storage");
+}
+
+{
+  const broken = inputHistory.createInputHistoryStore({
+    storage: createMemoryStorage({ "broken-history:guest": "not json" }),
+    storageKey: "broken-history"
+  });
+  assert.deepEqual(broken.list("temuProductName"), [], "Malformed browser history falls back to an empty list");
+}
+
+{
+  let identity = "user-a";
+  const history = inputHistory.createInputHistoryStore({
+    storage: createMemoryStorage(), storageKey: "identity-history", getIdentityKey: () => identity
+  });
+  history.add("temuBrand", "Brand A");
+  identity = "user-b";
+  assert.deepEqual(history.list("temuBrand"), [], "A different signed-in user cannot see another user's field history");
+  history.add("temuBrand", "Brand B");
+  identity = "user-a";
+  assert.deepEqual(history.list("temuBrand"), ["Brand A"], "Returning users recover only their own history");
+  const blockedWindow = {};
+  Object.defineProperty(blockedWindow, "localStorage", { get() { throw new Error("blocked"); } });
+  assert.equal(inputHistory.safeBrowserStorage(blockedWindow), undefined,
+    "A blocked localStorage property cannot prevent the suite workspace from mounting");
+}
+
+function createInputHistoryDom() {
+  class Element {
+    constructor(ownerDocument) {
+      this.ownerDocument = ownerDocument;
+      this.children = [];
+      this.parentNode = null;
+      this.dataset = {};
+      this.listeners = {};
+      this.hidden = false;
+      this.disabled = false;
+      this.value = "";
+    }
+    addEventListener(type, listener) { (this.listeners[type] ||= []).push(listener); }
+    dispatchEvent(event) {
+      event.target ||= this;
+      (this.listeners[event.type] || []).forEach((listener) => listener(event));
+    }
+    append(...children) {
+      children.forEach((child) => {
+        if (child.parentNode) child.parentNode.children = child.parentNode.children.filter((item) => item !== child);
+        child.parentNode = this;
+        this.children.push(child);
+      });
+    }
+    insertBefore(child, reference) {
+      const index = this.children.indexOf(reference);
+      child.parentNode = this;
+      this.children.splice(index < 0 ? this.children.length : index, 0, child);
+    }
+    replaceChildren() { this.children = []; }
+    setAttribute(name, value) { this[name] = String(value); }
+    contains(target) { return target === this || this.children.some((child) => child.contains(target)); }
+    focus() { this.dispatchEvent({ type: "focus", target: this }); }
+  }
+  const document = {
+    defaultView: { Event: class { constructor(type) { this.type = type; } } },
+    listeners: {},
+    createElement() { return new Element(document); },
+    addEventListener(type, listener) { (this.listeners[type] ||= []).push(listener); }
+  };
+  const root = new Element(document);
+  const label = new Element(document);
+  const field = new Element(document);
+  field.id = "temuProductName";
+  label.append(field);
+  root.append(label);
+  root.querySelector = (selector) => selector === "#temuProductName" ? field : null;
+  return { root, field };
+}
+
+{
+  const { root, field } = createInputHistoryDom();
+  const storage = createMemoryStorage({ "ui-history:guest": JSON.stringify({ temuProductName: ["Rose", "Coral"] }) });
+  const mounted = inputHistory.mountInputHistories(root, {
+    fieldIds: ["temuProductName"], storage, storageKey: "ui-history"
+  });
+  field.focus();
+  const wrapper = field.parentNode;
+  const panel = wrapper.children[2];
+  field.value = "Abandoned draft";
+  field.dispatchEvent({ type: "change" });
+  assert.deepEqual(mounted.store.list("temuProductName"), ["Rose", "Coral"],
+    "Changing a field alone does not save an abandoned or invalid draft value");
+  assert.equal(panel.hidden, false, "Focusing a field opens its available history");
+  assert.equal(panel.children.length, 2, "The dropdown renders every saved value for that field");
+  panel.children[1].children[0].dispatchEvent({ type: "click" });
+  assert.equal(field.value, "Coral", "Choosing a history entry fills the form field");
+  assert.deepEqual(mounted.store.list("temuProductName"), ["Coral", "Rose"],
+    "Choosing a history entry moves it to the most-recent position");
+  assert.equal(panel.hidden, true, "Choosing a history entry closes the dropdown");
+  assert.equal(wrapper.children[1]["aria-expanded"], "false", "Closing the dropdown updates its accessibility state");
+  field.focus();
+  wrapper.children[2].children[0].children[1].dispatchEvent({ type: "click", stopPropagation() {} });
+  assert.deepEqual(mounted.store.list("temuProductName"), ["Rose"], "The delete action removes only its selected history entry");
 }
 
 function wheelEvent({ deltaX = 0, deltaY, insideColumn = false }) {
@@ -240,6 +380,16 @@ expect(
   "TEMU workspace removes slot choices that require retired product facts"
 );
 expect(html.includes('id="temuUsageAdvice"') && html.includes('id="temuModelProfile"'), "TEMU workspace retains usage advice and model requirements");
+expect(/<label class="temu-field"><span>包装与标签原文<\/span><textarea id="temuPackageText" rows="2"/.test(html)
+  && /<label class="temu-field"><span>SKU \/ 色号<\/span><textarea id="temuSkus" rows="2"/.test(html),
+"Package text and SKU use the two compact half-width cells in the product fact grid");
+expect(/<label class="temu-field temu-field-wide temu-selling-points-field"><span>已确认卖点<\/span><textarea id="temuClaims" rows="5"/.test(html),
+  "Confirmed selling points keep a full-width field with a larger editing area");
+expect(html.includes('<script src="inputHistory.js"></script>'), "Suite input history is loaded by the page");
+expect(workspace.includes("mountInputHistories"), "Suite workspace mounts history on its editable product fact fields");
+expect(workspace.includes("inputHistory?.recordAll()"), "Creating a suite records the current completed field values");
+expect(styles.includes(".input-history-panel") && styles.includes(".input-history-delete"),
+  "Suite history dropdown and delete controls have scoped styles");
 expect(workspace.includes("if (!saved) throw new Error"), "Plan confirmation stops when a prompt revision cannot be saved");
 expect(!workspace.includes('provider: "mock"'), "Workspace must not force paid deployments back to the mock image provider");
 expect(workspace.includes("report.standardAssets"), "Verification UI renders standard product references");
@@ -324,6 +474,7 @@ function createWorkspaceBehaviorHarness(behavior = {}) {
   rootElement.querySelector = elementFor;
   const document = {
     querySelector: elementFor,
+    getElementById(id) { return elementFor(`#${id}`); },
     querySelectorAll(selector) {
       return selector === "[data-temu-item-id]" ? (behavior.promptCards || []) : [];
     }
@@ -406,6 +557,7 @@ function createWorkspaceBehaviorHarness(behavior = {}) {
       disposeActiveTask() {}
     },
     FrameSuiteWorkspaceState: suiteWorkspaceState,
+    FrameSuiteBriefTemplates: suiteBriefTemplates,
     FrameWorkspaceAccess: {
       canMutate: () => behavior.canMutate !== false,
       isForeignAdmin: () => behavior.foreignAdmin === true
@@ -526,6 +678,44 @@ async function verifyDraftCapturePreservesSubmissionIdentity() {
 
   assert.equal(captured.clientSubmissionId, "3d25f350-6c35-4f7f-9121-d8086909cc48");
   assert.equal(captured.formValues.temuProductName, "Edited Submission Product");
+}
+
+async function verifyCuratedTemplatePathStaysIsolatedFromFreeformPlanning() {
+  const harness = createWorkspaceBehaviorHarness();
+  const workspaceApi = harness.mount({ request: async () => ({ assets: [] }) });
+  harness.byId("temuPromptPipelineVersion").value = "identity_creative_v1";
+  harness.byId("temuCreativeInputMode").value = "freeform";
+  harness.byId("temuCreativeDirection").value = "原流程自由描述";
+  harness.byId("temuSuiteTemplateDraft").value = "模板内容不应混入";
+  harness.byId("temuSuiteTemplateImageCount").value = "5";
+
+  const freeformInput = workspaceApi.collectPromptOptimizationInput();
+  assert.equal(freeformInput.userDirection, "原流程自由描述");
+  assert.equal(freeformInput.suiteSlots.length, 6, "The original identity flow keeps its existing six image slots");
+
+  harness.byId("temuCreativeInputMode").value = "curated_template";
+  harness.byId("temuSuiteTemplateId").value = "charm_lip_oil";
+  harness.byId("temuSuiteTemplateMarket").value = "欧美市场";
+  harness.byId("temuSuiteTemplateShadeCount").value = "1";
+  harness.byId("temuSuiteTemplateDraft").value = "";
+  harness.byId("temuCreativeInputMode").listeners.change();
+  assert.match(harness.byId("temuSuiteTemplateDraft").value, /马卡龙果冻感唇油/,
+    "Opting into the template path starts from the selected approved template instead of a blank editor");
+  harness.byId("temuSuiteTemplateDraft").value = "模板内容不应混入";
+  const templateInput = workspaceApi.collectPromptOptimizationInput();
+  assert.equal(templateInput.creativeInputMode, "curated_template",
+    "The opted-in template execution mode reaches plan preparation");
+  assert.equal(templateInput.userDirection, "模板内容不应混入");
+  assert.equal(templateInput.suiteSlots.length, 5, "Only the opted-in template path changes the requested slot count");
+
+  harness.byId("temuPromptPipelineVersion").value = "legacy_v5";
+  harness.byId("temuPromptPipelineVersion").listeners.change();
+  assert.equal(harness.rootElement.querySelector("[data-suite-template-input]").hidden, true,
+    "The template editor cannot leak into the legacy model flow even when template mode was previously selected");
+  harness.byId("temuProductName").value = "Legacy Product";
+  harness.byId("temuSuiteTemplateImageCount").value = "99";
+  assert.doesNotThrow(() => workspaceApi.collectPromptOptimizationInput(),
+    "Hidden template values cannot validate or block the legacy request path");
 }
 
 async function verifyServerRetryBindsExistingTask() {
@@ -1026,6 +1216,101 @@ async function verifyDelayedApprovalStaysWithOrigin() {
   assert.equal(workspaceApi.getWorkspaceSnapshot("local-draft:draft_approval_b").items.length, 0);
 }
 
+async function verifyUnchangedObservationsAreSubmittedForPlanning() {
+  const plan = {
+    ...planResultFor("task_observation_edit", "Original tall bottle"),
+    productVisualIr: {
+      ...planResultFor("task_observation_edit", "Original tall bottle").productVisualIr,
+      identityAnchors: [
+        { type: "package_text", value: "FRAME", confidence: 0.98 },
+        { type: "brand_name", value: "FRAME", confidence: 0.98 }
+      ]
+    },
+    visualStyle: "industrial",
+    styleIr: {
+      sourceType: "user_text",
+      composition: { layoutFamily: "industrial", visualDensity: "low", negativeSpace: "top_left" },
+      camera: { viewAngle: "front_three_quarter", lensCharacter: "商业产品镜头" },
+      lighting: { key: "右上柔光", contrast: "medium", shadow: "柔和落地阴影" },
+      palette: { dominant: ["白色"], accent: ["棕色"] },
+      graphicMotifs: []
+    }
+  };
+  let reviewBody = null;
+  const harness = createWorkspaceBehaviorHarness();
+  const workspaceApi = harness.mount({
+    request: async (apiPath, options = {}) => {
+      if (apiPath.endsWith("/review")) {
+        reviewBody = options.body;
+        return { plan: { ...plan, status: "reviewed", reviewedObservations: reviewBody.reviewedObservations } };
+      }
+      if (apiPath.endsWith("/generate")) return { plan: { ...plan, status: "planned" }, items: [promptItemFor("task_observation_edit")] };
+      return { assets: [] };
+    }
+  });
+  await workspaceApi.openServerTask(taskDetailFor("task_observation_edit", "Editable Product", { plan }));
+  assert.match(harness.byId("temuProductObservations").innerHTML, /textarea[^>]+temuProductObservationsInput/,
+    "Product observations render as an editable control");
+  assert.match(harness.byId("temuProductObservations").innerHTML, /Original tall bottle/,
+    "The editable control starts with the AI observation for correction");
+  assert.doesNotMatch(harness.byId("temuProductObservations").innerHTML, /package_text|brand_name/,
+    "Editable defaults localize identity-anchor types before unchanged submission");
+  assert.match(harness.byId("temuProductObservations").innerHTML, /包装文字：FRAME.*品牌名称：FRAME/s,
+    "Localized identity-anchor labels retain the analyzed product identity meaning");
+  assert.doesNotMatch(harness.byId("temuStyleObservations").innerHTML, /front_three_quarter|top_left|\blow\b|\bmedium\b/,
+    "Editable defaults localize controlled Style IR tokens before unchanged submission");
+  assert.match(harness.byId("temuStyleObservations").innerHTML, /左上方.*正面四分之三角度.*中等/s,
+    "Localized editable defaults retain the analyzed camera, whitespace, and contrast meaning");
+  assert.match(harness.byId("temuStyleObservations").innerHTML, /构图：industrial/,
+    "An unchanged user-entered English style remains available for human correction");
+  harness.byId("temuProductObservationsInput").value = harness.byId("temuProductObservations").innerHTML.match(/<textarea[^>]*>([\s\S]*?)<\/textarea>/)[1];
+  harness.byId("temuStyleObservationsInput").value = harness.byId("temuStyleObservations").innerHTML.match(/<textarea[^>]*>([\s\S]*?)<\/textarea>/)[1];
+
+  await workspaceApi.approvePromptAnalysis();
+
+  assert(reviewBody.reviewedObservations.product.includes("包装文字：FRAME")
+    && reviewBody.reviewedObservations.product.includes("品牌名称：FRAME"),
+  "Unchanged localized product observations are submitted for downstream planning");
+  assert(reviewBody.reviewedObservations.style.includes("构图：industrial / 低 / 留白 左上方"),
+    "Unchanged user-entered English style observations are submitted for downstream planning");
+}
+
+async function verifyEditedObservationsAreSubmittedForPlanning() {
+  const plan = {
+    ...planResultFor("task_observation_manual_edit", "Original tall bottle"),
+    styleIr: {
+      sourceType: "image_reference",
+      composition: { layoutFamily: "居中构图", visualDensity: "low", negativeSpace: "top_left" },
+      camera: { viewAngle: "front_three_quarter", lensCharacter: "商业产品镜头" },
+      lighting: { key: "右上柔光", contrast: "medium", shadow: "柔和落地阴影" },
+      palette: { dominant: ["白色"], accent: ["棕色"] },
+      graphicMotifs: []
+    }
+  };
+  let reviewBody = null;
+  const harness = createWorkspaceBehaviorHarness();
+  const workspaceApi = harness.mount({
+    request: async (apiPath, options = {}) => {
+      if (apiPath.endsWith("/review")) {
+        reviewBody = options.body;
+        return { plan: { ...plan, status: "reviewed", reviewedObservations: reviewBody.reviewedObservations } };
+      }
+      if (apiPath.endsWith("/generate")) return { plan: { ...plan, status: "planned" }, items: [promptItemFor("task_observation_manual_edit")] };
+      return { assets: [] };
+    }
+  });
+  await workspaceApi.openServerTask(taskDetailFor("task_observation_manual_edit", "Editable Product", { plan }));
+  harness.byId("temuProductObservationsInput").value = "商品数量：2\n外形：短圆瓶身\n\n";
+  harness.byId("temuStyleObservationsInput").value = "构图：居中留白\n灯光：右上方柔光";
+
+  await workspaceApi.approvePromptAnalysis();
+
+  assert.deepEqual([...reviewBody.reviewedObservations.product], ["商品数量：2", "外形：短圆瓶身"],
+    "Manual product observation edits are submitted instead of the original AI summary");
+  assert.deepEqual([...reviewBody.reviewedObservations.style], ["构图：居中留白", "灯光：右上方柔光"],
+    "Manual style observation edits are submitted for downstream planning");
+}
+
 async function verifyManualStyleCorrectionErrorIsActionable() {
   const plan = planResultFor("task_manual_style", "Manual style");
   const error = Object.assign(new Error("确定性图位无法自动转换当前风格描述，请将风格要求改为简体中文后重新生成 Prompt。"), {
@@ -1110,6 +1395,92 @@ async function verifySuiteGenerationShowsLocalPendingFeedback() {
   assert.equal(harness.byId("temuGenerateSuite").textContent, "生成整套并进入成片");
   assert.equal(harness.byId("temuSuiteProgress").textContent, "整套生成启动失败");
   assert.equal(harness.byId("temuSuiteProgress").dataset.tone, "error");
+}
+
+async function verifyCompletedSuiteClickRegeneratesEveryCurrentSlot() {
+  const requests = [];
+  const item = promptItemFor("task_completed_suite");
+  const plan = { ...planResultFor("task_completed_suite", "Completed Suite"), status: "confirmed" };
+  const completedJob = {
+    id: "job_completed_suite_old", taskId: "task_completed_suite",
+    promptOptimizationItemId: item.id, status: "succeeded", createdAt: "2026-08-26T01:00:00.000Z"
+  };
+  const harness = createWorkspaceBehaviorHarness({ promptCards: [promptCardFor(item, true)] });
+  const workspaceApi = harness.mount({ request: async (apiPath, options) => {
+    requests.push({ apiPath, options });
+    if (apiPath.endsWith("/generate-suite")) {
+      return { jobs: [{ slotInstanceId: item.slotInstanceId, job: { ...completedJob, id: "job_completed_suite_new", status: "queued" } }] };
+    }
+    return { assets: [] };
+  } });
+  await workspaceApi.openServerTask(taskDetailFor("task_completed_suite", "Completed Suite", {
+    plan,
+    items: [item],
+    jobs: [completedJob],
+    versions: [{
+      id: "version_completed_suite_old", jobId: completedJob.id,
+      promptOptimizationItemId: item.id, status: "generated"
+    }]
+  }), { workspaceRef: { source: "server-task", id: "task_completed_suite" } });
+
+  assert.equal(harness.byId("temuGenerateSuite").textContent, "重新生成整套并进入成片",
+    "A completed suite labels the action as regeneration before the user submits it");
+
+  await workspaceApi.generatePromptSuite();
+
+  const generationRequest = requests.find((request) => request.apiPath.endsWith("/generate-suite"));
+  assert.deepEqual(generationRequest.options.body.regenerateSlotIds, [item.slotInstanceId],
+    "Clicking generate on a completed suite explicitly regenerates every current slot instead of replaying old Jobs");
+  assert.equal(workspaceApi.getWorkspaceSnapshot("server-task:task_completed_suite").jobs[0].id, "job_completed_suite_new",
+    "The completed suite projects the newly started Job instead of the previous completed Job");
+}
+
+async function verifyGeneratedPromptsCanReturnToSavedAnalysis() {
+  const requests = [];
+  const item = promptItemFor("task_return_analysis");
+  const plan = {
+    ...planResultFor("task_return_analysis", "Return Analysis"),
+    status: "reviewed",
+    planningRuns: [{ status: "failed", validationErrors: [{ code: "VALIDATION_ERROR" }] }]
+  };
+  const harness = createWorkspaceBehaviorHarness({ promptCards: [promptCardFor(item)] });
+  const workspaceApi = harness.mount({ request: async (apiPath, options) => {
+    requests.push({ apiPath, options });
+    if (apiPath.endsWith("/review")) {
+      return { plan: { ...plan, status: "reviewed", reviewedObservations: options.body.reviewedObservations }, items: [] };
+    }
+    if (apiPath.endsWith("/generate")) {
+      return { plan: { ...plan, status: "planned" }, items: [{ ...item, promptVersion: 2 }] };
+    }
+    return { assets: [] };
+  } });
+  await workspaceApi.openServerTask(taskDetailFor("task_return_analysis", "Return Analysis", {
+    plan,
+    items: [item]
+  }), { workspaceRef: { source: "server-task", id: "task_return_analysis" } });
+
+  const returnButton = harness.byId("temuReturnToAnalysis");
+  assert.equal(returnButton.hidden, false,
+    "A failed replan that preserves the previous Prompt keeps the return-to-analysis action visible");
+  assert.equal(typeof returnButton.listeners.click, "function",
+    "Generated legacy Prompts retain an action that returns to the saved analysis result");
+  await returnButton.listeners.click();
+  assert.equal(harness.byId("temuAnalysisReview").hidden, false,
+    "Returning to analysis reveals the saved product, style, and claim editors");
+  harness.byId("temuProductObservationsInput").value = "外形：人工修改后的细长圆柱形管身";
+
+  await workspaceApi.approvePromptAnalysis();
+
+  const workflowPaths = requests.map((request) => request.apiPath)
+    .filter((apiPath) => apiPath.startsWith("/api/prompt-optimizations/"));
+  assert.deepEqual(workflowPaths, [
+    `/api/prompt-optimizations/${plan.id}/review`,
+    `/api/prompt-optimizations/${plan.id}/generate`
+  ], "Confirming edited saved analysis reviews and regenerates Prompts without calling analyze");
+  assert.equal(JSON.stringify(requests.find((request) => request.apiPath.endsWith("/review")).options.body.reviewedObservations.product),
+    JSON.stringify(["外形：人工修改后的细长圆柱形管身"]),
+  "The edited saved observation reaches Prompt regeneration");
+  assert.equal(workspaceApi.getWorkspaceSnapshot("server-task:task_return_analysis").items[0].promptVersion, 2);
 }
 
 async function verifyDelayedSaveStaysWithOrigin() {
@@ -1869,6 +2240,7 @@ async function verifyIdentityReloadedReplanPreservesDirection() {
   const reviewedPlan = {
     id: "plan_replan_reload", taskId: "task_replan_reload", pipelineVersion: "identity_creative_v1",
     creativeRevision: 2, status: "reviewed", userDirection: "已保存的克制结构方向", confirmationSummary: null,
+    planningFailure: { creativeRevision: 2, code: "TEMPORARY_PROMPT_FAILURE", message: "详细提示词暂时生成失败" },
     suiteSlots: [{ slotInstanceId: "task_replan_reload_slot", slotIndex: 1, slotType: "hero" }]
   };
   const harness = createWorkspaceBehaviorHarness({ productCardAssets: [] });
@@ -1891,16 +2263,66 @@ async function verifyIdentityReloadedReplanPreservesDirection() {
   }));
   assert.equal(harness.byId("temuReplanDirection").value, "已保存的克制结构方向",
     "Reloading a recoverable identity Plan prefills the retry input from the persisted direction");
+  assert.equal(harness.byId("temuReplanCreative").textContent, "重新生成详细 Prompt（不重新分析）",
+    "A detailed Prompt failure exposes an explicit stage-local retry action");
   await harness.window.TemuPromptOptimization.replanIdentityCreativeDirection();
-  const directionRequest = requests.find((request) => request.apiPath.endsWith("/direction"));
-  assert.equal(directionRequest.options.body.userDirection, "已保存的克制结构方向",
-    "Retrying immediately after reload cannot silently clear the saved creative direction");
+  assert.deepEqual(requests.map((request) => request.apiPath), [
+    "/api/prompt-optimizations/plan_replan_reload/generate"
+  ], "Retrying an unchanged failed detailed Prompt skips direction updates and product analysis");
   assert.equal(requests.some((request) => /generate-suite|generation-jobs|regenerate/.test(request.apiPath)), false);
+}
+
+async function verifyReviewedClaimsRemainSelectedWhenAnalysisIsReopened() {
+  const harness = createWorkspaceBehaviorHarness();
+  const workspaceApi = harness.mount({ request: async () => ({ assets: [] }) });
+  const plan = {
+    ...planResultFor("task_reviewed_claim", "Reviewed claim"),
+    claimRegistry: [{
+      claimId: "claim_reviewed",
+      value: "\u5df2\u6838\u9a8c\u5356\u70b9",
+      status: "approved",
+      copyCandidates: [{ copyId: "copy_reviewed", text: "Verified Benefit", status: "approved" }]
+    }]
+  };
+
+  workspaceApi.renderPromptAnalysisReview(plan);
+
+  const markup = harness.byId("temuClaimReview").innerHTML;
+  assert.match(markup, /data-claim-verified checked/,
+    "Returning to saved analysis keeps an approved claim visibly selected");
+  assert.match(markup, /data-copy-id="copy_reviewed"[^>]+value="Verified Benefit"/,
+    "Returning to saved analysis restores the approved English copy");
+}
+
+async function verifyPromptExecutionLogSeparatesLatestFromHistory() {
+  const harness = createWorkspaceBehaviorHarness();
+  const workspaceApi = harness.mount({ request: async () => ({ assets: [] }) });
+  const failedStage = (id) => ({
+    id, stage: "creative_planning", status: "failed", requestedModel: "planner",
+    elapsedMs: 10, attempts: [], validationIssues: []
+  });
+  const plan = {
+    promptExecutions: [
+      { id: "execution_latest", kind: "planning", status: "failed", startedAt: "2026-08-26T08:00:00.000Z", stages: [failedStage("stage_latest")] },
+      { id: "execution_history", kind: "analysis", status: "failed", startedAt: "2026-08-26T07:00:00.000Z", stages: [failedStage("stage_history")] }
+    ]
+  };
+
+  workspaceApi.renderPromptExecutionLog(plan);
+
+  const markup = harness.byId("temuPromptRunTimeline").innerHTML;
+  assert.match(markup, /class="temu-run-current"[\s\S]*execution_latest/,
+    "The newest execution is presented in a dedicated current section");
+  assert.match(markup, /<details class="temu-run-history">[\s\S]*execution_history/,
+    "Older executions are grouped inside one collapsed history disclosure");
+  assert.doesNotMatch(markup, /data-stage-run-id="stage_history" open/,
+    "A failed historical stage does not expand automatically and compete with the latest failure");
 }
 
 (async () => {
   const tests = [
     verifyDraftCapturePreservesSubmissionIdentity,
+    verifyCuratedTemplatePathStaysIsolatedFromFreeformPlanning,
     verifyServerRetryBindsExistingTask,
     verifyFailedDraftPlanRetriesAnalysisInPlace,
     verifyReloadedPreparingTaskCannotCreateDuplicatePlan,
@@ -1922,6 +2344,8 @@ async function verifyIdentityReloadedReplanPreservesDirection() {
     verifyHistoricalDraftUploadIdsMigrate,
     verifyIdentityReplanFailureRemainsRecoverable,
     verifyIdentityReloadedReplanPreservesDirection,
+    verifyReviewedClaimsRemainSelectedWhenAnalysisIsReopened,
+    verifyPromptExecutionLogSeparatesLatestFromHistory,
     verifyInvalidPlanningInputStaysWithOrigin,
     verifyCaptureFailurePreservesUnsavedForm,
     verifyTerminalEvictionAndTransientRetention,
@@ -1933,9 +2357,13 @@ async function verifyIdentityReloadedReplanPreservesDirection() {
     verifyRapidSwitchesKeepLatestWorkspaceVisible,
     verifyServerTaskPlanningRetrySkipsDraftPromotion,
     verifyDelayedApprovalStaysWithOrigin,
+    verifyUnchangedObservationsAreSubmittedForPlanning,
+    verifyEditedObservationsAreSubmittedForPlanning,
     verifyManualStyleCorrectionErrorIsActionable,
     verifyApprovalShowsLocalPendingFeedback,
     verifySuiteGenerationShowsLocalPendingFeedback,
+    verifyCompletedSuiteClickRegeneratesEveryCurrentSlot,
+    verifyGeneratedPromptsCanReturnToSavedAnalysis,
     verifyDelayedSaveStaysWithOrigin,
     verifyActivityCapturePreservesOtherPromptEdits,
     verifyGenerationInvalidatesDetailAndPersistsRegenerationState,
@@ -1953,7 +2381,7 @@ async function verifyIdentityReloadedReplanPreservesDirection() {
   }
   if (failures.length) throw new AggregateError(failures, `${failures.length} prompt workspace behavior cases failed`);
 })()
-  .then(() => console.log(JSON.stringify({ ok: true, cases: 208 }, null, 2)))
+  .then(() => console.log(JSON.stringify({ ok: true, cases: 212 }, null, 2)))
   .catch((error) => {
     console.error(error);
     process.exit(1);

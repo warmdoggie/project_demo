@@ -724,6 +724,22 @@ async function main() {
     .split("【英文广告文案与排版】")[0];
   expect(pureEnglishAtmosphere.includes("视觉风格：简洁奢华的美妆画面"), "Pure-English manual style uses the planner's Chinese Creative IR direction in the artist-facing style section");
   expect(!pureEnglishStyle.renderedPromptText.includes("clean luxury"), "Pure-English manual style never enters the review Prompt raw");
+  const reviewedEnglishObservation = compilePromptItem({
+    ...base,
+    slotInstanceId: "reviewed_manual_style",
+    creativeIr: { ...creativeIr(), creativeDirection: "简洁工业风商品画面" },
+    constraints: {
+      ...base.constraints,
+      visualStyle: "industrial",
+      styleIr: userTextStyle("industrial"),
+      reviewedObservations: {
+        product: ["包装文字：FRAME"],
+        style: ["构图：industrial / 低 / 留白 左上方"]
+      }
+    }
+  });
+  expect(reviewedEnglishObservation.renderedPromptText.includes("风格观察数据：\"构图：industrial / 低 / 留白 左上方\""),
+    "Validated unchanged English observations remain available as delimited human-review data");
 
   const imageReferenceWithManualStyle = compilePromptItem({
     ...base,

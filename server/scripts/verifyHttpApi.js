@@ -232,6 +232,14 @@ async function main() {
       promptWorkspaceScript.ok && promptWorkspaceSource.includes("createPromptOptimizationPlan"),
       "Root entry should serve the prompt optimization workspace"
     );
+    const inputHistoryScript = await fetch(`${baseUrl}/inputHistory.js`);
+    const inputHistorySource = await inputHistoryScript.text();
+    expect(
+      inputHistoryScript.ok
+        && inputHistoryScript.headers.get("content-type")?.includes("text/javascript")
+        && inputHistorySource.includes("FrameInputHistory"),
+      "Root entry should serve the suite input history runtime"
+    );
     const suiteWorkspaceStateScript = await fetch(`${baseUrl}/suiteWorkspaceState.js`);
     const suiteWorkspaceStateSource = await suiteWorkspaceStateScript.text();
     expect(
@@ -471,10 +479,16 @@ async function main() {
       headers: { "Content-Type": "application/json", Cookie: cookie },
       body: JSON.stringify({
         verifiedClaimIds: [analyzedClaim.claimId],
-        approvedCopies: [{ claimId: analyzedClaim.claimId, copyId: "copy_http_001", text: "HIGH SHINE FINISH" }]
+        approvedCopies: [{ claimId: analyzedClaim.claimId, copyId: "copy_http_001", text: "HIGH SHINE FINISH" }],
+        reviewedObservations: {
+          product: ["外形：人工确认的短圆瓶身"],
+          style: ["构图：人工确认的居中留白"]
+        }
       })
     });
     expect(reviewedPromptPlan.response.status === 200 && reviewedPromptPlan.payload.data.plan.status === "reviewed", "HTTP review unlocks planning");
+    expect(reviewedPromptPlan.payload.data.plan.reviewedObservations.product[0] === "外形：人工确认的短圆瓶身",
+      "HTTP review returns the persisted human observation correction");
     const earlyStart = await request(baseUrl, "/api/prompt-optimization-items/missing/generation-jobs", {
       method: "POST",
       headers: { "Content-Type": "application/json", Cookie: cookie },
@@ -487,6 +501,8 @@ async function main() {
       body: "{}"
     });
     expect(generatedPromptPlan.response.status === 200 && generatedPromptPlan.payload.data.items.length === 2, "Selected slots should produce two prompt items");
+    expect(generatedPromptPlan.payload.data.items.every((item) => item.renderedPromptText.includes("外形：人工确认的短圆瓶身")),
+      "HTTP-planned Prompt items carry the human observation correction");
     const approvedCopyItem = generatedPromptPlan.payload.data.items.find((item) => item.englishAdCopy === "HIGH SHINE FINISH");
     expect(approvedCopyItem, "Approved HTTP copy remains available as separate execution metadata");
     expect(!approvedCopyItem.renderedPromptText.includes("HIGH SHINE FINISH"), "Approved HTTP copy stays out of the Chinese review prompt");
