@@ -130,6 +130,20 @@ Search by the visible message first, then by module, workflow, status code, or s
 - Confirmed: `2026-08-24`
 - Supersedes: None
 
+## `INCOMPLETE_RESPONSE: Prompt agent response was incomplete` after a missing server-owned Creative IR identity
+
+- Module: `server/agents/openaiCompatibleTemuPromptAgent.js`, `server/agents/creativeIrValidator.js`, `server/scripts/verifyPromptAgentProvider.js`
+- Trigger: Plan a Creative IR batch with `qwen3.7-plus` when the first parseable response omits or corrupts deterministic slot identity or the resolved `strategyId`, then the bounded contract-repair completion is itself incomplete.
+- Error signature: Creative planning returns HTTP `503`, code `INCOMPLETE_RESPONSE`, and message `Prompt agent response was incomplete`; the failed stage records two contract attempts, where attempt 1 has `responseKeys: ["items"]` plus a `missing` issue for `item.strategyId`, and repair attempt 2 has no response keys. Production execution `prompt_execution_1787723780936_e2b9b3d64f27` failed this way after 185638 milliseconds.
+- Misleading wrapper: The terminal message matches an output-token truncation incident, but the first Provider response was parseable and contained the requested creative batch; it entered repair only because the model had been required to copy a deterministic server-resolved field.
+- Root cause: The planner output contract still delegated slot identity and resolved strategy identity to Qwen. Asset references were already rebound from the trusted manifest and missing slot identity could be restored, but a missing `strategyId` or corrupted identity still consumed the only contract-repair attempt, making an otherwise usable creative response depend on a second model completion.
+- Fix: Bind `slotId`, instance-aware `slotType`/`slotInstanceId`/`slotIndex`, and `strategyId` from the trusted requested slots and resolved strategies before Creative IR validation; continue binding asset references from the trusted manifest. Remove all three server-owned identity groups from the model output contract while retaining strategies, selected slots, and the asset manifest in planner context for creative guidance. Keep item-count, creative enums, approved copy, fact references, claim references, and all other semantic validation fail-closed.
+- Regression test: `server/scripts/verifyPromptAgentProvider.js` makes Qwen omit and then corrupt every server-owned Creative IR identity, requires one Provider call with trusted final identities, and verifies the outbound output contract omits slot, strategy, and asset identity values while planner context retains their trusted guidance data. The verifier failed before the repair with missing identity fields and passed afterward.
+- Verification: `npm.cmd run verify:prompt-agent-provider`; `npm.cmd run verify:prompt-contract-runner`; `npm.cmd run verify:prompt-optimization`; `npm.cmd run verify:prompt-suite-generation`; `npm.cmd run verify:prompt-golden-set`; `npm.cmd run verify:prompt-compiler`; `npm.cmd run encoding:check`; `git diff --check`
+- Evidence: Production execution `prompt_execution_1787723780936_e2b9b3d64f27`, stage `prompt_stage_1787723780936_1826b8b5072f`, and observed working-tree RED/GREEN verifier evidence on `2026-08-26`.
+- Confirmed: `2026-08-26`
+- Supersedes: None
+
 ## `VALIDATION_ERROR: usage_scene.props[0].name is not allowed` during suite Prompt generation
 
 - Module: `server/agents/creativeIrValidator.js`, `server/agents/openaiCompatibleTemuPromptAgent.js`, `server/scripts/verifyPromptAgentProvider.js`

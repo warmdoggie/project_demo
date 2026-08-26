@@ -6,9 +6,9 @@ This is a current non-secret state ledger, not a substitute for root-only eviden
 
 | Item | Current record |
 | --- | --- |
-| Current deployment SHA | `51b4609ae52c48d49cc59e8f4b8891db7955c2b7` |
+| Current deployment SHA | `c6a2c9a063735f575eaa4fa9ab86d89bea6e8ef3` |
 | Approved application rollback SHA | `469908fea8a76d1335e5ff9fe0b5b42474928458` |
-| GitLab `main` at release | `51b4609ae52c48d49cc59e8f4b8891db7955c2b7` |
+| GitLab `main` at release | `c6a2c9a063735f575eaa4fa9ab86d89bea6e8ef3` |
 
 ## Authorization context
 
@@ -20,7 +20,7 @@ This is a current non-secret state ledger, not a substitute for root-only eviden
 
 | Area | Status | Non-secret conclusion |
 | --- | --- | --- |
-| Exact-SHA production release | Accepted | The root operations snapshot, clean checkout, image labels, runtime `APP_VERSION`, release state, loopback health, and public HTTPS health identified `51b4609ae52c48d49cc59e8f4b8891db7955c2b7`. |
+| Exact-SHA production release | Accepted | The root operations snapshot, clean checkout, image labels, runtime `APP_VERSION`, release state, loopback health, and public HTTPS health identified `c6a2c9a063735f575eaa4fa9ab86d89bea6e8ef3`; the previous release recorded by the atomic state file is `dd9248a95edbbe145bd94b847ab718d58e348901`. |
 | PostgreSQL pre-release backup | Accepted | The release completed a verified PostgreSQL backup to the approved private OSS backup scope before activation. Checksums and object identity remain root-only evidence. |
 | Visual artifact authority | Accepted | The non-secret key ID is configured and the approval secret is present in the protected root environment. Presence and format were verified without displaying the secret. An isolated candidate probe passed before the successful same-SHA retry. |
 | Prompt workspace request injection | Accepted | The suite prompt workspace uses an explicitly injected request client and loads before the main application script; the exact release includes the regression coverage. |
@@ -29,6 +29,7 @@ This is a current non-secret state ledger, not a substitute for root-only eviden
 | Mihomo Stage B operations snapshot | Accepted operations/network evidence | Accepted root-only Mihomo evidence for operations snapshot `282d4c9365052edb204b17a9676024e249e545bb` records `MIHOMO_STAGE_B_PASS`: APIMart DNS fake-IP, host and `frame-app` APIMart TLS, and Qwen TLS passed; Mihomo and systemd-resolved were active; the rollback watchdog was inactive; and `frame-operations` check status was `ok`. This is operations/network evidence only and does not change the application release identity. |
 | Operations alert webhook | Deferred | Configure and test only as a root-owned ECS integration; this repository holds neither endpoint nor installed-hook content. |
 | Local PostgreSQL integration verification | Accepted locally | Full `npm.cmd run verify` exited zero against a one-shot `postgres:16-alpine` instance with process-only randomized database and session values, non-credential test provider configuration, and mock AI providers. No real provider request ran; the container and environment values were removed afterward. This is not production acceptance. |
+| Generic ECS listener-boundary check | Requires baseline reconciliation | The post-release read-only check accepted protected-environment presence, exact release identity, container health, FRAME and GitLab ingress health, timer state, and backup freshness, but its generic listener allowlist rejected the already-enabled Mihomo Stage B/TUN and host DHCP listener baseline. No routing, firewall, or service mutation was made to force this check to pass; reconcile the generic checker with the separately accepted root-only Stage B listener evidence. |
 
 ## Validation-environment limitations
 

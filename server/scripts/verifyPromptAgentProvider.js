@@ -725,8 +725,20 @@ async function main() {
     }
   });
   expect(languageRepaired.items[0].objective === "突出 FRAME 产品", "Unrelated English is repaired once while verified originals remain exact");
+  const languageRepairSystemInstruction = languageRepairBodies[1].messages[0].content;
+  expect(!languageRepairSystemInstruction.includes('"slotId"')
+    && !languageRepairSystemInstruction.includes('"slotType"')
+    && !languageRepairSystemInstruction.includes('"slotInstanceId"')
+    && !languageRepairSystemInstruction.includes('"slotIndex"')
+    && !languageRepairSystemInstruction.includes('"strategyId"')
+    && !languageRepairSystemInstruction.includes('"referenceControl"'),
+  "Non-claim repair instructions omit every server-owned identity and asset-reference field");
   const languageRepairRequest = JSON.parse(languageRepairBodies[1].messages.at(-1).content);
   expect(languageRepairRequest.issues.some((issue) => issue.issueType === "language" && issue.actual.includes("unrelated luxury")), "Repair receives a language issue for only the unrelated English prose");
+  expect(languageRepairRequest.plannerContext.selectedSlots[0].slotInstanceId === "suite_slot_01"
+    && languageRepairRequest.plannerContext.strategies.suite_slot_01.strategyId === "temu.hero.cosmetics.safe_commercial.apimart-gemini.v1"
+    && languageRepairRequest.plannerContext.assetManifest[0].assetId === "asset_standard",
+  "Non-claim repair retains trusted slot, strategy and asset context for creative guidance");
 
   let repeatedLanguageCalls = 0;
   const repeatedLanguageError = await expectReject(() => planSlotsWithConfig(originalInput, {
@@ -789,13 +801,16 @@ async function main() {
   expect(captured.body.messages[0].content.includes("creativeDirection must be at most 500 characters"), "Planner policy states the Creative IR text limit explicitly");
   expect(captured.body.messages[0].content.includes("Convert manual visualStyle and user_text Style IR intent into Simplified Chinese creativeDirection"), "Planner policy preserves manual style intent through Chinese Creative IR instead of raw review text");
   expect(captured.body.messages[0].content.includes("creative_ir.v2"), "Planner request sends the current Creative IR contract");
-  expect(captured.body.messages[0].content.includes('"slotId":"hero"') && !captured.body.messages[0].content.includes("requested slot id"), "Planner contract demonstrates the actual requested slot");
-  expect(captured.body.messages[0].content.includes('"strategyId":"temu.hero.cosmetics.safe_commercial.apimart-gemini.v1"'), "Planner contract demonstrates the resolved strategy");
-  expect(captured.body.messages[0].content.includes('"productIdentityAssetIds":["asset_standard"]'), "Planner contract demonstrates actual asset ids");
+  expect(!captured.body.messages[0].content.includes('"slotId":"hero"'), "Planner output contract omits server-owned slot identity values");
+  expect(!captured.body.messages[0].content.includes('"strategyId":"temu.hero.cosmetics.safe_commercial.apimart-gemini.v1"'), "Planner output contract omits the server-owned resolved strategy id");
+  expect(!captured.body.messages[0].content.includes('"productIdentityAssetIds":["asset_standard"]'), "Planner output contract omits server-owned asset ids");
   expect(!captured.body.messages[1].content.includes('"outputContract"'), "Planner input does not duplicate the full output contract");
   expect(captured.body.messages[1].content.includes("productVisualIr"), "Planner input names Product Visual IR separately");
   expect(captured.body.messages[1].content.includes("styleIr"), "Planner input names Style IR separately");
-  expect(JSON.parse(captured.body.messages[1].content).allowedFactIds.join(",") === "product_name,brand_name,sku_001_id,sku_001_label", "Planner input publishes the exact allowed fact ids");
+  const capturedPlannerInput = JSON.parse(captured.body.messages[1].content);
+  expect(capturedPlannerInput.allowedFactIds.join(",") === "product_name,brand_name,sku_001_id,sku_001_label", "Planner input publishes the exact allowed fact ids");
+  expect(capturedPlannerInput.strategies.suite_slot_01.strategyId === "temu.hero.cosmetics.safe_commercial.apimart-gemini.v1", "Planner context retains the resolved strategy for creative guidance");
+  expect(capturedPlannerInput.assetManifest[0].assetId === "asset_standard", "Planner context retains the trusted asset manifest for creative guidance");
   expect(!captured.options.headers.Authorization.includes("undefined"), "Authorization header should be configured");
   expect(result.items[0].composition.productScalePercent === 62, "Agent should return validated Creative IR");
   expect(result.items[0].copy.factRefs.join(",") === "product_name,brand_name", "Agent returns canonical fact ids after provider-boundary recovery");
@@ -885,7 +900,11 @@ async function main() {
   expect(claimRepairRequests[1].messages[0].content.includes("Fact Registry IDs are not Claim Registry IDs"), "Claim repair policy distinguishes fact ids from claim ids");
   expect(claimRepairPayload.plannerContext.allowedClaimIds.join(",") === "claim_verified,claim_replacement", "Claim repair receives the trusted allowed claim ids");
   expect(claimRepairPayload.rawResponse === "", "Claim repair test exercises a fully truncated diagnostic preview");
-  expect(claimRepairPayload.outputContract.items[0].slotInstanceId === "hero#0", "Claim repair receives the dynamic instance-aware output contract");
+  expect(!Object.hasOwn(claimRepairPayload.outputContract.items[0], "slotId")
+    && !Object.hasOwn(claimRepairPayload.outputContract.items[0], "slotInstanceId")
+    && !Object.hasOwn(claimRepairPayload.outputContract.items[0], "strategyId")
+    && !Object.hasOwn(claimRepairPayload.outputContract.items[0], "referenceControl"),
+  "Claim repair output contract omits server-owned Creative IR identity and asset fields");
   assert.deepEqual(claimRepairResult.items[0].copy.claimRefs, ["claim_verified", "claim_replacement"], "Claim repair preserves valid refs while replacing only an invalid ref");
   assert.equal(claimRepairResult.items[0].slotInstanceId, "hero#0", "Claim repair restores omitted slot identity");
   assert.equal(claimRepairResult.items[0].objective, originalObjective, "Claim repair preserves the objective");
@@ -906,33 +925,121 @@ async function main() {
   expect(repeatedInvalidClaimCalls === 2, "Invalid claim references receive at most one repair request");
   expect(repeatedInvalidClaimError.promptAttempts.length === 2, "Strict claim failure retains both auditable contract attempts");
 
-  const repairIdentityBodies = [];
-  const repairedIdentity = await planSlotsWithConfig(input(), {
-    provider: "qwen",
-    baseUrl: "https://example.com/v1",
-    apiKey: "secret-test-key",
-    model: "qwen3.7-plus",
-    fetchImpl: async (url, options) => {
-      repairIdentityBodies.push(JSON.parse(options.body));
-      const item = creativeItem();
-      if (repairIdentityBodies.length === 1) delete item.strategyId;
-      else {
-        delete item.slotType;
-        delete item.slotInstanceId;
-        delete item.slotIndex;
+  for (const corruption of ["missing", "incorrect"]) {
+    let identityCalls = 0;
+    const serverBoundIdentity = await planSlotsWithConfig(input(), {
+      provider: "qwen",
+      baseUrl: "https://example.com/v1",
+      apiKey: "secret-test-key",
+      model: "qwen3.7-plus",
+      fetchImpl: async () => {
+        identityCalls += 1;
+        const item = creativeItem();
+        if (corruption === "missing") {
+          delete item.slotId;
+          delete item.slotType;
+          delete item.slotInstanceId;
+          delete item.slotIndex;
+          delete item.strategyId;
+        } else {
+          item.slotId = "usage_scene";
+          item.slotType = "usage_scene";
+          item.slotInstanceId = "suite_slot_99";
+          item.slotIndex = 99;
+          item.strategyId = "model_corrupted_strategy_id";
+        }
+        return response({
+          model: "qwen3.7-plus",
+          choices: [{ message: { content: JSON.stringify({ items: [item] }) }, finish_reason: "stop" }]
+        });
       }
+    });
+    expect(identityCalls === 1, `Server-owned ${corruption} Creative IR identity must not trigger a model repair request`);
+    expect(serverBoundIdentity.items[0].slotId === "hero"
+      && serverBoundIdentity.items[0].slotType === "hero"
+      && serverBoundIdentity.items[0].slotInstanceId === "suite_slot_01"
+      && serverBoundIdentity.items[0].slotIndex === 1,
+    `Server binds ${corruption} Creative IR slot identity from the trusted requested slot`);
+    expect(serverBoundIdentity.items[0].strategyId === "temu.hero.cosmetics.safe_commercial.apimart-gemini.v1",
+      `Server binds ${corruption} Creative IR strategy identity from the trusted strategy resolution`);
+  }
+
+  const repeatedSlotInput = input();
+  repeatedSlotInput.slots = [1, 2].map((slotIndex) => ({
+    id: "core_selling_point",
+    slotType: "core_selling_point",
+    slotInstanceId: `suite_slot_${String(slotIndex).padStart(2, "0")}`,
+    slotIndex,
+    title: `Selling point ${slotIndex}`,
+    description: `Selling point ${slotIndex}`
+  }));
+  let repeatedSlotCalls = 0;
+  const repeatedSlotResult = await planSlotsWithConfig(repeatedSlotInput, {
+    baseUrl: "https://example.com/v1", apiKey: "secret", model: "qwen3.7-plus",
+    fetchImpl: async (url, options) => {
+      repeatedSlotCalls += 1;
+      const payload = JSON.parse(JSON.parse(options.body).messages[1].content);
+      const items = payload.selectedSlots.map((slot) => creativeItemFromPlannerPayload(slot, payload));
+      items.forEach((item, index) => {
+        item.slotId = "hero";
+        item.slotType = "hero";
+        item.slotInstanceId = `model_slot_${2 - index}`;
+        item.slotIndex = 99 - index;
+        item.strategyId = "model_corrupted_strategy_id";
+      });
+      return response({ model: "qwen3.7-plus", choices: [{ message: { content: JSON.stringify({ items }) }, finish_reason: "stop" }] });
+    }
+  });
+  expect(repeatedSlotCalls === 1, "Repeated slot types with corrupted model identity do not trigger repair");
+  expect(repeatedSlotResult.items.map((item) => item.slotInstanceId).join(",") === "suite_slot_01,suite_slot_02"
+    && repeatedSlotResult.items.map((item) => item.slotIndex).join(",") === "1,2"
+    && repeatedSlotResult.items.every((item) => item.slotId === "core_selling_point" && item.slotType === "core_selling_point"),
+  "Repeated slot instances bind identity by trusted request order rather than model-provided IDs");
+
+  let repeatedObjectCalls = 0;
+  const repeatedObjectResult = await planSlotsWithConfig(repeatedSlotInput, {
+    baseUrl: "https://example.com/v1", apiKey: "secret", model: "qwen3.7-plus",
+    fetchImpl: async (url, options) => {
+      repeatedObjectCalls += 1;
+      const payload = JSON.parse(JSON.parse(options.body).messages[1].content);
+      const items = payload.selectedSlots.map((slot, index) => {
+        const item = creativeItemFromPlannerPayload(slot, payload);
+        item.objective = index === 0 ? "可信响应顺序一" : "可信响应顺序二";
+        item.slotId = "core_selling_point";
+        item.slotInstanceId = "model_corrupted_instance";
+        return item;
+      });
       return response({
         model: "qwen3.7-plus",
-        choices: [{ message: { content: JSON.stringify({ items: [item] }) }, finish_reason: "stop" }]
+        choices: [{ message: { content: JSON.stringify({ items: { wrong_first: items[0], wrong_second: items[1] } }) }, finish_reason: "stop" }]
       });
     }
   });
-  expect(repairIdentityBodies.length === 2, "A missing strategy id triggers one schema repair request");
-  expect(repairIdentityBodies[1].messages[0].content.includes('"slotInstanceId":"requested slot instance id"'), "Creative IR repair instructions include slot instance identity");
-  expect(repairedIdentity.items[0].slotType === "hero"
-    && repairedIdentity.items[0].slotInstanceId === "suite_slot_01"
-    && repairedIdentity.items[0].slotIndex === 1,
-  "Server-owned slot identity is restored when the repaired model response omits it");
+  expect(repeatedObjectCalls === 1
+    && repeatedObjectResult.items.map((item) => item.objective).join(",") === "可信响应顺序一,可信响应顺序二"
+    && repeatedObjectResult.items.map((item) => item.slotInstanceId).join(",") === "suite_slot_01,suite_slot_02",
+  "Object-form compatibility preserves distinct semantics by response order without trusting model identity fields");
+
+  const legacySlotInput = input();
+  legacySlotInput.slots = [{ id: "hero", title: "Hero", description: "Hero slot" }];
+  let legacySlotCalls = 0;
+  const legacySlotResult = await planSlotsWithConfig(legacySlotInput, {
+    baseUrl: "https://example.com/v1", apiKey: "secret", model: "qwen3.7-plus",
+    fetchImpl: async () => {
+      legacySlotCalls += 1;
+      const item = creativeItem();
+      delete item.slotId;
+      delete item.slotType;
+      delete item.slotInstanceId;
+      delete item.slotIndex;
+      delete item.strategyId;
+      return response({ model: "qwen3.7-plus", choices: [{ message: { content: JSON.stringify({ items: [item] }) }, finish_reason: "stop" }] });
+    }
+  });
+  expect(legacySlotCalls === 1 && legacySlotResult.items[0].slotId === "hero"
+    && legacySlotResult.items[0].strategyId === "temu.hero.cosmetics.safe_commercial.apimart-gemini.v1"
+    && !Object.hasOwn(legacySlotResult.items[0], "slotInstanceId"),
+  "Legacy slots without instance metadata retain their legacy identity shape while strategy stays server-bound");
 
   const defaultBatchInput = input();
   defaultBatchInput.slots = ["hero", "core_selling_point", "usage_scene"].map((id, index) => ({

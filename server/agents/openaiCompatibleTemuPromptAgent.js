@@ -113,28 +113,34 @@ function normalizeCreativeItems(parsed, slots) {
   if (Array.isArray(parsed)) return parsed;
   if (Array.isArray(parsed?.items)) return parsed.items;
   if (parsed?.items && typeof parsed.items === "object") {
-    const values = Object.values(parsed.items).filter((item) => item && typeof item === "object");
-    return slots.map((slot) => parsed.items[slot.slotInstanceId || slot.id]
-      || values.find((item) => item.slotInstanceId === slot.slotInstanceId)
-      || values.find((item) => item.slotId === (slot.slotType || slot.id))).filter(Boolean);
+    return Object.values(parsed.items).filter((item) => item && typeof item === "object");
   }
   if (slots.length === 1 && parsed?.item && typeof parsed.item === "object") return [parsed.item];
   if (slots.length === 1 && parsed?.slotId) return [parsed];
   return undefined;
 }
 
-function restoreMissingSlotIdentity(items, slots) {
+function bindServerOwnedCreativeIdentity(items, slots, strategies) {
   if (!Array.isArray(items)) return items;
   return items.map((item, index) => {
     const slot = slots[index];
-    if (!item || typeof item !== "object" || Array.isArray(item) || !slot?.slotInstanceId) return item;
+    if (!item || typeof item !== "object" || Array.isArray(item) || !slot) return item;
     const slotType = String(slot.slotType || slot.id || "");
-    if (item.slotId !== slotType) return item;
+    const slotInstanceId = String(slot.slotInstanceId || slot.id || "");
+    const strategyId = strategies?.[slotInstanceId]?.strategyId || strategies?.[slotType]?.strategyId || item.strategyId;
+    const {
+      slotId: ignoredSlotId,
+      slotType: ignoredSlotType,
+      slotInstanceId: ignoredSlotInstanceId,
+      slotIndex: ignoredSlotIndex,
+      strategyId: ignoredStrategyId,
+      ...creativeFields
+    } = item;
     return {
-      ...item,
-      ...(!Object.hasOwn(item, "slotType") ? { slotType } : {}),
-      ...(!Object.hasOwn(item, "slotInstanceId") ? { slotInstanceId: slot.slotInstanceId } : {}),
-      ...(!Object.hasOwn(item, "slotIndex") ? { slotIndex: slot.slotIndex } : {})
+      ...creativeFields,
+      slotId: slotType,
+      ...(slot.slotInstanceId ? { slotType, slotInstanceId, slotIndex: slot.slotIndex } : {}),
+      strategyId
     };
   });
 }
@@ -321,18 +327,14 @@ function plannerInput(input, factRegistry) {
         const diversityDirective = slot.diversityDirective || input.diversityBlueprint?.[slotInstanceId] || null;
         const factRefs = skill.copyRules.requireFactRefs && factRegistry.facts[0]?.factId ? [factRegistry.facts[0].factId] : [];
         return {
-        slotId: slotType,
-        ...(slot.slotInstanceId ? { slotType, slotInstanceId, slotIndex: slot.slotIndex } : {}),
         objective: "简短创意意图",
         creativeDirection: "简短视觉方向",
-        strategyId: strategies[slotInstanceId].strategyId,
         composition: { layoutType: diversityDirective?.layoutType || skill.compositionRules.allowedLayoutTypes[0], productAnchor: diversityDirective?.productAnchor || skill.compositionRules.allowedProductAnchors[0], productScalePercent: skill.compositionRules.productScaleRange.min, productRotationDegrees: 0, productCount: diversityDirective?.productCount || skill.compositionRules.productCount.min, negativeSpaceZone: skill.copyRules.safeZones[0], depthLayers: ["foreground_product", "background_graphics"] },
         camera: { shotType: diversityDirective?.shotType || "medium_closeup", viewAngle: diversityDirective?.viewAngle || "front_three_quarter", elevation: "eye_level", lensStyle: "commercial_product", depthOfField: "medium" },
         lighting: { keyLight: "softbox_left", fillLight: "soft_front", contrast: "medium", shadowStyle: "soft_ground_shadow" },
         background: { type: diversityDirective?.backgroundType || "studio_gradient", palette: ["brand_primary", "soft_white"], texture: "clean", environment: diversityDirective?.backgroundEnvironment ?? null },
         productPresentation: { grouping: "single", occlusion: "none", contactSurface: "acrylic pedestal" },
         artDirection: { visualDensity: "low", styleStrength: "medium", graphicMotifs: [] },
-        referenceControl: { productIdentityAssetIds: (input.standardAssets || []).map((asset) => asset.id), styleAssetIds: (input.styleReferenceAssets || []).map((asset) => asset.id) },
         copy: { approvedCopyId: null, zone: skill.copyRules.safeZones[0], alignment: "left", factRefs, claimRefs: [] },
         props: skill.propRules.maxCount > 0 ? [{ type: skill.propRules.allowedTypes[0], name: "acrylic pedestal", position: "bottom_center" }] : []
       }; })
@@ -640,7 +642,7 @@ async function planSlotsWithConfig(input, config = {}) {
       validate: (value) => {
         latestNormalizedItems = normalizeCreativeIrFactReferences(
           bindServerOwnedAssetReferences(
-            restoreMissingSlotIdentity(normalizeCreativeItems(value, input.slots), input.slots),
+            bindServerOwnedCreativeIdentity(normalizeCreativeItems(value, input.slots), input.slots, contract.strategies),
             contract.assetManifest
           ),
           factRegistry
@@ -660,7 +662,7 @@ async function planSlotsWithConfig(input, config = {}) {
         });
         return validatePromptSuiteDiversity(validated, input.slots);
       },
-      repair: async ({ rawResponse, issues, contractInstruction: instruction }) => {
+      repair: async ({ rawResponse, issues }) => {
         const claimReferenceRepair = issues.some((issue) => issue.issueType === "claim_reference");
         if (claimReferenceRepair) {
           claimRepairBaseline = latestNormalizedItems;
@@ -678,16 +680,16 @@ async function planSlotsWithConfig(input, config = {}) {
         const repairPolicy = claimReferenceRepair
           ? "Repair claim references: change only invalid claimRefs, use only exact IDs from allowedClaimIds, and preserve every other Creative IR field."
           : languageRepair
-          ? "Rewrite only the listed artist-facing fields in Simplified Chinese. Translate copied enum tokens there, while preserving structured enum fields, IDs, product facts, approved copy references, asset references and userDirection."
+          ? "Rewrite only the listed artist-facing fields in Simplified Chinese. Translate copied enum tokens there, while preserving structured enum fields, product facts, approved copy references and userDirection."
           : semanticRepair
-          ? "Repair the listed semantic creative conflict by changing only composition, camera or background fields. Keep product facts, approved copy references, asset references and userDirection unchanged."
+          ? "Repair the listed semantic creative conflict by changing only composition, camera or background fields. Keep product facts, approved copy references and userDirection unchanged."
           : enumRepair
           ? "Repair only the listed invalid enum fields by copying one of their exact allowed values. Preserve every other Creative IR field."
           : lengthRepair
-            ? "Shorten only the listed fields to their supplied maximum lengths. Preserve their meaning, product facts, approved copy references, asset references and userDirection."
+            ? "Shorten only the listed fields to their supplied maximum lengths. Preserve their meaning, product facts, approved copy references and userDirection."
             : "Repair JSON structure only; do not change creative facts.";
         const repaired = await requestCompletion([
-          { role: "system", content: `${plannerPolicy} ${repairPolicy} ${claimReferenceRepair ? dynamicContractInstruction : instruction}` },
+          { role: "system", content: `${plannerPolicy} ${repairPolicy} ${dynamicContractInstruction}` },
           { role: "user", content: JSON.stringify({
             rawResponse,
             issues,
