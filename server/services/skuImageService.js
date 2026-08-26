@@ -55,6 +55,7 @@ async function prefillSkuImage(taskId, actorInput) {
 async function generateSkuImages(taskId, input = {}, actorInput) {
   const { actor, task, assets } = await context(taskId, input.assetIds, actorInput);
   const facts = normalizeSkuImageFacts(input.facts);
+  const repairProductDefects = input.repairProductDefects === true;
   const kinds = [...new Set(Array.isArray(input.kinds) ? input.kinds : ["texture"] )];
   if (!kinds.length || kinds.some((kind) => !KIND_IMAGE_TYPE[kind])) fail(400, "VALIDATION_ERROR", "kinds must contain texture or model");
   const prompts = kinds.map((kind) => ({
@@ -64,7 +65,8 @@ async function generateSkuImages(taskId, input = {}, actorInput) {
       userPrompt: input.userPrompt,
       facts,
       assetIds: assets.map((asset) => asset.id),
-      safeSimplified: input.safeSimplified === true
+      safeSimplified: input.safeSimplified === true,
+      repairProductDefects
     })
   }));
   const taskIdentity = facts.skuName ? { title: facts.skuName, sku: facts.skuName } : {};
@@ -75,7 +77,12 @@ async function generateSkuImages(taskId, input = {}, actorInput) {
       tasks: db.tasks.map((item) => item.id === taskId ? {
       ...item,
       ...taskIdentity,
-      brief: { ...item.brief, skuImagePrompt: String(input.userPrompt || "").trim(), skuImageFacts: facts },
+      brief: {
+        ...item.brief,
+        skuImagePrompt: String(input.userPrompt || "").trim(),
+        skuImageFacts: facts,
+        skuImageOptions: { repairProductDefects }
+      },
       updatedAt: new Date().toISOString()
       } : item)
     };

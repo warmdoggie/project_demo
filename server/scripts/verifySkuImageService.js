@@ -94,16 +94,18 @@ async function main() {
     "ordinary jobs reject models outside the public catalog"
   );
   const started = await skuImageService.generateSkuImages(task.id, {
-    userPrompt, facts, assetIds: [asset.id], kinds: ["texture", "model"], modelConfig: { provider: "apimart", model: "gpt-image-2" }, idempotencyKey: "sku-service-test"
+    userPrompt, facts, repairProductDefects: true, assetIds: [asset.id], kinds: ["texture", "model"], modelConfig: { provider: "apimart", model: "gpt-image-2" }, idempotencyKey: "sku-service-test"
   }, actor);
   assert.deepEqual(started.jobs.map((item) => item.kind), ["texture", "model"]);
   assert.ok(started.jobs.every((item) => item.job.requestedCount === 2));
   assert.ok(started.jobs.every((item) => item.job.modelConfig.model === "gpt-image-2"),
     "SKU generation threads the supplied model into every created job");
   assert.match(started.jobs[0].job.prompt.userPrompt, /watermelon-red translucent swatch/i);
+  assert.match(started.jobs[0].job.prompt.userPrompt, /surface dust.*allowed changes/i);
   const persistedTask = await taskService.getTaskById(task.id);
   assert.equal(persistedTask.brief.skuImagePrompt, userPrompt);
   assert.deepEqual(persistedTask.brief.skuImageFacts, facts);
+  assert.deepEqual(persistedTask.brief.skuImageOptions, { repairProductDefects: true });
 
   const safeTask = await taskService.createTask({ title: "Safe retry", workflowType: "sku_image", imageTypes: ["sku"] }, actor);
   const safeAsset = await assetService.createAsset(safeTask.id, {

@@ -1040,6 +1040,9 @@ window.FrameWorkspaceCoordinator?.bindWorkspaceCreationFallback({
   }
 });
 const FrameWorkspaceAccess = {
+  getIdentityKey() {
+    return currentUser?.id && currentUser?.role ? `${currentUser.id}:${currentUser.role}` : "guest";
+  },
   canRead(ownerUserId) {
     return Boolean(
       currentUser?.id

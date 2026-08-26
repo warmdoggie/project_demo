@@ -5,6 +5,7 @@ function adaptPromptSections(provider, sections) {
       sections.scope,
       sections.productFacts,
       sections.productIdentity,
+      sections.reviewedObservations,
       sections.subject,
       sections.composition,
       sections.camera,

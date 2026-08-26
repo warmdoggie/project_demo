@@ -60,6 +60,20 @@ Search by the visible message first, then by module, workflow, status code, or s
 - Confirmed: `2026-08-25`
 - Supersedes: None
 
+## `Copy suggestion must be English-only ASCII text` during Prompt analysis
+
+- Module: `server/agents/openaiCompatiblePromptCopyAgent.js`, `server/agents/promptContractRunner.js`, `server/scripts/verifyPromptCopyAgent.js`
+- Trigger: Analyze a Prompt optimization plan when the copy model returns otherwise valid JSON whose suggestion text contains non-ASCII characters or no English letters.
+- Error signature: The `copy_suggestions` stage returns HTTP `400`, code `VALIDATION_ERROR`, and message `Copy suggestion must be English-only ASCII text`; the recorded attempt has no validation issues and no repair request is made.
+- Misleading wrapper: The message describes the invalid model output correctly, but exposing it as a local system error suggests the user must rewrite input even though the existing contract runner can make one bounded repair request.
+- Root cause: `validateCopySuggestions()` rejected non-English text without field-level issues or `repairable: true`, so `runPromptContract()` could not route the language violation through its existing repair attempt.
+- Fix: Mark the suggestion text as a repairable `language` issue and instruct the bounded repair request to rewrite only the listed text as short English-only ASCII copy while preserving IDs, order, and source-claim meaning.
+- Regression test: `server/scripts/verifyPromptCopyAgent.js` sends Chinese suggestion text on the first Provider response, verifies one language repair request, and requires the second response to return ASCII-only English copy; the test failed before the repair and passed afterward.
+- Verification: `npm.cmd run verify:prompt-copy-agent`; `npm.cmd run verify:prompt-contract-runner`; `npm.cmd run verify:prompt-optimization`; `npm.cmd run encoding:check`
+- Evidence: Observed RED (`Copy suggestion must be English-only ASCII text` with one attempt and empty `validationIssues`) and GREEN (23 prompt-copy cases) working-tree evidence on `2026-08-26`.
+- Confirmed: `2026-08-26`
+- Supersedes: None
+
 ## `INCOMPLETE_RESPONSE: Prompt copy response was incomplete` during Prompt analysis
 
 - Module: `server/agents/openaiCompatiblePromptCopyAgent.js`, `server/scripts/verifyPromptCopyAgent.js`
@@ -249,6 +263,20 @@ Search by the visible message first, then by module, workflow, status code, or s
 - Supersedes: None
 
 **Image generation**
+
+## 三张套图长期停在“正在保存图片”，生成总耗时随 PostgreSQL 历史数据增长
+
+- Module: `server/repositories/postgresRepository.js`, `server/repositories/storageRepository.js`, `server/services/generationService.js`, `server/scripts/verifyPostgresStorage.js`
+- Trigger: Generate several suite images concurrently after the shared PostgreSQL `records` table has accumulated a large durable error-event and audit history.
+- Error signature: All result cards show `正在保存图片` and the suite remains `0/N`; the Provider attempts later succeed without retry or error, but individual saving tails complete minutes apart while serialized database mutations drain.
+- Misleading wrapper: The UI copy suggests that image bytes or OSS are slow. In the verified development reproduction the generated files used local object storage and were only 1.1–1.8 MB; the long tail was the metadata transaction behind the saving state.
+- Root cause: Generic `updateDatabase()` read the snapshot and called `replaceAllRecords()`, deleting and reinserting every row in every collection for each one-record status change. The process-local mutation queue and PostgreSQL advisory lock correctly serialized writers, so three concurrent completions each waited for full rewrites that included 20,000 retained error events and thousands of audit rows.
+- Fix: Keep the existing snapshot updater contract, transaction, process queue, and cross-process advisory lock, but capture the pre-update snapshot and persist only stable-ID additions, actual JSON changes, and removals. Unchanged durable records retain their row and `updated_at`; error retention remains intact.
+- Regression test: `server/scripts/verifyPostgresStorage.js` fixes an unrelated error event's row timestamp, updates one task through the real PostgreSQL repository, and asserts the error event data and timestamp remain untouched while the task changes; the assertion failed before the repair and passed afterward.
+- Verification: `npm.cmd run verify:postgres`; `npm.cmd run verify:error-events`; `npm.cmd run verify:generation-state`; `npm.cmd run verify:generation-slot-claims`; `npm.cmd run verify:async-generation`; `npm.cmd run verify:generated-object-persistence`
+- Evidence: Task `task_1787620278789_6c01e1067f8c` had three one-attempt APIMart Jobs visible in saving state at `2026-08-25T01:30:26Z`, then completed at `01:31:38Z`, `01:32:32Z`, and `01:36:58Z` without error events. The live 25,264-row post-fix no-change transaction completed in 501 ms with unchanged row count and maximum `updated_at`; observed RED/GREEN verifier evidence on `2026-08-25`.
+- Confirmed: `2026-08-25`
+- Supersedes: None
 
 ## APIMart suite failure resubmits itself and a broken image appears successful
 

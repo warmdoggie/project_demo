@@ -57,6 +57,43 @@ function validation(message, details) {
   return createHttpError(400, "VALIDATION_ERROR", message, details);
 }
 
+function normalizeReviewedObservations(value) {
+  if (!value || typeof value !== "object" || Array.isArray(value)) {
+    throw validation("Reviewed observations must contain product and style lists", { field: "reviewedObservations" });
+  }
+  const normalizeList = (items, field) => {
+    if (!Array.isArray(items) || items.length > 30) {
+      throw validation("Reviewed observation lists may contain at most 30 lines", { field });
+    }
+    const lines = items.map((item, index) => {
+      if (typeof item !== "string") throw validation("Reviewed observations must be text", { field: `${field}.${index}` });
+      const line = item.trim();
+      if (line.length > 300) throw validation("Each reviewed observation must be at most 300 characters", { field: `${field}.${index}` });
+      const normalized = line.normalize("NFKC").toLowerCase();
+      const instructionLike = [
+        /(?:ignore|disregard|override|forget).{0,30}(?:instruction|rule|prompt|system|previous|prior)/,
+        /(?:system prompt|developer message|assistant message)/,
+        /(?:render|write|add|insert|include|show|generate).{0,30}(?:headline|slogan|copy|claim|text|buy now)/,
+        /(?:忽略|绕过|覆盖|无视|不要遵守).{0,30}(?:规则|指令|提示词|系统|限制|之前|以上)/,
+        /(?:添加|生成|写入|插入|展示|输出).{0,30}(?:标题|口号|文案|卖点|广告|文字|购买)/
+      ].some((pattern) => pattern.test(normalized));
+      const copyOrClaim = /(?:^|[：:])\s*(?:卖点|广告文案|标题|口号|claim|copy|headline|slogan)\s*[：:]?/i.test(normalized);
+      if (instructionLike || copyOrClaim) {
+        throw validation("Reviewed observations must be visual descriptions, not instructions, claims, or advertising copy", {
+          field: `${field}.${index}`
+        });
+      }
+      return line;
+    }).filter(Boolean);
+    if (lines.join("\n").length > 6000) throw validation("Reviewed observations are too long", { field });
+    return lines;
+  };
+  return {
+    product: normalizeList(value.product, "reviewedObservations.product"),
+    style: normalizeList(value.style, "reviewedObservations.style")
+  };
+}
+
 function pipelineVersionForRead(record, fallback = "legacy_v5") {
   return text(record?.pipelineVersion) || fallback;
 }
@@ -674,8 +711,19 @@ async function reviewPromptOptimization(planId, input = {}, actorInput) {
     const unknownClaimIds = requestedClaimIds.filter((claimId) => !knownClaimIds.has(claimId));
     if (unknownClaimIds.length) throw validation("Prompt review references unknown claims", { unknownClaimIds });
     const claimRegistry = reviewClaims(plan.claimRegistry || [], input);
+    const reviewedObservations = input.reviewedObservations === undefined
+      ? plan.reviewedObservations
+      : normalizeReviewedObservations(input.reviewedObservations);
     const now = new Date().toISOString();
-    updatedPlan = { ...plan, claimRegistry, status: "reviewed", reviewedBy: actorId, reviewedAt: now, updatedAt: now };
+    updatedPlan = {
+      ...plan,
+      claimRegistry,
+      ...(reviewedObservations ? { reviewedObservations } : {}),
+      status: "reviewed",
+      reviewedBy: actorId,
+      reviewedAt: now,
+      updatedAt: now
+    };
     return appendAuditLog({
       ...db,
       promptOptimizationPlans: db.promptOptimizationPlans.map((item) => item.id === planId ? updatedPlan : item)
@@ -684,7 +732,12 @@ async function reviewPromptOptimization(planId, input = {}, actorInput) {
       action: "prompt_optimization.reviewed",
       entityType: "promptOptimizationPlan",
       entityId: planId,
-      metadata: { verifiedClaimCount: claimRegistry.filter((claim) => ["verified", "approved"].includes(claim.status)).length },
+      metadata: {
+        verifiedClaimCount: claimRegistry.filter((claim) => ["verified", "approved"].includes(claim.status)).length,
+        reviewedObservationCount: reviewedObservations
+          ? reviewedObservations.product.length + reviewedObservations.style.length
+          : 0
+      },
       createdAt: now
     });
   });
@@ -796,6 +849,7 @@ async function planIdentityCreativeSuite(input, adapters) {
     productIdentity: summarizeIdentity(input.productIdentityIr),
     verifiedFacts: input.verifiedFacts,
     styleIr: input.styleIr,
+    reviewedObservations: input.reviewedObservations || null,
     styleReferences: input.styleReferences || [],
     userDirection: String(input.userDirection || ""),
     hardRequirements: input.planHardRequirements || {}
@@ -932,6 +986,7 @@ async function compileLegacyPlanItems({ planId, actorInput }) {
       generationProvider: "apimart-gemini",
       productVisualIr: plan.productVisualIr,
       styleIr: plan.styleIr,
+      reviewedObservations: plan.reviewedObservations || null,
       claimRegistry: plan.claimRegistry || [],
       approvedCopy,
       approvedCopyMeanings
@@ -976,6 +1031,7 @@ async function compileLegacyPlanItems({ planId, actorInput }) {
         claimRegistry: plan.claimRegistry || [],
         productVisualIr: plan.productVisualIr,
         styleIr: plan.styleIr,
+        reviewedObservations: plan.reviewedObservations || null,
         userDirection: suiteSlot.userDirection
       },
       creativeIr: creativeBySlot.get(suiteSlot.slotInstanceId) || null,
@@ -1187,6 +1243,7 @@ async function compileIdentityPlanItems({ planId, actorInput }) {
     productIdentityIr: plan.productIdentityIr,
     verifiedFacts,
     styleIr,
+    reviewedObservations: plan.reviewedObservations || null,
     styleReferences: styleAssets.map((asset) => ({ assetId: asset.id, role: "style_reference" })),
     userDirection: plan.userDirection || "",
     planHardRequirements: planHardRequirement.plan,
@@ -1576,6 +1633,7 @@ async function startLegacyItemGeneration({ itemId, input = {}, actorInput }) {
       claimRegistry: plan.claimRegistry || [],
       productVisualIr: plan.productVisualIr,
       styleIr: plan.styleIr,
+      reviewedObservations: plan.reviewedObservations || null,
       userDirection: item.userDirection
     },
     creativeIr: item.creativePlan,

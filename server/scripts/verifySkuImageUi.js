@@ -346,6 +346,7 @@ async function verifyServerTaskRestorationAndRetry() {
       workflowType: "sku_image",
       brief: {
         skuImagePrompt: "Keep the package exact and add a coral texture swatch.",
+        skuImageOptions: { repairProductDefects: true },
         skuImageFacts: {
           productType: "lip gloss",
           skuName: "03 Coral",
@@ -376,6 +377,7 @@ async function verifyServerTaskRestorationAndRetry() {
   const restored = controller.getState();
   assert.equal(restored.taskId, "task_sku");
   assert.equal(restored.userPrompt, "Keep the package exact and add a coral texture swatch.");
+  assert.equal(restored.repairProductDefects, true);
   assert.deepEqual(restored.facts, {
     productType: "lip gloss",
     skuName: "03 Coral",
@@ -394,6 +396,8 @@ async function verifyServerTaskRestorationAndRetry() {
   const retry = requests.find((request) => request.url === "/api/sku-images/task_sku/generations");
   assert.deepEqual(retry.body.assetIds, ["product_1"]);
   assert.equal(retry.body.userPrompt, "Keep the package exact and add a coral texture swatch.");
+  assert.equal(retry.body.repairProductDefects, true);
+  assert.equal(retry.body.modelConfig.quality, "high");
 }
 
 async function verifySafeSimplifiedRetryIsExplicit() {
@@ -631,8 +635,10 @@ async function verifyOneClickTextureLifecycle() {
   const generation = requests.find((item) => item.url.endsWith("/generations"));
   assert.deepEqual(generation.body.kinds, ["texture"]);
   assert.equal(generation.body.userPrompt, "Create a clean translucent texture swatch.");
-  assert.equal(generation.body.modelConfig.quality, "high",
-    "SKU generation must retain fine retouch details instead of forcing draft/low quality");
+  assert.equal(generation.body.repairProductDefects, false,
+    "The original strong-constraint path must remain the default");
+  assert.equal(generation.body.modelConfig.quality, "draft",
+    "Default SKU generation must retain its original draft quality");
   const firstIdempotencyKey = generation.body.idempotencyKey;
   assert.deepEqual(controller.getState().groups.texture.versions.map((version) => version.id), [
     "task_1_generation_1_v1",
@@ -653,6 +659,22 @@ async function verifyOneClickTextureLifecycle() {
   }
   assert.equal(controller.getState().groups.model, undefined);
   assert.equal(controller.getState().selected, undefined);
+}
+
+async function verifyOptionalDefectRepairModule() {
+  const { controller, requests } = createScenario();
+  controller.setFiles([{ name: "defect-repair.png" }]);
+  controller.setPrompt("Remove surface defects and add a texture swatch.");
+  assert.equal(controller.getState().repairProductDefects, false);
+  controller.setRepairProductDefects(true);
+  assert.equal(controller.getState().repairProductDefects, true);
+
+  await controller.generate();
+
+  const generation = requests.find((item) => item.url.endsWith("/generations"));
+  assert.equal(generation.body.repairProductDefects, true);
+  assert.equal(generation.body.modelConfig.quality, "high",
+    "The optional defect-repair module must use high quality for fine surface details");
 }
 
 async function verifyUploadFailureRetainsInputsForRetry() {
@@ -1422,7 +1444,8 @@ async function verifyMountedServerTaskRestoresStoredPreview() {
   assert.equal(previews[0].children[0].src, "/product-thumb.png");
   assert.equal(previews[0].children.length, 1, "Stored product previews are display-only");
   assert.equal(byId("skuImageUserPrompt").value, "Restore this task");
-  assert.equal(byId("skuImageSkuName").value, "Mounted SKU");
+  assert.equal(controller.getState().facts.skuName, "Mounted SKU",
+    "Removing the SKU-name input must not discard historical task facts");
   assert.equal(byId("skuImageGenerate").disabled, false);
   assert.equal(byId("skuImageInputStatus").textContent, "");
   assert.equal(byId("skuImageTextureResults").children.length, 2);
@@ -1569,14 +1592,17 @@ function verifyStaticUiContracts() {
     'data-method="productLibrary"', 'data-method="skuImage"', 'id="skuImageView"',
     'class="sku-image-upload-control"', 'class="sku-image-upload-trigger"',
     'class="file-upload-native-input"', 'src="fileUploadUi.js"',
-    'id="skuImageFiles"', 'id="skuImageProductType"', 'id="skuImageSkuName"',
+    'id="skuImageFiles"',
     'id="skuImageColorDescription"', 'id="skuImageColorValue"', 'id="skuImageTextureType"',
-    'id="skuImageNotes"', 'id="skuImageGenerate"', 'id="skuImageProgressSummary"',
+    'id="skuImageRepairProductDefects"', 'id="skuImageGenerate"', 'id="skuImageProgressSummary"',
     'id="skuImageSlotProgress"', 'id="skuImageTextureResults"',
     'id="skuImagePolicyRecovery"', 'id="skuImagePolicyHelp"',
     'id="skuImageRetryCurrentInput"',
     'aria-live="polite"', 'src="skuImageWorkspace.js"'
   ]) assert.ok(html.includes(required), `Missing SKU image UI contract: ${required}`);
+  for (const removed of ["skuImageProductType", "skuImageSkuName", "skuImageNotes"]) {
+    assert.ok(!html.includes(`id="${removed}"`), `Removed optional SKU input is still rendered: ${removed}`);
+  }
   assert.ok(html.includes("编辑后重新生成"));
   assert.ok(html.includes("按当前描述重试"));
   assert.ok(!html.includes("安全精简描述重试"));
@@ -1621,6 +1647,7 @@ async function main() {
   await verifyResetIgnoresLateOldPoll();
   await verifySubmittingGenerationTransition();
   await verifyOneClickTextureLifecycle();
+  await verifyOptionalDefectRepairModule();
   await verifyUploadFailureRetainsInputsForRetry();
   await verifyResetDuringUploadStillSubmitsOwningTask();
   await verifyTaskCreationNotifiesSidebarBeforeUploadFinishes();

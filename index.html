@@ -305,7 +305,23 @@
               <button type="button" class="reference-library-button compact" data-reference-library-target="temuProductIdentityFiles">从素材库选择产品图</button>
               <label class="temu-upload-field"><span>创意参考图</span><small>可为 0 张；只参考构图、光影、氛围和排版，不复制参考产品</small><span class="temu-upload-card-control"><span class="temu-upload-card-icon">◇</span><span class="temu-upload-card-copy"><b>添加参考图片</b><small>可选 · 支持多选</small></span><span class="temu-upload-card-add">＋</span></span><input class="file-upload-native-input" id="temuCreativeReferenceFiles" type="file" accept="image/*" multiple><div id="temuCreativeReferenceFilePreviews" class="temu-local-file-previews" aria-live="polite"></div><div id="temuCreativeReferenceLibrarySummary" class="temu-library-selection-summary" aria-live="polite" hidden></div></label>
               <button type="button" class="reference-library-button compact" data-reference-library-target="temuCreativeReferenceFiles">从素材库选择参考图</button>
-              <label class="temu-field temu-field-wide" data-identity-only><span>一句话创意方向（可选）</span><textarea id="temuCreativeDirection" rows="3" maxlength="1000" placeholder="例如：整体更年轻大胆；每张图的构图和镜头要明显不同"></textarea></label>
+              <div class="temu-creative-brief-mode temu-field-wide" data-identity-only>
+                <label class="temu-field"><span>创意输入方式</span><select id="temuCreativeInputMode"><option value="freeform" selected>自由描述（原流程）</option><option value="curated_template">套图模板规划</option></select><small>默认不变；只有选择套图模板后，才会使用独立的模板概括提示词。</small></label>
+              </div>
+              <label class="temu-field temu-field-wide" data-identity-only data-freeform-creative-input><span>一句话创意方向（可选）</span><textarea id="temuCreativeDirection" rows="3" maxlength="1000" placeholder="例如：整体更年轻大胆；每张图的构图和镜头要明显不同"></textarea></label>
+              <section class="temu-suite-template-panel temu-field-wide" data-identity-only data-suite-template-input hidden>
+                <header><div><small>CURATED SUITE BRIEF</small><h4>套图模板规划</h4></div><span>独立路径</span></header>
+                <p>先选择已总结的产品模板，修改本次市场、图片数、色号和特殊细节，再更新下方概括提示词。文字模型会据此分别规划不同图位。</p>
+                <div class="temu-suite-template-fields">
+                  <label class="temu-field temu-field-wide"><span>模板</span><select id="temuSuiteTemplateId"><option value="charm_lip_oil">马卡龙挂件透明唇油</option><option value="mature_foundation_stick">成熟肌奢华粉底棒</option><option value="pastel_makeup_case">Pastel Vanity 多功能彩妆盒</option><option value="watermelon_lip_tint">韩系夏日西瓜染唇液</option><option value="soft_glam_shimmer_lip_oil">Soft Glam 微闪透明唇油</option></select></label>
+                  <label class="temu-field"><span>目标市场</span><input id="temuSuiteTemplateMarket" value="欧美市场" placeholder="例如：欧美市场"></label>
+                  <label class="temu-field"><span>图片数量（1–6）</span><input id="temuSuiteTemplateImageCount" type="number" min="1" max="6" value="6"></label>
+                  <label class="temu-field"><span>色号数量</span><input id="temuSuiteTemplateShadeCount" type="number" min="1" value="1"></label>
+                  <label class="temu-field temu-field-wide"><span>本次需要更换的细节</span><textarea id="temuSuiteTemplateCustomDetails" rows="3" maxlength="300" placeholder="例如：草莓挂件改为樱桃；模特改为浅棕色自然卷；背景更偏奶油粉。"></textarea></label>
+                </div>
+                <button type="button" class="secondary-button" id="temuApplySuiteTemplate">按当前细节更新概括提示词</button>
+                <label class="temu-field"><span>套图概括提示词（可继续直接编辑）</span><textarea id="temuSuiteTemplateDraft" rows="12" maxlength="1000" placeholder="选择模板后点击“按当前细节更新概括提示词”"></textarea><small>这段内容只在模板模式提交；自由描述模式不会读取它。</small></label>
+              </section>
             </div>
             <span data-identity-standard-flow-end hidden></span>
             <details class="temu-legacy-inputs" data-legacy-prompt-inputs open>
@@ -314,9 +330,9 @@
               <label class="temu-field temu-field-wide"><span>产品名 *</span><input id="temuProductName" placeholder="例如：丝绒哑光唇蜜 03 Rose"></label>
               <label class="temu-field"><span>品牌</span><input id="temuBrand" placeholder="包装上的品牌名"></label>
               <label class="temu-field"><span>尺寸/规格</span><input id="temuDimensions" placeholder="例如：5 ml / 12 × 2 cm"></label>
-              <label class="temu-field temu-field-wide"><span>包装与标签原文</span><textarea id="temuPackageText" rows="3" placeholder="每行一项，必须与包装图片完全一致"></textarea></label>
-              <label class="temu-field temu-field-wide"><span>SKU / 色号</span><textarea id="temuSkus" rows="3" placeholder="每行格式：03 | 03 Rose"></textarea></label>
-              <label class="temu-field temu-field-wide"><span>已确认卖点</span><textarea id="temuClaims" rows="2" placeholder="每行一项；未填写的功效不会进入 Prompt"></textarea></label>
+              <label class="temu-field"><span>包装与标签原文</span><textarea id="temuPackageText" rows="2" placeholder="每行一项，必须与包装图片完全一致"></textarea></label>
+              <label class="temu-field"><span>SKU / 色号</span><textarea id="temuSkus" rows="2" placeholder="每行格式：03 | 03 Rose"></textarea></label>
+              <label class="temu-field temu-field-wide temu-selling-points-field"><span>已确认卖点</span><textarea id="temuClaims" rows="5" placeholder="每行一项；未填写的功效不会进入 Prompt"></textarea></label>
               <label class="temu-field temu-field-wide"><span>使用方法与注意事项</span><textarea id="temuUsageAdvice" rows="2" placeholder="每行一项；仅写已确认说明"></textarea></label>
               <label class="temu-field temu-field-wide"><span>模特要求</span><input id="temuModelProfile" placeholder="仅选择模特图时必填，例如：成年女性，暖调中等肤色"></label>
               <label class="temu-field temu-field-wide"><span>套图视觉风格</span><input id="temuVisualStyle" value="干净、高级、具有彩妆商业摄影质感" placeholder="例如：柔雾裸粉、轻奢棚拍"></label>
@@ -1022,12 +1038,13 @@
               <span>SKU 图生成要求</span>
               <textarea id="skuImageUserPrompt" required placeholder="例如：保持商品包装、Logo 和瓶身结构不变，在产品后方生成通透的西瓜红水润质地色卡。"></textarea>
             </label>
-            <label><span>商品类型（可选）</span><input id="skuImageProductType"></label>
-            <label><span>SKU / 色号名称（可选）</span><input id="skuImageSkuName"></label>
             <label><span>颜色描述（可选）</span><textarea id="skuImageColorDescription"></textarea></label>
             <label><span>色值或色卡（可选）</span><input id="skuImageColorValue"></label>
             <label><span>质地类型（可选）</span><input id="skuImageTextureType"></label>
-            <label><span>补充说明（可选）</span><textarea id="skuImageNotes"></textarea></label>
+            <label class="sku-image-option">
+              <input id="skuImageRepairProductDefects" type="checkbox">
+              <span><strong>修复产品表面瑕疵（可选）</strong><small>清除灰尘、指纹、残留、细小划痕和掉漆；开启后使用高质量生成。</small></span>
+            </label>
             <button type="button" class="secondary-button" id="skuImageCancelGeneration" hidden>取消生成</button>
             <label class="image-model-control"><span>本次模型</span><select id="skuImageModelSelect"></select></label>
             <button type="submit" class="primary-button" id="skuImageGenerate">生成并自动保存 SKU 图</button>
@@ -1555,6 +1572,8 @@
   <script src="visualAnnotationState.js"></script>
   <script src="visualAnnotationWorkspace.js"></script>
   <script src="suiteWorkspaceState.js"></script>
+  <script src="inputHistory.js"></script>
+  <script src="suiteBriefTemplates.js"></script>
   <script src="visualResearchWorkspace.js"></script>
   <script src="directVisualAnalysisWorkspace.js"></script>
   <script src="promptOptimizationWorkspace.js"></script>

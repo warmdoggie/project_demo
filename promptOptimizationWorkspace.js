@@ -94,12 +94,24 @@ if (typeof document !== "undefined") (function definePromptOptimizationWorkspace
   const workspaceFieldIds = [
     "temuProductName", "temuBrand", "temuDimensions", "temuPackageText", "temuSkus",
     "temuClaims", "temuUsageAdvice", "temuModelProfile", "temuVisualStyle",
-    "temuPromptPipelineVersion", "temuCreativeDirection"
+    "temuPromptPipelineVersion", "temuCreativeInputMode", "temuCreativeDirection",
+    "temuSuiteTemplateId", "temuSuiteTemplateMarket", "temuSuiteTemplateImageCount",
+    "temuSuiteTemplateShadeCount", "temuSuiteTemplateCustomDetails", "temuSuiteTemplateDraft"
   ];
+  const inputHistory = global.FrameInputHistory?.mountInputHistories(root, {
+    fieldIds: [
+      "temuProductName", "temuBrand", "temuDimensions", "temuPackageText", "temuSkus",
+      "temuClaims", "temuUsageAdvice", "temuModelProfile", "temuVisualStyle"
+    ],
+    storage: global.FrameInputHistory.safeBrowserStorage(global),
+    getIdentityKey: () => global.FrameWorkspaceAccess?.getIdentityKey?.() || "guest"
+  });
   const readOnlyControlIds = [
     "temuCreatePlan", "temuApproveAnalysis", "temuGenerateSuite",
     "temuAddSuiteSlot", "temuProductIdentityFiles", "temuCreativeReferenceFiles", "temuPromptPipelineVersion", "temuCreativeDirection",
-    "temuReplanDirection", "temuReplanCreative"
+    "temuCreativeInputMode", "temuSuiteTemplateId", "temuSuiteTemplateMarket", "temuSuiteTemplateImageCount",
+    "temuSuiteTemplateShadeCount", "temuSuiteTemplateCustomDetails", "temuSuiteTemplateDraft", "temuApplySuiteTemplate",
+    "temuReplanDirection", "temuReplanCreative", "temuProductObservationsInput", "temuStyleObservationsInput"
   ];
   let activeRender = Promise.resolve();
   let renderSequence = 0;
@@ -443,6 +455,17 @@ if (typeof document !== "undefined") (function definePromptOptimizationWorkspace
     return selectedPipelineVersion() === "identity_creative_v1";
   }
 
+  function syncCreativeInputModeUi() {
+    const modeSelector = document.querySelector("#temuCreativeInputMode");
+    const selectedTemplateMode = modeSelector?.value === "curated_template";
+    const templateMode = isIdentityMode() && selectedTemplateMode;
+    if (modeSelector) modeSelector.value = selectedTemplateMode ? "curated_template" : "freeform";
+    const freeformPanel = root.querySelector("[data-freeform-creative-input]");
+    const templatePanel = root.querySelector("[data-suite-template-input]");
+    if (freeformPanel) freeformPanel.hidden = !isIdentityMode() || templateMode;
+    if (templatePanel) templatePanel.hidden = !templateMode;
+  }
+
   function syncPipelineModeUi(version = selectedPipelineVersion()) {
       const identityMode = version === "identity_creative_v1";
       const selector = document.querySelector("#temuPromptPipelineVersion");
@@ -459,6 +482,7 @@ if (typeof document !== "undefined") (function definePromptOptimizationWorkspace
       legacyInputs.open = !identityMode;
     }
     root.querySelectorAll("[data-identity-only]").forEach((element) => { element.hidden = !identityMode; });
+    syncCreativeInputModeUi();
     const hint = document.querySelector("#temuPipelineModeHint");
     if (hint) hint.textContent = identityMode
       ? "Nano Banana Pro：只需产品身份图，可选创意参考图和一句话方向；生成前会先给你确认。"
@@ -590,7 +614,11 @@ if (typeof document !== "undefined") (function definePromptOptimizationWorkspace
     activeWorkspaceState = createPromptOptimizationWorkspaceState(snapshot);
     workspaceFieldIds.forEach((id) => {
       const field = document.querySelector(`#${id}`);
-      if (field) field.value = String(snapshot.formValues?.[id] || (id === "temuPromptPipelineVersion" ? "legacy_v5" : ""));
+      const fallback = id === "temuPromptPipelineVersion" ? "legacy_v5"
+        : id === "temuCreativeInputMode" ? "freeform"
+          : id === "temuSuiteTemplateId" ? "charm_lip_oil"
+            : "";
+      if (field) field.value = String(snapshot.formValues?.[id] || fallback);
     });
 
     const plannedSlots = snapshot.plan?.suiteSlots || [];
@@ -761,8 +789,17 @@ if (typeof document !== "undefined") (function definePromptOptimizationWorkspace
     const standardLibraryAssets = window.FrameAssetLibrary?.get("temuProductIdentityFiles") || [];
     const productCardAssets = window.FrameProductCardChooser?.productCardAssetsForWorkflow("promptOptimization") || [];
     const styleLibraryAssets = window.FrameAssetLibrary?.get("temuCreativeReferenceFiles") || [];
+    const suiteBriefInput = identityMode && global.FrameSuiteBriefTemplates?.readSuiteBriefForm(document) || {
+      mode: "freeform",
+      freeformDirection: value("temuCreativeDirection"),
+      templateDraft: ""
+    };
+    const identitySlotCount = identityMode
+      ? (global.FrameSuiteBriefTemplates?.resolveSuiteImageCount(suiteBriefInput, IDENTITY_DEFAULT_SUITE_TYPES.length)
+        || IDENTITY_DEFAULT_SUITE_TYPES.length)
+      : IDENTITY_DEFAULT_SUITE_TYPES.length;
     const suiteSlots = identityMode
-      ? IDENTITY_DEFAULT_SUITE_TYPES.map((slotType, index) => ({
+      ? IDENTITY_DEFAULT_SUITE_TYPES.slice(0, identitySlotCount).map((slotType, index) => ({
         slotType,
         slotInstanceId: `suite_slot_${String(index + 1).padStart(2, "0")}`,
         slotIndex: index + 1,
@@ -790,7 +827,9 @@ if (typeof document !== "undefined") (function definePromptOptimizationWorkspace
       pipelineVersion,
       productIdentityAssetIds: [...standardLibraryAssets, ...productCardAssets].map((asset) => asset.id).filter(Boolean),
       creativeReferenceAssetIds: styleLibraryAssets.map((asset) => asset.id).filter(Boolean),
-      userDirection: identityMode ? value("temuCreativeDirection") : "",
+      userDirection: identityMode
+        ? (global.FrameSuiteBriefTemplates?.resolveSuiteCreativeDirection(suiteBriefInput) ?? value("temuCreativeDirection"))
+        : "",
       clientSubmissionId: activeWorkspaceState.capture().clientSubmissionId,
       existingTask: state.task || null,
       standardFiles,
@@ -935,8 +974,23 @@ if (typeof document !== "undefined") (function definePromptOptimizationWorkspace
     }
   }
 
-  function observationList(items) {
-    return `<ul>${items.filter(Boolean).map((item) => `<li>${escape(item)}</li>`).join("")}</ul>`;
+  function observationEditor(id, items) {
+    return `<textarea id="${id}" class="temu-observation-editor" rows="8" maxlength="6000"${state.readOnly ? " disabled" : ""}>${escape(items.filter(Boolean).join("\n"))}</textarea>
+      <small>可直接修改；每行一项。人工确认后的内容会用于后续 Prompt。</small>`;
+  }
+
+  function observationValue(value) {
+    const labels = {
+      logo: "标志", brand_name: "品牌名称", product_name: "商品名称",
+      package_text: "包装文字", package_identity_text: "包装识别文字",
+      capacity_text: "容量文字", size_text: "尺寸文字",
+      low: "低", medium: "中等", high: "高",
+      top_left: "左上方", top_right: "右上方", top_center: "上方中心",
+      bottom_center: "下方中心", bottom_left: "左下方", bottom_right: "右下方", side_panel: "侧边信息区",
+      front: "正面", front_three_quarter: "正面四分之三角度", side: "侧面", top_down: "俯拍",
+      low_angle: "低角度仰拍", eye_level: "平视", multiple: "多个有效角度"
+    };
+    return labels[value] || value;
   }
 
   function renderPromptAnalysisReview(plan) {
@@ -947,19 +1001,26 @@ if (typeof document !== "undefined") (function definePromptOptimizationWorkspace
       `外形：${product.geometry.containerShape} / ${product.geometry.capShape} / ${product.geometry.proportions}`,
       product.materials.length ? `材质：${product.materials.join("、")}` : "",
       product.colors.length ? `颜色：${product.colors.map((item) => `${item.role} ${item.value}`).join("、")}` : "",
-      ...(product.identityAnchors || []).map((anchor) => `${anchor.type}：${anchor.value}${anchor.confidence < 0.75 ? " · 需人工核对" : ""}`),
+      ...(product.identityAnchors || []).map((anchor) => `${observationValue(anchor.type)}：${anchor.value}${anchor.confidence < 0.75 ? " · 需人工核对" : ""}`),
       ...(product.uncertainties || []).map((item) => `需人工核对：${item}`)
     ] : ["未返回商品视觉观察"];
     const styleItems = style ? [
       `来源：${style.sourceType === "image_reference" ? "风格参考图" : "文字风格描述"}`,
-      `构图：${style.composition.layoutFamily} / ${style.composition.visualDensity} / 留白 ${style.composition.negativeSpace}`,
-      `镜头：${style.camera.viewAngle} / ${style.camera.lensCharacter}`,
-      `灯光：${style.lighting.key} / ${style.lighting.contrast} / ${style.lighting.shadow}`,
+      `构图：${style.composition.layoutFamily} / ${observationValue(style.composition.visualDensity)} / 留白 ${observationValue(style.composition.negativeSpace)}`,
+      `镜头：${observationValue(style.camera.viewAngle)} / ${style.camera.lensCharacter}`,
+      `灯光：${style.lighting.key} / ${observationValue(style.lighting.contrast)} / ${style.lighting.shadow}`,
       `配色：${[...style.palette.dominant, ...style.palette.accent].join("、")}`,
       style.graphicMotifs.length ? `图形元素：${style.graphicMotifs.join("、")}` : ""
     ] : ["未返回风格观察"];
-    document.querySelector("#temuProductObservations").innerHTML = observationList(productItems);
-    document.querySelector("#temuStyleObservations").innerHTML = observationList(styleItems);
+    const reviewed = plan.reviewedObservations || {};
+    document.querySelector("#temuProductObservations").innerHTML = observationEditor(
+      "temuProductObservationsInput",
+      Array.isArray(reviewed.product) ? reviewed.product : productItems
+    );
+    document.querySelector("#temuStyleObservations").innerHTML = observationEditor(
+      "temuStyleObservationsInput",
+      Array.isArray(reviewed.style) ? reviewed.style : styleItems
+    );
     const claimTarget = document.querySelector("#temuClaimReview");
     const claims = plan.claimRegistry || [];
     claimTarget.innerHTML = claims.length ? `<h4>卖点与图片英文文案</h4>${claims.map((claim) => {
@@ -1062,7 +1123,14 @@ if (typeof document !== "undefined") (function definePromptOptimizationWorkspace
     if (sellingPointSelected && document.querySelectorAll(".temu-claim-review").length && !verifiedClaimIds.length) {
       throw new Error("卖点图需要至少核验一个真实卖点并确认英文文案。");
     }
-    return { verifiedClaimIds, approvedCopies };
+    return {
+      verifiedClaimIds,
+      approvedCopies,
+      reviewedObservations: {
+        product: lines("temuProductObservationsInput"),
+        style: lines("temuStyleObservationsInput")
+      }
+    };
   }
 
   async function approvePromptAnalysis() {
@@ -1162,6 +1230,7 @@ if (typeof document !== "undefined") (function definePromptOptimizationWorkspace
       };
       captured = captureDraft();
       const input = collectPromptOptimizationInput();
+      inputHistory?.recordAll();
       updateSuiteOperation(operation, (snapshot) => ({
         ...snapshot,
         ...captured,
@@ -1596,6 +1665,40 @@ if (typeof document !== "undefined") (function definePromptOptimizationWorkspace
     syncPipelineModeUi();
     if (state.plan) invalidateCurrentPlan();
     captureDraft();
+  });
+  document.querySelector("#temuCreativeInputMode")?.addEventListener("change", () => {
+    syncCreativeInputModeUi();
+    if (value("temuCreativeInputMode") === "curated_template" && !value("temuSuiteTemplateDraft")) {
+      try {
+        global.FrameSuiteBriefTemplates?.applySuiteBriefTemplateToForm(document);
+      } catch (error) {
+        setFormStatus(error.message, "error");
+      }
+    }
+    if (state.plan) invalidateCurrentPlan();
+    captureDraft();
+  });
+  document.querySelector("#temuSuiteTemplateId")?.addEventListener("change", (event) => {
+    const template = global.FrameSuiteBriefTemplates?.listSuiteBriefTemplates()
+      .find((candidate) => candidate.id === event.target.value);
+    if (template) {
+      document.querySelector("#temuSuiteTemplateMarket").value = template.targetMarket;
+      document.querySelector("#temuSuiteTemplateImageCount").value = String(template.imageCount);
+      document.querySelector("#temuSuiteTemplateShadeCount").value = String(template.shadeCount);
+    }
+    global.FrameSuiteBriefTemplates?.applySuiteBriefTemplateToForm(document);
+    if (state.plan) invalidateCurrentPlan();
+    captureDraft();
+  });
+  document.querySelector("#temuApplySuiteTemplate")?.addEventListener("click", () => {
+    try {
+      global.FrameSuiteBriefTemplates?.applySuiteBriefTemplateToForm(document);
+      if (state.plan) invalidateCurrentPlan();
+      captureDraft();
+      setFormStatus("已按当前细节更新套图概括提示词。", "success");
+    } catch (error) {
+      setFormStatus(error.message, "error");
+    }
   });
   ["temuProductIdentityFiles", "temuCreativeReferenceFiles"].forEach((inputId) => {
     document.querySelector(`#${inputId}`)?.addEventListener("change", (event) => {

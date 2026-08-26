@@ -60,7 +60,13 @@ function validateCopySuggestions(value, claims = []) {
     if (copyIds.has(copyId)) fail("Copy suggestion ids must be unique", { copyId });
     copyIds.add(copyId);
     const copy = text(item.text, `${field}.text`);
-    if (!/^[\x00-\x7F]+$/.test(copy) || !/[A-Za-z]/.test(copy)) fail("Copy suggestion must be English-only ASCII text", { claimId });
+    if (!/^[\x00-\x7F]+$/.test(copy) || !/[A-Za-z]/.test(copy)) {
+      fail("Copy suggestion must be English-only ASCII text", {
+        claimId,
+        repairable: true,
+        issues: [{ field: `${field}.text`, issueType: "language", expected: "English-only ASCII text", actual: copy }]
+      });
+    }
     if (copy.split(/\s+/).length > 8) fail("Copy suggestion exceeds eight words", { claimId });
     const source = String(expectedClaim?.value || "").toLowerCase();
     const normalizedCopy = copy.toLowerCase();
@@ -155,8 +161,12 @@ async function suggestCopiesWithConfig(input, config) {
       rawContent: first.rawContent,
       validate: (value) => validateCopySuggestions(value, claims),
       repair: async ({ rawResponse, issues, contractInstruction: instruction }) => {
+        const languageRepair = issues.some((issue) => issue.issueType === "language");
+        const repairPolicy = languageRepair
+          ? "Rewrite only the listed suggestion text as short English-only ASCII copy. Preserve claimId, copyId, claim order, and source-claim meaning."
+          : "Repair JSON structure only; do not add or rewrite claims.";
         const repaired = await requestCompletion([
-          { role: "system", content: `${SYSTEM_POLICY} Repair JSON structure only; do not add or rewrite claims. ${instruction}` },
+          { role: "system", content: `${SYSTEM_POLICY} ${repairPolicy} ${instruction}` },
           {
             role: "user",
             content: JSON.stringify({

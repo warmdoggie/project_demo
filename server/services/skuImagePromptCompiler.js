@@ -37,7 +37,7 @@ function suggestSkuImageFacts(productVisualIr = {}) {
   };
 }
 
-function compileSkuImagePrompt({ kind, userPrompt, facts: inputFacts = {}, assetIds = [], safeSimplified = false }) {
+function compileSkuImagePrompt({ kind, userPrompt, facts: inputFacts = {}, assetIds = [], safeSimplified = false, repairProductDefects = false }) {
   if (!KINDS.has(kind)) throw invalid("SKU image kind must be texture or model");
   const requestedPrompt = text(userPrompt);
   if (!requestedPrompt && safeSimplified !== true) throw invalid("SKU image prompt is required");
@@ -45,7 +45,9 @@ function compileSkuImagePrompt({ kind, userPrompt, facts: inputFacts = {}, asset
   const ids = [...new Set(assetIds.map(text).filter(Boolean))];
   if (!ids.length || ids.length > 2) throw invalid("SKU image generation requires one or two product assets");
   const color = [facts.colorDescription, facts.colorValue].filter(Boolean).join(" / ");
-  const identity = "Preserve only identity-defining product features: packaging silhouette, proportions, structural design, logo, visible package text, label placement, and intended base colors.";
+  const identity = repairProductDefects === true
+    ? "Preserve only identity-defining product features: packaging silhouette, proportions, structural design, logo, visible package text, label placement, and intended base colors."
+    : "Preserve the supplied product packaging, geometry, logo, and visible package text exactly.";
   const retouchScope = "Surface dust, fingerprints, cosmetic residue, non-structural hairline scratches, and chipped paint are allowed changes and must be removed or repaired when requested, while matching the surrounding material.";
   const context = [
     facts.productType && `product type: ${facts.productType}`,
@@ -58,7 +60,7 @@ function compileSkuImagePrompt({ kind, userPrompt, facts: inputFacts = {}, asset
     ? "Create a clean SKU product image with a large visible cosmetic swatch behind or around the product."
     : `Show the supplied product beside a clean ${MODEL_REGIONS.get(facts.productType) || "application close-up"} with the real applied makeup effect.`;
   const background = "Use a simple bright background and no advertising layout.";
-  const renderedPromptText = [identity, retouchScope, requestedPrompt, context && `Optional product context: ${context}.`, task,
+  const renderedPromptText = [identity, repairProductDefects === true ? retouchScope : "", requestedPrompt, context && `Optional product context: ${context}.`, task,
     safeSimplified === true ? background : ""]
     .filter(Boolean)
     .join(" ");
