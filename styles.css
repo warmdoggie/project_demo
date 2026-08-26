@@ -9714,6 +9714,12 @@ html[data-theme="day"] .user-card {
   letter-spacing: .14em;
 }
 
+.temu-review-head-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
 #temuPlanState {
   color: var(--muted);
   font-size: 12px;
@@ -9754,6 +9760,10 @@ html[data-theme="day"] .user-card {
 .temu-prompt-run-log > header span,
 .temu-run-execution > header span { color: var(--text-muted); font-size: 11px; }
 .temu-run-empty { margin: 0; padding: 0 14px 14px; color: var(--text-muted); font-size: 12px; }
+.temu-run-current > h4 { margin: 0; padding: 12px 14px 0; color: var(--text-muted); font-size: 11px; font-weight: 700; }
+.temu-run-history { border-top: 1px solid var(--line); }
+.temu-run-history > summary { padding: 12px 14px; cursor: pointer; color: var(--text-muted); font-size: 12px; font-weight: 700; }
+.temu-run-history > div { border-top: 1px solid var(--line); }
 .temu-run-execution { border-top: 1px solid var(--line); padding: 12px 14px; }
 .temu-run-execution > header { margin-bottom: 8px; }
 .temu-run-stage { border-top: 1px solid var(--line); }

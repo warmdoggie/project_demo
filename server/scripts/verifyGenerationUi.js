@@ -354,6 +354,53 @@ const root = path.join(__dirname, "..", "..");
 const html = fs.readFileSync(path.join(root, "index.html"), "utf8");
 const app = fs.readFileSync(path.join(root, "app.js"), "utf8");
 
+function verifyFailedPromptSlotWithoutImageCanRetryInPlace() {
+  const appended = [];
+  const selector = { disabled: false, title: "" };
+  const artboard = {
+    dataset: {}, hidden: false,
+    querySelector: (selectorName) => selectorName === ".slot-select" ? selector : null,
+    append: (node) => appended.push(node)
+  };
+  const elements = new Map([
+    [".temu-suite-history-actions", { hidden: false }],
+    ["#temuViewHistory", { hidden: false }],
+    ["#canvasStatus", { textContent: "" }],
+    ["#temuResultStatus", { textContent: "" }]
+  ]);
+  const source = app.slice(app.indexOf("function legacySuiteArtboardCount()"), app.indexOf("function promptSuiteDetail"));
+  const context = {
+    activeGenerationReadOnly: false,
+    clearGeneratedPreview() {},
+    document: {
+      createElement: () => ({ addEventListener(type, handler) { this[type] = handler; } }),
+      querySelector: (selectorName) => elements.get(selectorName) || null,
+      querySelectorAll: (selectorName) => selectorName === ".suite-artboard" ? [artboard] : []
+    },
+    FrameWorkspaceAccess: { canMutate: () => true },
+    GenerationLifecycle: lifecycle
+  };
+  context.globalThis = context;
+  vm.runInNewContext(`${source}\nglobalThis.testRenderSuiteJob = renderSuiteJob;`, context,
+    { filename: "failed-prompt-slot-retry.behavior.js" });
+
+  context.testRenderSuiteJob({
+    task: { id: "task_failed_prompt_slot", ownerUserId: "designer_1" },
+    job: {
+      id: "job_failed_prompt_slot", taskId: "task_failed_prompt_slot", requestedCount: 1,
+      slots: [{
+        id: "slot_failed_prompt_slot", index: 1, status: "failed",
+        promptOptimizationItemId: "prompt_item_failed_prompt_slot"
+      }]
+    },
+    versions: [],
+    assets: []
+  });
+
+  expect(appended.some((node) => node.className === "fidelity-retry-action" && node.textContent === "重新生成此图"),
+    "A failed Prompt image slot exposes in-place regeneration even when no image version exists");
+}
+
 async function verifySuiteRevisionRefreshCannotBreakAcceptedSubmission() {
   const revisionPrompt = { value: "Keep the product faithful" };
   const button = {
@@ -681,9 +728,10 @@ expect(app.includes("所选参考素材已被删除，请重新选择后再试")
   await verifyLatestTaskOpenWins();
   await verifyMissingDetailFetchesAuthoritativeTask();
   await verifyAbortedTaskOpenCannotApply();
+  verifyFailedPromptSlotWithoutImageCanRetryInPlace();
   await verifySuiteRevisionRefreshCannotBreakAcceptedSubmission();
   verifySuiteResultResetClearsRealProjectionState();
-  console.log(JSON.stringify({ ok: true, cases: 120 }, null, 2));
+  console.log(JSON.stringify({ ok: true, cases: 121 }, null, 2));
 })().catch((error) => {
   console.error(error);
   process.exit(1);

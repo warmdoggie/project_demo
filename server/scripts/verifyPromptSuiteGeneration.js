@@ -213,11 +213,27 @@ async function main() {
 
   const analyzed = await analyzePromptOptimization(created.plan.id, "designer_1");
   const claim = analyzed.plan.claimRegistry[0];
-  await reviewPromptOptimization(created.plan.id, {
+  const reviewInput = {
     verifiedClaimIds: [claim.claimId],
     approvedCopies: [{ claimId: claim.claimId, copyId: "copy_suite", text: "VISIBLE COLOR" }]
+  };
+  await reviewPromptOptimization(created.plan.id, reviewInput, "designer_1");
+  let planned = await generatePlanItems(created.plan.id, "designer_1");
+  const analysisExecutionIds = planned.plan.promptExecutions
+    .filter((execution) => execution.kind === "analysis")
+    .map((execution) => execution.id);
+  await reviewPromptOptimization(created.plan.id, {
+    ...reviewInput,
+    reviewedObservations: {
+      product: ["外形：人工确认的细长圆柱形管身"],
+      style: ["构图：人工确认的居中商业构图"]
+    }
   }, "designer_1");
-  const planned = await generatePlanItems(created.plan.id, "designer_1");
+  planned = await generatePlanItems(created.plan.id, "designer_1");
+  expect(planned.items.every((item) => item.promptVersion === 2),
+    "Returning to saved analysis after Prompt generation creates a new Prompt revision");
+  expect(planned.plan.promptExecutions.filter((execution) => execution.kind === "analysis").map((execution) => execution.id).join(",") === analysisExecutionIds.join(","),
+    "Editing saved analysis regenerates Prompts without rerunning product analysis");
   const savedSuiteItem = await savePlanItemPrompt(planned.items[0].id, {
     chinesePrompt: `${planned.items[0].chinesePrompt}\n${planned.items[0].englishAdCopy}`
   }, "designer_1");

@@ -141,6 +141,34 @@ async function main() {
     promptOptimizationPlans: db.promptOptimizationPlans.filter((plan) => !acceptedProductCardPlanIds.includes(plan.id))
   }));
 
+  const directTemplateCreated = await createPromptOptimization({
+    taskId: "task_temugloss",
+    pipelineVersion: "identity_creative_v1",
+    creativeInputMode: "curated_template",
+    productIdentityAssetIds: ["asset_standard"],
+    creativeReferenceAssetIds: [],
+    userDirection: "直接构思不同图位文案",
+    suiteSlots: [{ slotType: "hero", slotInstanceId: "template_direct_hero", slotIndex: 1 }]
+  }, "designer_1");
+  expect(directTemplateCreated.plan.status === "analyzed"
+    && directTemplateCreated.plan.creativeInputMode === "curated_template",
+  "Curated template creation enters text planning without a visual-analysis request");
+  expect(directTemplateCreated.plan.productIdentityIr?.referenceAssets?.[0]?.assetId === "asset_standard"
+    && directTemplateCreated.plan.productIdentityIr.visualObservations.length === 0,
+  "Curated template creation retains the product reference without inventing visual observations");
+  expect(directTemplateCreated.plan.styleIr?.sourceType === "user_text"
+    && directTemplateCreated.plan.promptExecutions.length === 0,
+  "Curated template creation derives text style directly and records no visual analyzer execution");
+  await reviewPromptOptimization(directTemplateCreated.plan.id, {});
+  const directTemplatePlanned = await generatePlanItems(directTemplateCreated.plan.id, "designer_1");
+  expect(directTemplatePlanned.plan.status === "planned" && directTemplatePlanned.items.length === 1,
+    "Curated template creation proceeds directly to different slot copy and Prompt planning");
+  await updateDatabase((db) => ({
+    ...db,
+    promptOptimizationPlans: db.promptOptimizationPlans.filter((plan) => plan.id !== directTemplateCreated.plan.id),
+    promptOptimizationItems: db.promptOptimizationItems.filter((item) => item.planId !== directTemplateCreated.plan.id)
+  }));
+
   const crossTaskIdentityError = await expectReject(() => createPromptOptimization({
     taskId: "task_temugloss",
     pipelineVersion: "identity_creative_v1",
@@ -439,6 +467,35 @@ async function main() {
     "A new creative revision never overwrites the auditable stale Prompt Item ids");
   expect((await readDatabase()).generationJobs.length === jobsBeforeMinimalPlanning,
     "Changing direction and replanning perform zero paid generation work");
+
+  const retryDirection = await updateIdentityCreativeDirection(minimalIdentityCreated.plan.id, {
+    userDirection: "详细提示词失败后保留原方向重试"
+  }, "designer_1");
+  const retryConceptPlanner = identityCreativePlanner.planCreativeConcepts;
+  identityCreativePlanner.planCreativeConcepts = async () => {
+    throw Object.assign(new Error("temporary detailed prompt failure"), { code: "TEMPORARY_PROMPT_FAILURE" });
+  };
+  await expectReject(() => generatePlanItems(minimalIdentityCreated.plan.id, "designer_1"),
+    "TEMPORARY_PROMPT_FAILURE", "A detailed Prompt planning failure is persisted for in-place retry");
+  identityCreativePlanner.planCreativeConcepts = retryConceptPlanner;
+  const retriedDetailedPrompts = await generatePlanItems(minimalIdentityCreated.plan.id, "designer_1");
+  expect(retriedDetailedPrompts.plan.status === "planned"
+    && retriedDetailedPrompts.plan.creativeRevision === retryDirection.plan.creativeRevision
+    && retriedDetailedPrompts.items.every((item) => item.creativeRevision === retryDirection.plan.creativeRevision),
+  "Retrying detailed Prompt planning reuses the same analyzed product and creative revision");
+  expect((await readDatabase()).generationJobs.length === jobsBeforeMinimalPlanning,
+    "Retrying detailed Prompt planning performs zero image-generation work");
+  const retryItemIds = new Set(retriedDetailedPrompts.items.map((item) => item.id));
+  const restoredItemById = new Map(replannedIdentity.items.map((item) => [item.id, item]));
+  await updateDatabase((db) => ({
+    ...db,
+    promptOptimizationPlans: db.promptOptimizationPlans.map((plan) => plan.id === minimalIdentityCreated.plan.id
+      ? replannedIdentity.plan
+      : plan),
+    promptOptimizationItems: db.promptOptimizationItems
+      .filter((item) => !retryItemIds.has(item.id))
+      .map((item) => restoredItemById.get(item.id) || item)
+  }));
 
   await updateIdentityCreativeDirection(minimalIdentityCreated.plan.id, {
     userDirection: "并发规划只允许一个服务端执行"

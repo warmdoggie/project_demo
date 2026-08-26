@@ -19,6 +19,7 @@ const { getPromptAgentReadiness } = require("../config/providerReadiness");
 const promptVisualAnalyzer = require("../agents/promptVisualAnalyzer");
 const promptCopyAgent = require("../agents/promptCopyAgent");
 const { validateProductIdentityIr, validateProductVisualIr, validateStyleIr } = require("../agents/visualIrValidator");
+const { buildProductIdentityIr } = require("./productIdentityIr");
 const { normalizePromptBrief } = require("./promptBriefNormalizer");
 const { approvedCopyMap, approvedCopyMeaningMap, createClaimRegistry, reviewClaims } = require("./promptClaimRegistry");
 const { appendEnglishAdCopyInstruction, buildAssetManifest, fingerprintPromptInput, generationVersionBundle, IDENTITY_CREATIVE_VERSION_BUNDLE, PROMPT_VERSION_BUNDLE, stableValue } = require("./promptExecutionPackage");
@@ -96,6 +97,10 @@ function normalizeReviewedObservations(value) {
 
 function pipelineVersionForRead(record, fallback = "legacy_v5") {
   return text(record?.pipelineVersion) || fallback;
+}
+
+function creativeInputModeForRead(record) {
+  return record?.creativeInputMode === "curated_template" ? "curated_template" : "freeform";
 }
 
 function creativeRevisionForRead(record) {
@@ -252,6 +257,42 @@ function identityDesignerFacts(productIdentityAssetIds) {
   return { ...normalized, productName: "" };
 }
 
+function referenceOnlyProductIdentityIr(facts, assets, creativeBrief) {
+  const productSubject = text(creativeBrief).match(/(?:^|\n)\s*产品\s*[：:]\s*([^\n。；;]+)/)?.[1]?.trim()
+    || "用户指定商品主体";
+  return buildProductIdentityIr({
+    facts,
+    identityAssets: assets,
+    visualAnalysis: {
+      productCount: 1,
+      referenceAssets: assets.map((asset, index) => ({
+        assetId: asset.id,
+        role: index === 0 ? "canonical_product_identity" : "product_identity_detail",
+        view: "用户选定商品参考图",
+        confidence: 1
+      })),
+      components: [{
+        componentId: "user_selected_product_subject",
+        type: "product_subject_reference",
+        name: productSubject,
+        parentComponentId: null,
+        geometry: "以参考图完整商品轮廓为准",
+        proportions: "以参考图完整商品比例为准",
+        material: "以参考图商品材质为准",
+        color: "以参考图商品颜色为准",
+        evidence: [{ assetId: assets[0].id, region: [0, 0, 1, 1], confidence: 1 }]
+      }],
+      relations: [],
+      textAnchors: [],
+      logoAnchors: [],
+      colorRegions: [],
+      materialRegions: [],
+      visualObservations: [],
+      uncertainties: []
+    }
+  });
+}
+
 function identityAssetIds(input, primaryField, legacyValues) {
   const supplied = Object.prototype.hasOwnProperty.call(input, primaryField)
     ? input[primaryField]
@@ -373,6 +414,9 @@ async function createPromptOptimization(input = {}, actorInput) {
   const actor = normalizeActor(actorInput);
   const safeInput = sanitizePromptInput(input);
   const pipelineVersion = assertPipelineCreationEnabled(resolvePipelineVersion(safeInput));
+  const creativeInputMode = pipelineVersion === "identity_creative_v1"
+    ? creativeInputModeForRead(safeInput)
+    : "freeform";
   const taskId = text(safeInput.taskId);
   const preparationKey = text(safeInput.preparationKey);
   if (!taskId) throw validation("taskId is required");
@@ -404,6 +448,12 @@ async function createPromptOptimization(input = {}, actorInput) {
     throw validation("Every style reference asset must belong to the task");
   }
   const userDirection = pipelineVersion === "identity_creative_v1" ? identityCreativeDirection(safeInput.userDirection) : "";
+  const directTemplatePlanning = pipelineVersion === "identity_creative_v1" && creativeInputMode === "curated_template";
+  const standardAssetRecords = standardAssets.map((assetId) => database.assets.find((asset) => asset.id === assetId && asset.taskId === taskId));
+  const directProductIdentityIr = directTemplatePlanning
+    ? referenceOnlyProductIdentityIr(factsSnapshot, standardAssetRecords, userDirection)
+    : null;
+  const directStyleIr = directTemplatePlanning ? validateStyleIr(textStyleIr(userDirection), []) : null;
   const classicVisualStyle = pipelineVersion === "identity_creative_v1" ? "" : safeInput.visualStyle;
   const now = new Date().toISOString();
   const brief = normalizePromptBrief({
@@ -425,6 +475,7 @@ async function createPromptOptimization(input = {}, actorInput) {
   }
   const preparationFingerprint = preparationKey ? fingerprintPromptInput({
     pipelineVersion,
+    ...(creativeInputMode === "curated_template" ? { creativeInputMode } : {}),
     taskId,
     factsSnapshot,
     suiteSlots,
@@ -441,6 +492,7 @@ async function createPromptOptimization(input = {}, actorInput) {
     id: createId("prompt_plan"),
     ...(preparationKey ? { preparationKey, preparationFingerprint } : {}),
     pipelineVersion,
+    creativeInputMode,
     taskId,
     platform: "TEMU",
     factsSnapshot,
@@ -452,11 +504,12 @@ async function createPromptOptimization(input = {}, actorInput) {
     brief,
     claimRegistry: createClaimRegistry([...brief.claimCandidates, ...groupedClaimCandidates]),
     productVisualIr: null,
-    styleIr: null,
+    ...(directProductIdentityIr ? { productIdentityIr: directProductIdentityIr } : {}),
+    styleIr: directStyleIr,
     analysisRun: null,
     analysisRuns: [],
     promptExecutions: [],
-    status: "draft",
+    status: directTemplatePlanning ? "analyzed" : "draft",
     createdBy: actor.id,
     createdAt: now,
     updatedAt: now
@@ -472,6 +525,7 @@ async function createPromptOptimization(input = {}, actorInput) {
       : [];
     const historicalMatches = historicalCandidates.filter((candidate) => fingerprintPromptInput({
       pipelineVersion: pipelineVersionForRead(candidate),
+      ...(creativeInputModeForRead(candidate) === "curated_template" ? { creativeInputMode: "curated_template" } : {}),
       taskId: candidate.taskId,
       factsSnapshot: candidate.factsSnapshot,
       suiteSlots: candidate.suiteSlots,
@@ -705,7 +759,10 @@ async function reviewPromptOptimization(planId, input = {}, actorInput) {
   let updatedPlan;
   await updateDatabase((db) => {
     const plan = planForAccess(db, planId, actor, "write");
-    if (!["analyzed", "reviewed"].includes(plan.status)) throw createHttpError(409, "PLAN_NOT_ANALYZED", "Prompt analysis must complete before review");
+    const legacyReReview = pipelineVersionForRead(plan) === "legacy_v5" && ["planned", "confirmed"].includes(plan.status);
+    if (!["analyzed", "reviewed"].includes(plan.status) && !legacyReReview) {
+      throw createHttpError(409, "PLAN_NOT_ANALYZED", "Prompt analysis must complete before review");
+    }
     const knownClaimIds = new Set((plan.claimRegistry || []).map((claim) => claim.claimId));
     const requestedClaimIds = [...(input.verifiedClaimIds || []), ...(input.approvedCopies || []).map((copy) => copy.claimId)];
     const unknownClaimIds = requestedClaimIds.filter((claimId) => !knownClaimIds.has(claimId));
@@ -720,6 +777,7 @@ async function reviewPromptOptimization(planId, input = {}, actorInput) {
       claimRegistry,
       ...(reviewedObservations ? { reviewedObservations } : {}),
       status: "reviewed",
+      ...(legacyReReview ? { confirmedAt: null } : {}),
       reviewedBy: actorId,
       reviewedAt: now,
       updatedAt: now
@@ -1211,7 +1269,8 @@ async function compileIdentityPlanItems({ planId, actorInput }) {
     if (currentRevision !== creativeRevision || currentPlan.updatedAt !== plan.updatedAt) {
       throw createHttpError(409, "PROMPT_PLAN_CHANGED", "Prompt plan changed before identity planning started");
     }
-    if (Number(currentPlan.planningAttemptedRevision) === currentRevision) {
+    const failedCurrentRevision = Number(currentPlan.planningFailure?.creativeRevision) === currentRevision;
+    if (Number(currentPlan.planningAttemptedRevision) === currentRevision && !failedCurrentRevision) {
       throw createHttpError(409, "PROMPT_REPLAN_REQUIRED", "当前方向已规划过，请重新提交方向后再试。", {
         action: "replan"
       });

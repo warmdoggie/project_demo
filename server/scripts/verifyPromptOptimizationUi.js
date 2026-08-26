@@ -703,6 +703,8 @@ async function verifyCuratedTemplatePathStaysIsolatedFromFreeformPlanning() {
     "Opting into the template path starts from the selected approved template instead of a blank editor");
   harness.byId("temuSuiteTemplateDraft").value = "模板内容不应混入";
   const templateInput = workspaceApi.collectPromptOptimizationInput();
+  assert.equal(templateInput.creativeInputMode, "curated_template",
+    "The opted-in template execution mode reaches plan preparation");
   assert.equal(templateInput.userDirection, "模板内容不应混入");
   assert.equal(templateInput.suiteSlots.length, 5, "Only the opted-in template path changes the requested slot count");
 
@@ -1393,6 +1395,92 @@ async function verifySuiteGenerationShowsLocalPendingFeedback() {
   assert.equal(harness.byId("temuGenerateSuite").textContent, "生成整套并进入成片");
   assert.equal(harness.byId("temuSuiteProgress").textContent, "整套生成启动失败");
   assert.equal(harness.byId("temuSuiteProgress").dataset.tone, "error");
+}
+
+async function verifyCompletedSuiteClickRegeneratesEveryCurrentSlot() {
+  const requests = [];
+  const item = promptItemFor("task_completed_suite");
+  const plan = { ...planResultFor("task_completed_suite", "Completed Suite"), status: "confirmed" };
+  const completedJob = {
+    id: "job_completed_suite_old", taskId: "task_completed_suite",
+    promptOptimizationItemId: item.id, status: "succeeded", createdAt: "2026-08-26T01:00:00.000Z"
+  };
+  const harness = createWorkspaceBehaviorHarness({ promptCards: [promptCardFor(item, true)] });
+  const workspaceApi = harness.mount({ request: async (apiPath, options) => {
+    requests.push({ apiPath, options });
+    if (apiPath.endsWith("/generate-suite")) {
+      return { jobs: [{ slotInstanceId: item.slotInstanceId, job: { ...completedJob, id: "job_completed_suite_new", status: "queued" } }] };
+    }
+    return { assets: [] };
+  } });
+  await workspaceApi.openServerTask(taskDetailFor("task_completed_suite", "Completed Suite", {
+    plan,
+    items: [item],
+    jobs: [completedJob],
+    versions: [{
+      id: "version_completed_suite_old", jobId: completedJob.id,
+      promptOptimizationItemId: item.id, status: "generated"
+    }]
+  }), { workspaceRef: { source: "server-task", id: "task_completed_suite" } });
+
+  assert.equal(harness.byId("temuGenerateSuite").textContent, "重新生成整套并进入成片",
+    "A completed suite labels the action as regeneration before the user submits it");
+
+  await workspaceApi.generatePromptSuite();
+
+  const generationRequest = requests.find((request) => request.apiPath.endsWith("/generate-suite"));
+  assert.deepEqual(generationRequest.options.body.regenerateSlotIds, [item.slotInstanceId],
+    "Clicking generate on a completed suite explicitly regenerates every current slot instead of replaying old Jobs");
+  assert.equal(workspaceApi.getWorkspaceSnapshot("server-task:task_completed_suite").jobs[0].id, "job_completed_suite_new",
+    "The completed suite projects the newly started Job instead of the previous completed Job");
+}
+
+async function verifyGeneratedPromptsCanReturnToSavedAnalysis() {
+  const requests = [];
+  const item = promptItemFor("task_return_analysis");
+  const plan = {
+    ...planResultFor("task_return_analysis", "Return Analysis"),
+    status: "reviewed",
+    planningRuns: [{ status: "failed", validationErrors: [{ code: "VALIDATION_ERROR" }] }]
+  };
+  const harness = createWorkspaceBehaviorHarness({ promptCards: [promptCardFor(item)] });
+  const workspaceApi = harness.mount({ request: async (apiPath, options) => {
+    requests.push({ apiPath, options });
+    if (apiPath.endsWith("/review")) {
+      return { plan: { ...plan, status: "reviewed", reviewedObservations: options.body.reviewedObservations }, items: [] };
+    }
+    if (apiPath.endsWith("/generate")) {
+      return { plan: { ...plan, status: "planned" }, items: [{ ...item, promptVersion: 2 }] };
+    }
+    return { assets: [] };
+  } });
+  await workspaceApi.openServerTask(taskDetailFor("task_return_analysis", "Return Analysis", {
+    plan,
+    items: [item]
+  }), { workspaceRef: { source: "server-task", id: "task_return_analysis" } });
+
+  const returnButton = harness.byId("temuReturnToAnalysis");
+  assert.equal(returnButton.hidden, false,
+    "A failed replan that preserves the previous Prompt keeps the return-to-analysis action visible");
+  assert.equal(typeof returnButton.listeners.click, "function",
+    "Generated legacy Prompts retain an action that returns to the saved analysis result");
+  await returnButton.listeners.click();
+  assert.equal(harness.byId("temuAnalysisReview").hidden, false,
+    "Returning to analysis reveals the saved product, style, and claim editors");
+  harness.byId("temuProductObservationsInput").value = "外形：人工修改后的细长圆柱形管身";
+
+  await workspaceApi.approvePromptAnalysis();
+
+  const workflowPaths = requests.map((request) => request.apiPath)
+    .filter((apiPath) => apiPath.startsWith("/api/prompt-optimizations/"));
+  assert.deepEqual(workflowPaths, [
+    `/api/prompt-optimizations/${plan.id}/review`,
+    `/api/prompt-optimizations/${plan.id}/generate`
+  ], "Confirming edited saved analysis reviews and regenerates Prompts without calling analyze");
+  assert.equal(JSON.stringify(requests.find((request) => request.apiPath.endsWith("/review")).options.body.reviewedObservations.product),
+    JSON.stringify(["外形：人工修改后的细长圆柱形管身"]),
+  "The edited saved observation reaches Prompt regeneration");
+  assert.equal(workspaceApi.getWorkspaceSnapshot("server-task:task_return_analysis").items[0].promptVersion, 2);
 }
 
 async function verifyDelayedSaveStaysWithOrigin() {
@@ -2152,6 +2240,7 @@ async function verifyIdentityReloadedReplanPreservesDirection() {
   const reviewedPlan = {
     id: "plan_replan_reload", taskId: "task_replan_reload", pipelineVersion: "identity_creative_v1",
     creativeRevision: 2, status: "reviewed", userDirection: "已保存的克制结构方向", confirmationSummary: null,
+    planningFailure: { creativeRevision: 2, code: "TEMPORARY_PROMPT_FAILURE", message: "详细提示词暂时生成失败" },
     suiteSlots: [{ slotInstanceId: "task_replan_reload_slot", slotIndex: 1, slotType: "hero" }]
   };
   const harness = createWorkspaceBehaviorHarness({ productCardAssets: [] });
@@ -2174,11 +2263,60 @@ async function verifyIdentityReloadedReplanPreservesDirection() {
   }));
   assert.equal(harness.byId("temuReplanDirection").value, "已保存的克制结构方向",
     "Reloading a recoverable identity Plan prefills the retry input from the persisted direction");
+  assert.equal(harness.byId("temuReplanCreative").textContent, "重新生成详细 Prompt（不重新分析）",
+    "A detailed Prompt failure exposes an explicit stage-local retry action");
   await harness.window.TemuPromptOptimization.replanIdentityCreativeDirection();
-  const directionRequest = requests.find((request) => request.apiPath.endsWith("/direction"));
-  assert.equal(directionRequest.options.body.userDirection, "已保存的克制结构方向",
-    "Retrying immediately after reload cannot silently clear the saved creative direction");
+  assert.deepEqual(requests.map((request) => request.apiPath), [
+    "/api/prompt-optimizations/plan_replan_reload/generate"
+  ], "Retrying an unchanged failed detailed Prompt skips direction updates and product analysis");
   assert.equal(requests.some((request) => /generate-suite|generation-jobs|regenerate/.test(request.apiPath)), false);
+}
+
+async function verifyReviewedClaimsRemainSelectedWhenAnalysisIsReopened() {
+  const harness = createWorkspaceBehaviorHarness();
+  const workspaceApi = harness.mount({ request: async () => ({ assets: [] }) });
+  const plan = {
+    ...planResultFor("task_reviewed_claim", "Reviewed claim"),
+    claimRegistry: [{
+      claimId: "claim_reviewed",
+      value: "\u5df2\u6838\u9a8c\u5356\u70b9",
+      status: "approved",
+      copyCandidates: [{ copyId: "copy_reviewed", text: "Verified Benefit", status: "approved" }]
+    }]
+  };
+
+  workspaceApi.renderPromptAnalysisReview(plan);
+
+  const markup = harness.byId("temuClaimReview").innerHTML;
+  assert.match(markup, /data-claim-verified checked/,
+    "Returning to saved analysis keeps an approved claim visibly selected");
+  assert.match(markup, /data-copy-id="copy_reviewed"[^>]+value="Verified Benefit"/,
+    "Returning to saved analysis restores the approved English copy");
+}
+
+async function verifyPromptExecutionLogSeparatesLatestFromHistory() {
+  const harness = createWorkspaceBehaviorHarness();
+  const workspaceApi = harness.mount({ request: async () => ({ assets: [] }) });
+  const failedStage = (id) => ({
+    id, stage: "creative_planning", status: "failed", requestedModel: "planner",
+    elapsedMs: 10, attempts: [], validationIssues: []
+  });
+  const plan = {
+    promptExecutions: [
+      { id: "execution_latest", kind: "planning", status: "failed", startedAt: "2026-08-26T08:00:00.000Z", stages: [failedStage("stage_latest")] },
+      { id: "execution_history", kind: "analysis", status: "failed", startedAt: "2026-08-26T07:00:00.000Z", stages: [failedStage("stage_history")] }
+    ]
+  };
+
+  workspaceApi.renderPromptExecutionLog(plan);
+
+  const markup = harness.byId("temuPromptRunTimeline").innerHTML;
+  assert.match(markup, /class="temu-run-current"[\s\S]*execution_latest/,
+    "The newest execution is presented in a dedicated current section");
+  assert.match(markup, /<details class="temu-run-history">[\s\S]*execution_history/,
+    "Older executions are grouped inside one collapsed history disclosure");
+  assert.doesNotMatch(markup, /data-stage-run-id="stage_history" open/,
+    "A failed historical stage does not expand automatically and compete with the latest failure");
 }
 
 (async () => {
@@ -2206,6 +2344,8 @@ async function verifyIdentityReloadedReplanPreservesDirection() {
     verifyHistoricalDraftUploadIdsMigrate,
     verifyIdentityReplanFailureRemainsRecoverable,
     verifyIdentityReloadedReplanPreservesDirection,
+    verifyReviewedClaimsRemainSelectedWhenAnalysisIsReopened,
+    verifyPromptExecutionLogSeparatesLatestFromHistory,
     verifyInvalidPlanningInputStaysWithOrigin,
     verifyCaptureFailurePreservesUnsavedForm,
     verifyTerminalEvictionAndTransientRetention,
@@ -2222,6 +2362,8 @@ async function verifyIdentityReloadedReplanPreservesDirection() {
     verifyManualStyleCorrectionErrorIsActionable,
     verifyApprovalShowsLocalPendingFeedback,
     verifySuiteGenerationShowsLocalPendingFeedback,
+    verifyCompletedSuiteClickRegeneratesEveryCurrentSlot,
+    verifyGeneratedPromptsCanReturnToSavedAnalysis,
     verifyDelayedSaveStaysWithOrigin,
     verifyActivityCapturePreservesOtherPromptEdits,
     verifyGenerationInvalidatesDetailAndPersistsRegenerationState,
@@ -2239,7 +2381,7 @@ async function verifyIdentityReloadedReplanPreservesDirection() {
   }
   if (failures.length) throw new AggregateError(failures, `${failures.length} prompt workspace behavior cases failed`);
 })()
-  .then(() => console.log(JSON.stringify({ ok: true, cases: 208 }, null, 2)))
+  .then(() => console.log(JSON.stringify({ ok: true, cases: 212 }, null, 2)))
   .catch((error) => {
     console.error(error);
     process.exit(1);
