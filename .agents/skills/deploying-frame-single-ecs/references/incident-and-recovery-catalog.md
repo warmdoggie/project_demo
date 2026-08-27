@@ -522,6 +522,54 @@ Stage A proves installation, provider validation, listeners, non-billed APIMart 
 
 Do not accept raw subscription material in logs, use a provider path outside the approved root, enable global proxying, infer Stage B from Stage A, retry a paid request, restart Docker or GitLab, or leave TUN/DNS changes active after failed acceptance.
 
+## FRAME app recreation leaves Mihomo container routing stale
+
+### Symptom
+
+Host APIMart TLS succeeds while a newly recreated `frame-app` fails before TLS with no Provider request ID and zero billed attempts. Earlier Stage B evidence may still show PASS.
+
+### Root cause
+
+Mihomo Stage B transparent forwarding rules are bound to live container networking state. Recreating `frame-app` during release can leave those rules stale even though Mihomo, TUN, DNS fake-IP, and host routing remain active; historical Stage B acceptance does not prove the new container path.
+
+### Read-only diagnosis
+
+Compare the app container creation time with the latest Stage B evidence, then run non-billed host and container APIMart TLS checks. Confirm the failure is `pre_tls_network`, has `attemptCount=0`, and has no Provider request ID before excluding billing or model behavior.
+
+### Fix
+
+For immediate recovery, obtain explicit authorization to restart only `mihomo.service` and accept the brief TUN/DNS rebuild. For future releases with active Stage B, require the per-operation route-refresh gate and pass `--confirm-mihomo-route-refresh`; the release refreshes Mihomo after every app recreation, including recovery, and fails closed on TUN or host/container TLS verification.
+
+### Acceptance
+
+Mihomo is active with exactly one TUN, host and `frame-app` non-billed APIMart TLS pass, FRAME health is `ok`, and no paid Provider request or unrelated service restart occurred.
+
+### Forbidden actions
+
+Do not retry a paid generation to diagnose transport, add `APIMART_PROXY_URL`, restart Docker/GitLab/PostgreSQL, reuse stale Stage B evidence, or silently restart Mihomo without the route-impact gate.
+
+## Error-event persistence waits behind unrelated mutations
+
+### Symptom
+
+An API failure is followed by `ERROR_EVENT_WRITE_TIMEOUT` even though the original failure is already known and the diagnostic row may appear later.
+
+### Root cause
+
+PostgreSQL error-event writes shared both the process-wide mutation promise and the broad database advisory lock with unrelated application mutations. Contention could consume the bounded 250ms diagnostic wait without proving that persistence failed.
+
+### Fix
+
+Keep the caller wait bounded and let an already-started slow write finish, but route PostgreSQL error-event append/list operations outside the unrelated in-process queue and serialize that collection with its own advisory lock.
+
+### Acceptance
+
+A blocked unrelated mutation does not delay an error-event insert; a deliberately slow valid write continues after the caller timeout; failures remain handled without an unhandled rejection; retention and cap behavior remain unchanged.
+
+### Forbidden actions
+
+Do not raise the API blocking timeout, abandon an in-flight diagnostic write, remove retention/cap enforcement, or serialize error events behind full-database mutations again.
+
 ## Interactive credential and reconnection checkpoint
 
 ### Symptom

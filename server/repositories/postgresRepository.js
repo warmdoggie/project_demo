@@ -5,6 +5,7 @@ const { ensureCommerceSchema } = require("./commerceSchema");
 
 const collections = Object.keys(emptyDatabase);
 const MUTATION_LOCK_KEYS = [1179795789, 1447119954];
+const ERROR_EVENT_LOCK_KEYS = [1163023446, 1702260581];
 let pool;
 let databaseReady;
 
@@ -108,13 +109,13 @@ async function replaceAllRecords(client, normalized) {
   }
 }
 
-async function withMutationTransaction(operation) {
+async function withMutationTransaction(operation, lockKeys = MUTATION_LOCK_KEYS) {
   await ensureDatabase();
   const client = await getPool().connect();
 
   try {
     await client.query("BEGIN");
-    await client.query("SELECT pg_advisory_xact_lock($1::integer, $2::integer)", MUTATION_LOCK_KEYS);
+    await client.query("SELECT pg_advisory_xact_lock($1::integer, $2::integer)", lockKeys);
     const result = await operation(client);
     await client.query("COMMIT");
     return result;
@@ -126,9 +127,16 @@ async function withMutationTransaction(operation) {
   }
 }
 
+async function lockErrorEventCollection(client) {
+  await client.query("SELECT pg_advisory_xact_lock($1::integer, $2::integer)", ERROR_EVENT_LOCK_KEYS);
+}
+
 async function writeDatabase(data) {
   const normalized = normalizeDatabase(data);
-  await withMutationTransaction((client) => replaceAllRecords(client, normalized));
+  await withMutationTransaction(async (client) => {
+    await lockErrorEventCollection(client);
+    return replaceAllRecords(client, normalized);
+  });
   return normalized;
 }
 
@@ -157,7 +165,7 @@ async function appendErrorEventRecord(event, options = {}) {
            )`,
       [maxEvents]
     );
-  });
+  }, ERROR_EVENT_LOCK_KEYS);
   return event;
 }
 
@@ -186,7 +194,7 @@ async function listErrorEventRecords(filters = {}) {
       values
     );
     return result.rows.map((row) => row.data);
-  });
+  }, ERROR_EVENT_LOCK_KEYS);
 }
 
 async function updateDatabase(updater) {

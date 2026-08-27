@@ -10,6 +10,7 @@ const DRIVER_MODULES = {
 };
 
 let mutationTail = Promise.resolve();
+let errorEventTail = Promise.resolve();
 
 function normalizeDriver(value) {
   return String(value || "postgres").trim().toLowerCase();
@@ -54,12 +55,22 @@ async function updateDatabase(updater) {
 }
 
 async function appendErrorEventRecord(event, options) {
+  if (getStorageDriverName() === "postgres") {
+    const operation = errorEventTail.then(() => getRepository().appendErrorEventRecord(event, options));
+    errorEventTail = operation.catch(() => undefined);
+    return operation;
+  }
   const mutation = mutationTail.then(() => getRepository().appendErrorEventRecord(event, options));
   mutationTail = mutation.catch(() => undefined);
   return mutation;
 }
 
 async function listErrorEventRecords(filters) {
+  if (getStorageDriverName() === "postgres") {
+    const operation = errorEventTail.then(() => getRepository().listErrorEventRecords(filters));
+    errorEventTail = operation.catch(() => undefined);
+    return operation;
+  }
   const operation = mutationTail.then(() => getRepository().listErrorEventRecords(filters));
   mutationTail = operation.catch(() => undefined);
   return operation;

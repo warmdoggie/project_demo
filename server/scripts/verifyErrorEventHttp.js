@@ -16,18 +16,19 @@ async function availablePort() {
   return port;
 }
 
-async function waitForHealth(baseUrl, child) {
-  for (let attempt = 0; attempt < 100; attempt += 1) {
+async function waitForHealth(baseUrl, child, diagnostics) {
+  const startupDeadline = Date.now() + 15000;
+  while (Date.now() < startupDeadline) {
     if (child.exitCode !== null) throw new Error(`FRAME child exited with ${child.exitCode}`);
     try {
-      const response = await fetch(`${baseUrl}/api/health`);
+      const response = await fetch(`${baseUrl}/api/health`, { signal: AbortSignal.timeout(500) });
       if (response.ok) return;
     } catch (error) {
       // Startup races are expected while the child initializes storage.
     }
     await new Promise((resolve) => setTimeout(resolve, 50));
   }
-  throw new Error("FRAME child did not become healthy");
+  throw new Error(`FRAME child did not become healthy: ${diagnostics() || "no stderr captured"}`);
 }
 
 async function request(baseUrl, route, options = {}) {
@@ -71,7 +72,7 @@ async function main() {
   const baseUrl = `http://127.0.0.1:${port}`;
 
   try {
-    await waitForHealth(baseUrl, child);
+    await waitForHealth(baseUrl, child, () => stderr.trim());
     const login = await fetch(`${baseUrl}/api/auth/login`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },

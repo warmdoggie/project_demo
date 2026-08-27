@@ -32,6 +32,8 @@ CURRENT_SHA=""
 PREVIOUS_SHA=""
 ORIGINAL_APP_VERSION=""
 ORIGINAL_APP_VERSION_PRESENT="false"
+MIHOMO_ROUTE_ACTIVE="false"
+MIHOMO_ROUTE_REFRESH_CONFIRMED="false"
 
 cleanup() {
   local exit_code="$?"
@@ -149,7 +151,12 @@ build_release_image() {
 }
 
 require_release_arguments() {
+  if [[ "${1:-}" == "--confirm-mihomo-route-refresh" ]]; then
+    MIHOMO_ROUTE_REFRESH_CONFIRMED="true"
+    shift
+  fi
   if [[ "$#" -eq 2 && "$1" == "--prepare-first" ]]; then
+    [[ "$MIHOMO_ROUTE_REFRESH_CONFIRMED" == "false" ]] || die "first-release preparation does not accept Mihomo route refresh confirmation"
     is_full_sha "$2" || die "first-release preparation requires one full lowercase 40-character Git SHA"
     MODE="prepare-first"
     TARGET="$2"
@@ -168,7 +175,7 @@ require_release_arguments() {
     return
   fi
   if [[ "$#" -ne 1 ]]; then
-    die "usage: release.sh <git-tag-or-sha> | release.sh --prepare-first <full-sha> | release.sh --resume-first <full-sha> | release.sh --rollback <full-sha>"
+    die "usage: release.sh [--confirm-mihomo-route-refresh] <git-tag-or-sha> | release.sh --prepare-first <full-sha> | release.sh [--confirm-mihomo-route-refresh] --resume-first <full-sha> | release.sh [--confirm-mihomo-route-refresh] --rollback <full-sha>"
   fi
   [[ "$1" != -* ]] || die "release target must not be an option"
   if ! is_full_sha "$1" && ! validate_tag "$1"; then
@@ -179,6 +186,27 @@ require_release_arguments() {
   fi
   MODE="release"
   TARGET="$1"
+}
+
+require_mihomo_route_refresh_authorization() {
+  local state=""
+  if state="$(systemctl is-active mihomo.service 2>/dev/null)"; then
+    :
+  elif [[ "$state" != "inactive" && "$state" != "unknown" ]]; then
+    die "cannot safely determine Mihomo service state"
+  fi
+  case "$state" in
+    active|reloading)
+      MIHOMO_ROUTE_ACTIVE="true"
+      [[ "$MIHOMO_ROUTE_REFRESH_CONFIRMED" == "true" ]] || die "active Mihomo Stage B requires explicit route refresh confirmation before this release"
+      ;;
+    inactive|unknown)
+      MIHOMO_ROUTE_ACTIVE="false"
+      ;;
+    *)
+      die "cannot safely determine Mihomo service state"
+      ;;
+  esac
 }
 
 require_checkout_and_environment() {
@@ -302,6 +330,27 @@ verify_running_release() {
   [[ "$revision" == "$sha" && "$version" == "$sha" && "$app_version" == "$sha" ]]
 }
 
+refresh_and_verify_mihomo_route() {
+  [[ "$MIHOMO_ROUTE_ACTIVE" == "true" ]] || return 0
+  systemctl restart mihomo.service || return 1
+  local attempt
+  local -a tun_links=()
+  for (( attempt = 1; attempt <= HEALTH_ATTEMPTS; attempt += 1 )); do
+    if systemctl is-active --quiet mihomo.service; then
+      tun_links=()
+      mapfile -t tun_links < <(ip -o link show type tun 2>/dev/null) || return 1
+      if [[ "${#tun_links[@]}" -eq 1 ]]; then
+        break
+      fi
+    fi
+    sleep "$HEALTH_DELAY_SECONDS"
+  done
+  systemctl is-active --quiet mihomo.service || return 1
+  [[ "${#tun_links[@]}" -eq 1 ]] || return 1
+  curl --silent --show-error --output /dev/null --max-time 10 --noproxy '*' --ipv4 https://api.apimart.ai/ || return 1
+  docker exec frame-app node -e 'const tls=require("tls");const socket=tls.connect({host:"api.apimart.ai",port:443,servername:"api.apimart.ai",family:4,rejectUnauthorized:true},()=>{socket.end();process.exit(0)});socket.setTimeout(10000,()=>socket.destroy(new Error("timeout")));socket.on("error",()=>process.exit(1));' || return 1
+}
+
 activate_image() {
   local sha="$1"
   inspect_local_image "$sha" || return 1
@@ -310,6 +359,7 @@ activate_image() {
   docker compose -f "$COMPOSE_FILE" --env-file "$ENV_FILE" -p frame up -d postgres || return 1
   wait_container_health frame-postgres || return 1
   docker compose -f "$COMPOSE_FILE" --env-file "$ENV_FILE" -p frame up -d app || return 1
+  refresh_and_verify_mihomo_route || return 1
   wait_container_health frame-app || return 1
   poll_health_url "$LOOPBACK_HEALTH_URL" 5 "$sha" || return 1
   poll_health_url "$PUBLIC_HEALTH_URL" 10 "$sha" || return 1
@@ -525,10 +575,16 @@ perform_release() {
 main() {
   require_release_arguments "$@"
   require_checkout_and_environment
+  if [[ "$MODE" != "prepare-first" ]]; then
+    require_mihomo_route_refresh_authorization
+  fi
   install -d -o root -g root -m 0700 "$RELEASES_DIR"
   exec 9>"$LOCK_FILE"
   flock -n 9 || die "another release or rollback is active"
   read_release_state
+  if [[ "$MODE" != "prepare-first" ]]; then
+    require_mihomo_route_refresh_authorization
+  fi
   if [[ "$MODE" == "prepare-first" ]]; then
     prepare_first_release "$TARGET"
   elif [[ "$MODE" == "rollback" ]]; then

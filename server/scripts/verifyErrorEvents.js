@@ -1,4 +1,5 @@
 const assert = require("node:assert/strict");
+const fs = require("node:fs");
 const { emptyDatabase } = require("../repositories/jsonRepository");
 
 assert.ok(Array.isArray(emptyDatabase.errorEvents), "storage must declare persistent errorEvents");
@@ -162,15 +163,76 @@ async function verifyBoundedPersistence() {
     (error) => error.code === "ERROR_EVENT_WRITE_TIMEOUT"
   );
   assert.ok(Date.now() - startedAt < 250, "a blocked diagnostic write cannot indefinitely delay the original API response");
+  let eventuallyPersisted = false;
   await assert.rejects(
     () => recordErrorEventWithTimeout({ source: "api", message: "configured slow write" }, {
       timeoutMs: 1000,
-      record: () => new Promise((resolve) => setTimeout(resolve, 350))
+      record: () => new Promise((resolve) => setTimeout(() => {
+        eventuallyPersisted = true;
+        resolve();
+      }, 350))
     }),
     (error) => error.code === "ERROR_EVENT_WRITE_TIMEOUT",
     "the configured write timeout cannot exceed the 250ms hard ceiling"
   );
-  console.log(JSON.stringify({ ok: true, cases: 34 }, null, 2));
+  await new Promise((resolve) => setTimeout(resolve, 150));
+  assert.equal(eventuallyPersisted, true, "a valid slow write continues to completion after the caller timeout");
+
+  const storage = require("../repositories/storageRepository");
+  const postgres = require("../repositories/postgresRepository");
+  const originalDriver = process.env.STORAGE_DRIVER;
+  const originalUpdate = postgres.updateDatabase;
+  const originalAppend = postgres.appendErrorEventRecord;
+  let releaseMutation;
+  let markMutationStarted;
+  const mutationStarted = new Promise((resolve) => { markMutationStarted = resolve; });
+  const mutationGate = new Promise((resolve) => { releaseMutation = resolve; });
+  process.env.STORAGE_DRIVER = "postgres";
+  postgres.updateDatabase = async () => {
+    markMutationStarted();
+    await mutationGate;
+    return {};
+  };
+  postgres.appendErrorEventRecord = async (event) => event;
+  const unrelatedMutation = storage.updateDatabase(() => ({}));
+  await mutationStarted;
+  try {
+    const independent = await Promise.race([
+      storage.appendErrorEventRecord({ id: "error_independent" }),
+      new Promise((_, reject) => setTimeout(() => reject(new Error("diagnostic write remained globally queued")), 50))
+    ]);
+    assert.equal(independent.id, "error_independent",
+      "PostgreSQL error events must bypass the unrelated in-process mutation queue");
+    let activeDiagnosticWrites = 0;
+    let maximumDiagnosticWrites = 0;
+    postgres.appendErrorEventRecord = async (event) => {
+      activeDiagnosticWrites += 1;
+      maximumDiagnosticWrites = Math.max(maximumDiagnosticWrites, activeDiagnosticWrites);
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      activeDiagnosticWrites -= 1;
+      return event;
+    };
+    await Promise.all([
+      storage.appendErrorEventRecord({ id: "error_storm_1" }),
+      storage.appendErrorEventRecord({ id: "error_storm_2" }),
+      storage.appendErrorEventRecord({ id: "error_storm_3" })
+    ]);
+    assert.equal(maximumDiagnosticWrites, 1,
+      "PostgreSQL diagnostics must serialize before acquiring pool clients during an error storm");
+  } finally {
+    releaseMutation();
+    await unrelatedMutation;
+    postgres.updateDatabase = originalUpdate;
+    postgres.appendErrorEventRecord = originalAppend;
+    if (originalDriver === undefined) delete process.env.STORAGE_DRIVER;
+    else process.env.STORAGE_DRIVER = originalDriver;
+  }
+  const httpVerifierSource = fs.readFileSync(require.resolve("./verifyErrorEventHttp"), "utf8");
+  assert.match(httpVerifierSource, /AbortSignal\.timeout\(/,
+    "HTTP verifier health probes must abort a stalled request");
+  assert.match(httpVerifierSource, /startupDeadline/,
+    "HTTP verifier startup must use one absolute bounded deadline");
+  console.log(JSON.stringify({ ok: true, cases: 39 }, null, 2));
 }
 
 verifyBoundedPersistence().catch((error) => {

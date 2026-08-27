@@ -1595,6 +1595,10 @@ GIT_MODE=${options.gitMode || "clean"}
 EXISTING_CONTAINERS='${options.existingContainers || ""}'
 FAIL_HEALTH=${options.failHealth || "none"}
 FAIL_LOOPBACK=${options.failLoopback ? "true" : "false"}
+MIHOMO_ACTIVE=${options.mihomoActive ? "true" : "false"}
+MIHOMO_INSPECTION_FAIL=${options.mihomoInspectionFails ? "true" : "false"}
+TUN_READY_AFTER=${options.tunReadyAfter || 1}
+FAIL_MIHOMO_TLS=${options.failMihomoTls || "none"}
 STATE_FAIL=${options.stateFail ? "true" : "false"}
 STATE_OWNERSHIP=${options.stateOwnership || "root:root"}
 STATE_MODE=${options.stateMode || "600"}
@@ -1632,7 +1636,7 @@ docker() {
   fi
   if [[ "$1" == compose && "$*" == *" up -d app"* ]]; then RUNNING_SHA="$IMAGE_TAG"; return; fi
   if [[ "$1" == inspect && "$*" == *State.Health* ]]; then
-    if [[ "$FAIL_HEALTH" == all || ( "$FAIL_HEALTH" == new && "$RUNNING_SHA" == "$EXPECTED_SHA" ) ]]; then printf 'unhealthy\\n'; else printf 'healthy\\n'; fi
+    if [[ "$FAIL_HEALTH" == all || ( "$FAIL_HEALTH" == new && "$RUNNING_SHA" == "$EXPECTED_SHA" && "$*" == *frame-app* ) ]]; then printf 'unhealthy\\n'; else printf 'healthy\\n'; fi
     return
   fi
   if [[ "$1" == inspect && "$*" == *frame-app* ]]; then printf '%s\\n' "$RUNNING_SHA"; return; fi
@@ -1641,14 +1645,35 @@ docker() {
 }
 curl() {
   printf 'curl:%s\\n' "$*" >> "$EVENT_FILE"
+  if [[ "$*" == *"https://api.apimart.ai/"* ]]; then
+    if [[ "$FAIL_MIHOMO_TLS" == all || ( "$FAIL_MIHOMO_TLS" == new && "$RUNNING_SHA" == "$EXPECTED_SHA" ) ]]; then return 1; fi
+    return 0
+  fi
   if [[ "$FAIL_LOOPBACK" == true && "$*" == *"http://127.0.0.1:3000/api/health"* ]]; then
     printf '{"success":true,"data":{"status":"ok","version":"%s"}}\\n' "$OLD_SHA"
   else
     printf '{"success":true,"data":{"status":"ok","version":"%s"}}\\n' "$RUNNING_SHA"
   fi
 }
+systemctl() {
+  printf 'systemctl:%s\\n' "$*" >> "$EVENT_FILE"
+  if [[ "$1 $2" == "is-active mihomo.service" ]]; then
+    if [[ "$MIHOMO_INSPECTION_FAIL" == true ]]; then return 1; fi
+    if [[ "$MIHOMO_ACTIVE" == true ]]; then printf 'active\\n'; return 0; fi
+    printf 'inactive\\n'; return 3
+  fi
+  if [[ "$1 $2" == "is-active --quiet" && "$MIHOMO_ACTIVE" != true ]]; then return 3; fi
+  return 0
+}
+ip() {
+  printf 'ip:%s\\n' "$*" >> "$EVENT_FILE"
+  if [[ "$MIHOMO_ACTIVE" == true && "$*" == "-o link show type tun" ]]; then
+    tun_calls="$(grep -c '^ip:-o link show type tun' "$EVENT_FILE")"
+    if (( tun_calls >= TUN_READY_AFTER )); then printf '1: Meta: <POINTOPOINT,UP> mtu 9000\\n'; fi
+  fi
+}
 sleep() { :; }
-flock() { return 0; }
+flock() { printf 'flock:%s\\n' "$*" >> "$EVENT_FILE"; return 0; }
 find() { if [[ "$FIND_FAIL" == true ]]; then return 1; fi; command find "$@"; }
 stat() {
   if [[ "$*" == *"%U:%G"* && "$*" == *production.env* ]]; then
@@ -1668,6 +1693,7 @@ stat() {
   fi
 }
 install() {
+  printf 'install:%s\\n' "$*" >> "$EVENT_FILE"
   if [[ " $* " == *" -d "* ]]; then command mkdir -p -- "\${@: -1}"; fi
 }
 chown() { :; }
@@ -1732,6 +1758,86 @@ function verifyReleaseRuntime(temporaryRoot) {
   assert(eventIndex("http://127.0.0.1:3000/api/health") < eventIndex("https://frame.heciai.net/api/health"), "Loopback health must precede public HTTPS health");
   assert.equal(fs.readFileSync(path.join(existing.releasesDir, "state"), "utf8"), `${NEW_SHA}\n${OLD_SHA}\n`, "Successful release must atomically publish current and previous in one state artifact");
   assert.equal(fs.existsSync(path.join(existing.releasesDir, "current")), false, "Release must not create a drifting current file");
+
+  const activeWithoutAuthorization = scenario("mihomo-active-without-authorization", { mihomoActive: true });
+  assert.notEqual(activeWithoutAuthorization.result.status, 0, "An active Mihomo Stage B route must require explicit per-release authorization");
+  assert.match(activeWithoutAuthorization.result.stderr, /Mihomo.*route refresh.*confirmation/i,
+    "The rejection must explain the missing Mihomo route-refresh confirmation");
+  assert.doesNotMatch(activeWithoutAuthorization.events, /git:|docker:|backup|curl:|systemctl:restart/,
+    "Missing route authorization must fail before fetch, backup, build, service replacement, or network mutation");
+  assert.doesNotMatch(activeWithoutAuthorization.events, /install:|flock:/,
+    "Missing route authorization must fail before release-directory or lock-file mutation");
+
+  const failedInspection = scenario("mihomo-inspection-failure", { mihomoInspectionFails: true });
+  assert.notEqual(failedInspection.result.status, 0, "An ambiguous systemd probe must fail closed");
+  assert.match(failedInspection.result.stderr, /cannot safely determine Mihomo service state/i);
+  assert.doesNotMatch(failedInspection.events, /install:|flock:|git:|docker:|backup|curl:|systemctl:restart/,
+    "Mihomo inspection failure must stop before filesystem, Git, backup, or service mutation");
+
+  const activeAuthorized = scenario("mihomo-active-authorized", {
+    mihomoActive: true,
+    args: ["--confirm-mihomo-route-refresh", "v1.2.3"]
+  });
+  assert.equal(activeAuthorized.result.status, 0,
+    `An explicitly authorized Stage B release must succeed after route verification: ${activeAuthorized.result.stderr}`);
+  const activeEvents = activeAuthorized.events.trim().split(/\r?\n/);
+  const activeEventIndex = (fragment) => activeEvents.findIndex((entry) => entry.includes(fragment));
+  const activeAppIndex = activeEventIndex("up -d app");
+  const activeRestartIndex = activeEventIndex("systemctl:restart mihomo.service");
+  const activeHostTlsIndex = activeEventIndex("https://api.apimart.ai/");
+  const activeContainerTlsIndex = activeEvents.findIndex((entry) => entry.includes("docker:exec frame-app node -e") && entry.includes("api.apimart.ai"));
+  const activeContainerHealthIndex = activeEvents.findIndex((entry) => entry.includes("State.Health") && entry.includes("frame-app"));
+  const activeLoopbackIndex = activeEventIndex("http://127.0.0.1:3000/api/health");
+  assert(activeAppIndex < activeRestartIndex && activeRestartIndex < activeHostTlsIndex,
+    "Mihomo must restart after app recreation and before the non-billed host TLS check");
+  assert(activeHostTlsIndex < activeContainerTlsIndex && activeContainerTlsIndex < activeContainerHealthIndex && activeContainerHealthIndex < activeLoopbackIndex,
+    "Host and container APIMart TLS must pass before container and FRAME health or state publication");
+  assert.match(activeEvents[activeHostTlsIndex], /--noproxy \* --ipv4/,
+    "The host TLS check must bypass inherited proxies and prove the direct IPv4 TUN route");
+
+  const delayedTun = scenario("mihomo-delayed-tun", {
+    mihomoActive: true,
+    tunReadyAfter: 2,
+    args: ["--confirm-mihomo-route-refresh", "v1.2.3"]
+  });
+  assert.equal(delayedTun.result.status, 0,
+    `An authorized release must wait for Mihomo TUN creation instead of failing on the first active-service sample: ${delayedTun.result.stderr}`);
+  assert((delayedTun.events.match(/ip:-o link show type tun/g) || []).length >= 2,
+    "TUN readiness must be polled after Mihomo reports active");
+
+  const failedRoute = scenario("mihomo-route-tls-failure", {
+    mihomoActive: true,
+    failMihomoTls: "new",
+    args: ["--confirm-mihomo-route-refresh", "v1.2.3"]
+  });
+  assert.notEqual(failedRoute.result.status, 0, "A failed APIMart route check must fail the candidate release");
+  assert.equal(fs.readFileSync(path.join(failedRoute.releasesDir, "state"), "utf8"), `${OLD_SHA}\n\n`,
+    "A failed route check must preserve authoritative release state");
+  assert.equal((failedRoute.events.match(/systemctl:restart mihomo\.service/g) || []).length, 2,
+    "Candidate failure recovery must also refresh Mihomo after recreating the recorded app");
+  assert.match(failedRoute.events, new RegExp(`up -d app.*IMAGE_TAG=${OLD_SHA}`),
+    "Route verification failure must reactivate the recorded release");
+
+  const failedCandidateHealth = scenario("mihomo-candidate-health-failure", {
+    mihomoActive: true,
+    failHealth: "new",
+    args: ["--confirm-mihomo-route-refresh", "v1.2.3"]
+  });
+  assert.notEqual(failedCandidateHealth.result.status, 0, "Candidate container health failure must fail the release");
+  assert.equal((failedCandidateHealth.events.match(/systemctl:restart mihomo\.service/g) || []).length, 2,
+    "Candidate and recorded-image recovery recreations must each refresh Mihomo before container health");
+
+  assert.doesNotMatch(existing.events, /systemctl:restart mihomo\.service|https:\/\/api\.apimart\.ai\/|api\.apimart\.ai.*docker:/,
+    "Hosts without active Stage B must retain the ordinary release path without a Mihomo refresh");
+
+  const confirmedPreparation = scenario("prepare-confirmation-rejected", {
+    state: false,
+    args: ["--confirm-mihomo-route-refresh", "--prepare-first", NEW_SHA]
+  });
+  assert.notEqual(confirmedPreparation.result.status, 0,
+    "First-release preparation must reject a route-refresh confirmation it will not consume");
+  assert.doesNotMatch(confirmedPreparation.events, /install:|flock:|git:|docker:|backup|curl:/,
+    "Rejected preparation confirmation must have no external side effects");
 
   for (const invalid of ["", "latest", "--help", "v1;touch-pwned", "refs/heads/main"] ) {
     const invalidRun = scenario(`invalid-${invalid.replace(/[^A-Za-z0-9]/g, "x") || "empty"}`, { args: invalid ? [invalid] : [] });
