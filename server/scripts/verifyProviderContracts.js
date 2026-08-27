@@ -1127,9 +1127,17 @@ async function main() {
     process.env.APIMART_IMAGE_MODEL = "gemini-3-pro-image-preview";
     process.env.PREVIEW_IMAGE_MODEL = "gemini-preview-image-model";
     process.env.FINAL_IMAGE_MODEL = "gemini-final-image-model";
+    delete process.env.APIMART_TIMEOUT_MS;
+    delete process.env.OPENAI_TIMEOUT_MS;
     delete process.env.APIMART_IMAGE_SIZE_PARAMETER;
     process.env.APIMART_DOWNLOAD_IMAGES = "false";
     process.env.APIMART_REFERENCE_IMAGES_PARAMETER = "image_urls";
+    const originalAbortSignalTimeout = AbortSignal.timeout;
+    let apimartTimeoutMs;
+    AbortSignal.timeout = function observedAbortSignalTimeout(timeoutMs) {
+      apimartTimeoutMs = timeoutMs;
+      return originalAbortSignalTimeout.call(AbortSignal, timeoutMs);
+    };
     global.fetch = async (url, options) => {
       apimartRequest = { url, options, body: JSON.parse(options.body) };
       return jsonResponse({ data: [{ url: "https://cdn.example.test/generated.png" }] });
@@ -1154,9 +1162,11 @@ async function main() {
       },
       modelConfig: { size: "16:9" }
     });
+    AbortSignal.timeout = originalAbortSignalTimeout;
     expect(apimartRequest.url === "https://api.example.test/v1/images/generations", "APIMart endpoint should preserve the /v1 base path");
     expect(apimartRequest.options.headers.Authorization === "Bearer contract-key", "APIMart should send bearer authentication");
     expect(apimartRequest.options.signal, "APIMart native fetch should enforce APIMART_TIMEOUT_MS with an abort signal");
+    expect(apimartTimeoutMs === 360000, "APIMart should preserve the full six-minute generation window by default");
     expect(apimartRequest.body.model === "gemini-3-pro-image-preview", "APIMart generation should use APIMART_IMAGE_MODEL without role remapping");
     expect(apimartRequest.body.size === "16:9" && apimartRequest.body.resolution === "1K",
       "Nano Banana Pro should use the documented size ratio and default resolution");

@@ -74,7 +74,7 @@ async function generate(input, dependencies = {}) {
     baseURL: process.env.APIMART_BASE_URL,
     imageModel: effectiveModel,
     proxyUrl: process.env.APIMART_PROXY_URL || process.env.OPENAI_PROXY_URL,
-    timeoutMs: numberFromEnv("APIMART_TIMEOUT_MS", numberFromEnv("OPENAI_TIMEOUT_MS", 300000)),
+    timeoutMs: numberFromEnv("APIMART_TIMEOUT_MS", numberFromEnv("OPENAI_TIMEOUT_MS", 360000)),
     maxRetries: numberFromEnv("APIMART_MAX_RETRIES", numberFromEnv("OPENAI_MAX_RETRIES", 1)),
     submitMaxAttempts: identityRequest ? 1 : numberFromEnv("APIMART_SUBMIT_MAX_ATTEMPTS", 3),
     pollErrorRetries: numberFromEnv("APIMART_POLL_ERROR_RETRIES", 5),

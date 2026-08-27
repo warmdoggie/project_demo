@@ -508,6 +508,20 @@ Search by the visible message first, then by module, workflow, status code, or s
 - Confirmed: `2026-08-18`
 - Supersedes: None
 
+## 线上仍显示 `生成超过 3 分钟，请重试`，且 APIMart 默认请求先于新 deadline 终止
+
+- Module: `server/services/generationDeadline.js`, `server/providers/apimartProvider.js`, `generationLifecycle.js`, `server/scripts/verifyGenerationState.js`, `server/scripts/verifyProviderContracts.js`, `server/scripts/verifyGenerationUi.js`, `server/scripts/verifySkuImageUi.js`
+- Trigger: 图片生成进入 `timeout` 失败分类，或未配置 `APIMART_TIMEOUT_MS` 的 APIMart 提交请求持续等待。
+- Error signature: 页面仍显示 `生成超过 3 分钟，请重试`；服务端未接单槽位 deadline 为 300000 毫秒，APIMart 默认请求超时也为 300000 毫秒，均短于要求的 360000 毫秒。
+- Misleading wrapper: 固定的三分钟 UI 文案与服务端五分钟 deadline 不一致；若只把提示改成六分钟，Provider 仍可能在第五分钟抢先超时。
+- Root cause: 生成 deadline、APIMart 默认请求超时和前端安全提示分别硬编码，之前只调整了服务端 deadline，没有同步其余消费者，导致线上行为和文案发生漂移。
+- Fix: 将未接单生成 deadline 与 APIMart 默认请求超时统一为 360000 毫秒，并把所有 `timeout` 用户提示统一为 `生成超过 6 分钟，请重试`；已接单任务继续保留原任务 ID 并使用三十分钟恢复窗口。
+- Regression test: `server/scripts/verifyGenerationState.js` 证明 359999/360000 毫秒边界和服务端提示；`server/scripts/verifyProviderContracts.js` 通过真实 Provider 配置路径证明默认请求信号为 360000 毫秒；生成 UI 与 SKU UI 验证器证明终态提示统一且不泄漏原始错误。上述断言在修改前失败、修改后通过。
+- Verification: `npm.cmd run verify:generation-state`; `npm.cmd run verify:generation-ui`; `npm.cmd run verify:sku-image-ui`; `npm.cmd run verify:providers`; `npm.cmd run verify:async-generation`; `npm.cmd run encoding:check`; `git diff --check`
+- Evidence: Observed working-tree RED/GREEN evidence on `2026-08-27`.
+- Confirmed: `2026-08-27`
+- Supersedes: `生成超过 3 分钟，请重试`
+
 ## `verify:postgres` requires retired SQLite migration artifacts
 
 - Module: `server/scripts/verifyPostgresStorage.js`, `server/scripts/verifyHttpApi.js`
