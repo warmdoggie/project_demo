@@ -3,6 +3,7 @@ const path = require("path");
 const vm = require("vm");
 const {
   captureSuiteRevisionTargets,
+  suiteRevisionSelectionState,
   captureWorkspaceOperation,
   createSingleWorkspaceState,
   resetSuiteResultsView,
@@ -461,6 +462,62 @@ async function verifySuiteRevisionRefreshCannotBreakAcceptedSubmission() {
     "The accepted revision result must still update the originally submitted artboard");
 }
 
+async function verifyRejectedSuiteRevisionRestoresSubmittedArtboard() {
+  const revisionPrompt = { value: "Keep the product faithful" };
+  const button = {
+    disabled: false,
+    textContent: "",
+    addEventListener(_type, handler) { this.click = handler; }
+  };
+  const artboard = {
+    dataset: {
+      versionId: "version_1",
+      slotStatus: "succeeded",
+      slotLabel: "Generation complete"
+    }
+  };
+  let feedback = "";
+  const source = app.slice(
+    app.indexOf("document.querySelector(suiteUi.applyRevision).addEventListener"),
+    app.indexOf("function setSingleFeedback")
+  );
+  const context = {
+    activeGenerationReadOnly: false,
+    apiRequest: async () => { throw new Error("You do not have permission for this action"); },
+    captureSuiteRevisionTargets,
+    captureSuiteOperation: () => ({ taskId: "task_1", openToken: 1 }),
+    document: {
+      querySelector: (selector) => selector === "#apply" ? button : revisionPrompt
+    },
+    GenerationLifecycle: lifecycle,
+    selectedSuiteImages: new Set([artboard]),
+    setSuiteFeedback: (message) => { feedback = message; },
+    suiteOperationIsCurrent: () => true,
+    suiteUi: { applyRevision: "#apply", revisionPrompt: "#prompt" }
+  };
+  vm.runInNewContext(source, context, { filename: "suite-revision-handler.rejection.js" });
+
+  await button.click();
+
+  expect(artboard.dataset.slotStatus === "succeeded" && artboard.dataset.slotLabel === "Generation complete",
+    "A revision rejected before acceptance must restore the selected artboard's prior projection");
+  expect(feedback.includes("You do not have permission for this action"),
+    "A rejected suite revision still exposes its actionable error");
+}
+
+function verifySuiteRevisionSelectionReasons() {
+  expect(typeof suiteRevisionSelectionState === "function",
+    "Suite revision selection exposes one tested availability decision");
+  expect(suiteRevisionSelectionState({ readOnly: false, slotStatus: "succeeded", fidelityAccepted: true }).disabled === false,
+    "An accepted generated image owned by the current user is selectable");
+  expect(suiteRevisionSelectionState({ readOnly: true, slotStatus: "succeeded", fidelityAccepted: true }).title === "该任务为只读，只有创建者可以修改",
+    "A foreign task explains its ownership restriction");
+  expect(suiteRevisionSelectionState({ readOnly: false, slotStatus: "running", fidelityAccepted: true }).title === "图片生成完成后才能修改",
+    "An unfinished image explains its generation restriction");
+  expect(suiteRevisionSelectionState({ readOnly: false, slotStatus: "succeeded", fidelityAccepted: false }).title === "产品保真通过后才能修改",
+    "A rejected fidelity result explains its verification restriction");
+}
+
 function verifyCancelledTerminalClearsStaleSingleUi() {
   const elements = new Map();
   const elementFor = (selector) => {
@@ -598,7 +655,6 @@ expect(app.includes("GenerationLifecycle.pollPromptSuiteTask"), "Prompt suite ca
 expect(app.includes("verificationStatus: entry.verificationStatus"), "Prompt suite canvas should retain projected fidelity state");
 expect(app.includes("fidelity-review-action"), "Manual review slots expose a review action");
 expect(app.includes("fidelity-retry-action"), "Failed fidelity slots should expose a targeted regeneration action");
-expect(app.includes('selector.disabled = readOnly || slot.status !== "succeeded" || !fidelityAccepted'), "Only writable, policy-accepted succeeded slots should become selectable candidates");
 expect(app.includes("async function reuseLibraryAssets"), "Generation should convert library selections to task assets");
 expect(app.includes("/assets/from-reference-library"), "Generation should reuse library files without uploading them again");
 expect(!app.includes("suiteOpenToken"), "Suite polling should not retain the legacy global token");
@@ -730,8 +786,10 @@ expect(app.includes("所选参考素材已被删除，请重新选择后再试")
   await verifyAbortedTaskOpenCannotApply();
   verifyFailedPromptSlotWithoutImageCanRetryInPlace();
   await verifySuiteRevisionRefreshCannotBreakAcceptedSubmission();
+  await verifyRejectedSuiteRevisionRestoresSubmittedArtboard();
+  verifySuiteRevisionSelectionReasons();
   verifySuiteResultResetClearsRealProjectionState();
-  console.log(JSON.stringify({ ok: true, cases: 121 }, null, 2));
+  console.log(JSON.stringify({ ok: true, cases: 127 }, null, 2));
 })().catch((error) => {
   console.error(error);
   process.exit(1);

@@ -136,7 +136,7 @@
     "verify:identity-creative-claim-gate": "node server/scripts/verifyIdentityCreativeClaimGate.js",
     "verify:identity-creative-temp-cleanup": "node server/scripts/verifyIdentityCreativeTempCleanup.js",
     "verify:revision-deadline": "node server/scripts/verifyRevisionDeadline.js",
-    "verify:revision-batches": "node server/scripts/verifyRevisionBatches.js",
+    "verify:revision-batches": "node server/scripts/verifyRevisionBatches.js && node server/scripts/verifyRevisionBatchRoute.js",
     "verify:generation-ui": "node server/scripts/verifyGenerationUi.js",
     "verify:image-model-selection-ui": "node server/scripts/verifyImageModelSelectionUi.js",
     "verify:history-pagination": "node server/scripts/verifyHistoryPagination.js",

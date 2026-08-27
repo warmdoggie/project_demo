@@ -30,6 +30,9 @@ async function createRevisionBatch(input = {}, actorInput) {
   const targetScopes = uniqueStrings(input.targetScopes);
   const task = db.tasks.find((candidate) => candidate.id === versions[0].taskId);
   const isPrecision = task?.workflowType === "precision";
+  if (isPrecision && !["admin", "designer"].includes(actor.role)) {
+    throw createHttpError(403, "FORBIDDEN", "Strict precision editing requires a designer or administrator role");
+  }
   const selectedReferenceAssets = uniqueStrings(input.referenceAssetIds)
     .map((id) => db.assets.find((asset) => asset.id === id && asset.taskId === versions[0].taskId))
     .filter(Boolean);

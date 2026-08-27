@@ -10,6 +10,16 @@ function expect(condition, message) {
   if (!condition) throw new Error(message);
 }
 
+async function expectCode(operation, code, message) {
+  try {
+    await operation();
+  } catch (error) {
+    expect(error.code === code, `${message}: expected ${code}, received ${error.code || error.message}`);
+    return;
+  }
+  throw new Error(`${message}: expected ${code}`);
+}
+
 async function waitForJobs(generationService, jobIds, actor, timeoutMs = 5000) {
   const started = Date.now();
   while (Date.now() - started < timeoutMs) {
@@ -157,7 +167,50 @@ async function main() {
   expect(forgedPrecisionBatch.jobs[0].modelConfig.model === "wan2.7-image",
     "Precision revision callers cannot replace the verified deployment exact-edit model");
 
-  console.log(JSON.stringify({ ok: true, cases: 20 }, null, 2));
+  const operator = { id: "operator-1", role: "operator" };
+  const operatorTask = await taskService.createTask({
+    title: "Operator suite revision", workflowType: "suite", imageTypes: ["main"],
+    clientSubmissionId: "11111111-1111-4111-8111-111111111111"
+  }, operator);
+  const operatorJob = await generationService.createGenerationJob(operatorTask.id, {
+    requestedCount: 1,
+    imageType: "main",
+    prompt: { userPrompt: "Create an operator-owned suite image" },
+    modelConfig: { provider: "apimart", model: "gemini-3-pro-image-preview-official" },
+    idempotencyKey: "operator-suite-revision:generation"
+  }, operator);
+  generationRunner.enqueueGenerationJob(operatorJob.job.id);
+  const [operatorOriginal] = await waitForJobs(generationService, [operatorJob.job.id], operator);
+  const operatorBatch = await revisionBatchService.createRevisionBatch({
+    versionIds: [operatorOriginal.versions[0].id],
+    instruction: "Reduce only the product size"
+  }, operator);
+  expect(operatorBatch.jobs[0].createdBy === operator.id,
+    "An operator can revise an image in an owned ordinary suite workspace");
+
+  const operatorPrecisionTask = await taskService.createTask({
+    title: "Operator precision boundary", workflowType: "precision", imageTypes: ["main"]
+  }, operator);
+  const operatorPrecisionItem = await precisionWorkflowService.createPrecisionItem(operatorPrecisionTask.id, {
+    title: "Operator strict edit", imageType: "main", outputSize: "1500x1500",
+    productionGoal: "Edit only the selected region", operationType: "object_replacement"
+  }, operator);
+  const operatorPrecisionSource = await assetService.createAsset(operatorPrecisionTask.id, {
+    type: "source_image", fileName: "operator-source.png", url: "/uploads/operator-source.png",
+    metadata: { precisionItemId: operatorPrecisionItem.id }
+  }, { actor: operator });
+  const operatorPrecisionVersion = await precisionWorkflowService.registerSourceVersion(operatorPrecisionItem.id, {
+    assetId: operatorPrecisionSource.id, title: "Operator Source V1"
+  }, operator);
+  await expectCode(() => revisionBatchService.createRevisionBatch({
+    versionIds: [operatorPrecisionVersion.id],
+    instruction: "Edit only the selected region",
+    lockedElements: ["background", "layout"],
+    allowedChanges: ["selected region"],
+    editRegion: { x: 0.2, y: 0.2, width: 0.3, height: 0.3 }
+  }, operator), "FORBIDDEN", "Operator access must not broaden into strict precision editing");
+
+  console.log(JSON.stringify({ ok: true, cases: 22 }, null, 2));
 }
 
 main().catch((error) => {

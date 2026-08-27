@@ -6,7 +6,7 @@ const { sendSuccess } = require("../utils/response");
 
 const router = express.Router();
 
-router.post("/", requireRole(["admin", "designer"]), async (req, res, next) => {
+router.post("/", requireRole(["admin", "operator", "designer"]), async (req, res, next) => {
   try {
     const result = await revisionBatchService.createRevisionBatch(req.body, req.currentUser);
     result.jobs.forEach((job) => generationRunner.enqueueGenerationJob(job.id));

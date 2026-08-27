@@ -317,6 +317,13 @@ function captureSuiteRevisionTargets(artboards = []) {
     .filter((target) => target.originalVersionId);
 }
 
+function suiteRevisionSelectionState({ readOnly = false, slotStatus = "", fidelityAccepted = false } = {}) {
+  if (readOnly) return { disabled: true, title: "该任务为只读，只有创建者可以修改" };
+  if (slotStatus !== "succeeded") return { disabled: true, title: "图片生成完成后才能修改" };
+  if (!fidelityAccepted) return { disabled: true, title: "产品保真通过后才能修改" };
+  return { disabled: false, title: "选择此图" };
+}
+
 function workspaceOperationOwnsProjection(operation, identity = {}) {
   return Boolean(operation)
     && operation.taskId === (identity.taskId || null)
@@ -574,6 +581,7 @@ if (typeof module !== "undefined" && module.exports) {
     createGenerationWorkspaceRuntime,
     detachGenerationWorkspaceRuntime,
     captureSuiteRevisionTargets,
+    suiteRevisionSelectionState,
     captureWorkspaceOperation,
     captureProductCardSelection,
     createCapturedProductCardReviewHandler,
@@ -3544,7 +3552,7 @@ function renderSuiteJob(detail) {
     const selector = artboard.querySelector(".slot-select");
     if (selector) {
       selector.disabled = true;
-      selector.title = "产品保真通过后才能选择";
+      selector.title = readOnly ? "该任务为只读，只有创建者可以修改" : "图片生成完成后才能修改";
     }
     const version = GenerationLifecycle.versionForSlot(detail.versions || [], slot);
     const asset = version ? assetsById.get(version.assetId) : null;
@@ -3579,8 +3587,9 @@ function renderSuiteJob(detail) {
     if (!asset || !version) return;
     const fidelityAccepted = GenerationLifecycle.fidelityAcceptedForVersion(version, detail.fidelityVerificationEnabled);
     if (selector) {
-      selector.disabled = readOnly || slot.status !== "succeeded" || !fidelityAccepted;
-      selector.title = selector.disabled ? "产品保真通过后才能选择" : "选择此图";
+      const selection = suiteRevisionSelectionState({ readOnly, slotStatus: slot.status, fidelityAccepted });
+      selector.disabled = selection.disabled;
+      selector.title = selection.title;
     }
     const url = imageUrlFromAsset(asset);
     artboard.dataset.versionId = version.id;
@@ -5185,12 +5194,19 @@ document.querySelector(suiteUi.applyRevision).addEventListener("click", async ()
   }
   button.disabled = true;
   button.textContent = "正在分别生成新版本";
+  const previousProjections = targets.map(({ artboard }) => ({
+    artboard,
+    slotStatus: artboard.dataset.slotStatus,
+    slotLabel: artboard.dataset.slotLabel
+  }));
+  let submissionAccepted = false;
   targets.forEach(({ artboard }) => { artboard.dataset.slotStatus = "running"; artboard.dataset.slotLabel = "正在生成新版本"; });
   try {
     const result = await apiRequest("/api/revision-batches", {
       method: "POST",
       body: { versionIds: targets.map((target) => target.originalVersionId), instruction: revision, targetScopes: ["local_effect"] }
     });
+    submissionAccepted = true;
     const settled = await Promise.allSettled(result.items.map(async (item) => {
       const artboard = targets.find((target) => target.originalVersionId === item.originalVersionId)?.artboard;
       let detail;
@@ -5239,6 +5255,12 @@ document.querySelector(suiteUi.applyRevision).addEventListener("click", async ()
     setSuiteFeedback(summary.message);
   } catch (error) {
     if (!suiteOperationIsCurrent(operation)) return;
+    if (!submissionAccepted) {
+      previousProjections.forEach(({ artboard, slotStatus, slotLabel }) => {
+        artboard.dataset.slotStatus = slotStatus;
+        artboard.dataset.slotLabel = slotLabel;
+      });
+    }
     setSuiteFeedback(`修改失败：${error.message}`);
   } finally {
     if (!suiteOperationIsCurrent(operation)) return;

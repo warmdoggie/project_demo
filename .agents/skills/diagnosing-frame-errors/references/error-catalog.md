@@ -376,6 +376,20 @@ Search by the visible message first, then by module, workflow, status code, or s
 - Confirmed: `2026-08-17`
 - Supersedes: None
 
+## Operator 修改自己创建的套图时返回 `FORBIDDEN`，画板一直显示“正在生成新版本”
+
+- Module: `server/routes/revisionBatches.js`, `server/services/revisionBatchService.js`, `app.js`
+- Trigger: An active `operator` opens a suite task owned by the same user, selects one succeeded fidelity-accepted image, and submits a local revision through `/api/revision-batches`.
+- Error signature: HTTP 403 `FORBIDDEN`; the selected artboard can remain locally projected as `running` with label `正在生成新版本` although the backend did not accept a revision Job.
+- Misleading wrapper: The stale running projection suggests generation is active after the submission was rejected before any Job existed.
+- Root cause: Suite task and generation routes allowed `operator`, but the revision-batch route allowed only `admin` and `designer`; the UI optimistically changed artboard state before POST and did not restore the prior projection on a pre-acceptance failure.
+- Fix: Allow `operator` at the general revision-batch route, retain designer/admin-only enforcement for strict precision revisions in the service, and restore each selected artboard's prior status and label only when submission fails before backend acceptance. Keep accepted submissions and their later failures truthful.
+- Regression test: `server/scripts/verifyRevisionBatchRoute.js` proves an operator can revise an owned suite; `server/scripts/verifyRevisionBatches.js` proves operator strict precision remains forbidden; `server/scripts/verifyGenerationUi.js` proves a rejected POST restores the prior artboard projection and exposes accurate selection-disable reasons. These assertions failed before the repair and passed afterward.
+- Verification: `npm.cmd run verify:revision-batches`; `npm.cmd run verify:generation-ui`; `npm.cmd run verify:workspace-isolation`; `npm.cmd run verify:prompt-optimization-ui`; `npm.cmd run encoding:check`; `npm.cmd run verify:http`; `npm.cmd run verify:precision-http`; `npm.cmd run verify:production-security`
+- Evidence: Production error events showed four `/api/revision-batches` `FORBIDDEN` responses for active operator `user_1786332122653_26bb7444df8d`, while the affected tasks had the same owner; observed working-tree RED/GREEN verifier evidence on `2026-08-27`.
+- Confirmed: `2026-08-27`
+- Supersedes: None
+
 **Workspace metrics**
 
 ## Older or previous-identity adoption metrics overwrite the current workspace
