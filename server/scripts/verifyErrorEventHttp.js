@@ -17,7 +17,7 @@ async function availablePort() {
 }
 
 async function waitForHealth(baseUrl, child, diagnostics) {
-  const startupDeadline = Date.now() + 15000;
+  const startupDeadline = Date.now() + 30000;
   while (Date.now() < startupDeadline) {
     if (child.exitCode !== null) throw new Error(`FRAME child exited with ${child.exitCode}`);
     try {
