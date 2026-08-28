@@ -377,6 +377,20 @@ Search by the visible message first, then by module, workflow, status code, or s
 - Confirmed: `2026-08-25`
 - Supersedes: None
 
+## FRAME 与 PostgreSQL 持续高 CPU，任务切换和工作区加载明显变慢
+
+- Module: `server/repositories/postgresRepository.js`, `server/repositories/storageRepository.js`, `server/services/errorEventService.js`, `server/scripts/verifyErrorEventRepository.js`, `server/scripts/verifyPostgresStorage.js`
+- Trigger: Open or poll ordinary FRAME task/workspace APIs after the retained PostgreSQL `errorEvents` archive has grown to thousands of rows.
+- Error signature: `frame-app` and `frame-postgres` remain near one CPU core while concurrent PostgreSQL sessions repeatedly execute `SELECT collection, data FROM records WHERE collection = ANY($1::text[])`; task switching and workspace activation become visibly slow even though container health remains green.
+- Misleading wrapper: Workspace activation failures and slow Prompt preparation suggest a task-switching or Provider problem, but the dominant cost occurs before Provider work while ordinary repository snapshots fetch and parse unrelated diagnostic history.
+- Root cause: PostgreSQL `readDatabaseWithClient()` selected every collection declared by `emptyDatabase`, including the append-only `errorEvents` archive. Every ordinary read and generic mutation therefore transferred and parsed the complete diagnostic archive even though production error-event reads already use the dedicated filtered `listErrorEventRecords()` path.
+- Fix: Exclude `errorEvents` from ordinary PostgreSQL snapshots and generic incremental mutations while retaining full-replacement locking and the dedicated append/list/prune repository boundary. Normal task mutations no longer read, delete, or rewrite diagnostic rows.
+- Regression test: `server/scripts/verifyErrorEventRepository.js` records a real PostgreSQL error event and proves an ordinary snapshot returns an empty diagnostic projection; `server/scripts/verifyPostgresStorage.js` writes the diagnostic through the dedicated repository path and proves a later task update preserves its data and row timestamp. The ordinary-snapshot assertion failed before the repair and passed afterward.
+- Verification: `node server/scripts/verifyErrorEventRepository.js`; `npm.cmd run verify:error-events`; `npm.cmd run verify:postgres`; `npm.cmd run verify:workspace-coordinator`; `npm.cmd run verify:multi-task-workspace-ui`; `npm.cmd run verify` with the production-only identity toggle disabled for the offline mock-provider suite; `git diff --check`
+- Evidence: Production read-only evidence showed `frame-app` at 87.25% CPU and `frame-postgres` at 83.62%, three concurrent bulk snapshot queries taking up to 1.647 seconds, and 17,135 retained `errorEvents` rows totaling 25,081,707 JSON bytes; observed working-tree RED/GREEN verifier evidence on `2026-08-28`.
+- Confirmed: `2026-08-28`
+- Supersedes: None
+
 ## APIMart suite failure resubmits itself and a broken image appears successful
 
 - Module: `server/providers/apimartProvider.js`, `server/providers/openaiCompatibleProvider.js`, `server/services/generationRunner.js`, generation slot storage

@@ -49,9 +49,9 @@ async function main() {
     };
     await storageRepository.updateDatabase((db) => ({
       ...db,
-      tasks: [roundTripTask],
-      errorEvents: [stableErrorEvent]
+      tasks: [roundTripTask]
     }));
+    await storageRepository.appendErrorEventRecord(stableErrorEvent, { maxEvents: 20000 });
     const persisted = await storageRepository.readDatabase();
     assert.deepStrictEqual(persisted.tasks, [roundTripTask], "PostgreSQL repository should round-trip current records");
 

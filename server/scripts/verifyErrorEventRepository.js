@@ -26,6 +26,8 @@ async function main() {
     assert.equal(after.rows[0].version, before.rows[0].version,
       "standalone error persistence must not rewrite unrelated PostgreSQL records");
     assert.equal((await listErrorEvents({ taskId: "task_error" })).length, 1);
+    assert.deepEqual((await storage.readDatabase()).errorEvents, [],
+      "ordinary PostgreSQL snapshots must not load the diagnostic error archive");
 
     let releaseUnrelatedMutation;
     let markUnrelatedMutationStarted;

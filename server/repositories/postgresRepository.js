@@ -4,6 +4,7 @@ const { emptyDatabase } = require("./jsonRepository");
 const { ensureCommerceSchema } = require("./commerceSchema");
 
 const collections = Object.keys(emptyDatabase);
+const snapshotCollections = collections.filter((collection) => collection !== "errorEvents");
 const MUTATION_LOCK_KEYS = [1179795789, 1447119954];
 const ERROR_EVENT_LOCK_KEYS = [1163023446, 1702260581];
 let pool;
@@ -74,7 +75,7 @@ async function readDatabaseWithClient(client) {
   const normalized = normalizeDatabase();
   const result = await client.query(
     "SELECT collection, data FROM records WHERE collection = ANY($1::text[])",
-    [collections]
+    [snapshotCollections]
   );
   for (const row of result.rows) {
     if (Array.isArray(normalized[row.collection])) normalized[row.collection].push(row.data);
@@ -203,7 +204,7 @@ async function updateDatabase(updater) {
     const before = structuredClone(current);
     const normalized = normalizeDatabase(await updater(current));
     const now = new Date().toISOString();
-    for (const collection of collections) {
+    for (const collection of snapshotCollections) {
       const previousById = new Map(before[collection].map((record) => [recordId(record), record]).filter(([id]) => id));
       const nextById = new Map(normalized[collection].map((record) => [recordId(record), record]).filter(([id]) => id));
       const removedIds = [...previousById.keys()].filter((id) => !nextById.has(id));
