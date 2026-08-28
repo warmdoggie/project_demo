@@ -333,13 +333,15 @@ verify_running_release() {
 refresh_and_verify_mihomo_route() {
   [[ "$MIHOMO_ROUTE_ACTIVE" == "true" ]] || return 0
   systemctl restart mihomo.service || return 1
-  local attempt
+  local attempt route_ready="false"
   local -a tun_links=()
   for (( attempt = 1; attempt <= HEALTH_ATTEMPTS; attempt += 1 )); do
     if systemctl is-active --quiet mihomo.service; then
       tun_links=()
       mapfile -t tun_links < <(ip -o link show type tun 2>/dev/null) || return 1
-      if [[ "${#tun_links[@]}" -eq 1 ]]; then
+      if [[ "${#tun_links[@]}" -eq 1 ]] \
+        && curl --silent --show-error --output /dev/null --max-time 10 --noproxy '*' --ipv4 https://api.apimart.ai/; then
+        route_ready="true"
         break
       fi
     fi
@@ -347,7 +349,7 @@ refresh_and_verify_mihomo_route() {
   done
   systemctl is-active --quiet mihomo.service || return 1
   [[ "${#tun_links[@]}" -eq 1 ]] || return 1
-  curl --silent --show-error --output /dev/null --max-time 10 --noproxy '*' --ipv4 https://api.apimart.ai/ || return 1
+  [[ "$route_ready" == "true" ]] || return 1
   docker exec frame-app node -e 'const tls=require("tls");const socket=tls.connect({host:"api.apimart.ai",port:443,servername:"api.apimart.ai",family:4,rejectUnauthorized:true},()=>{socket.end();process.exit(0)});socket.setTimeout(10000,()=>socket.destroy(new Error("timeout")));socket.on("error",()=>process.exit(1));' || return 1
 }
 
@@ -383,6 +385,9 @@ fail_preparation() {
 record_release() {
   local new_sha="$1"
   local old_sha="$2"
+  if [[ "$old_sha" == "$new_sha" ]]; then
+    old_sha=""
+  fi
   STATE_TEMP="$(mktemp "$RELEASES_DIR/.state.XXXXXX.tmp")" || return 1
   TEMP_FILES+=("$STATE_TEMP")
   printf '%s\n%s\n' "$new_sha" "$old_sha" > "$STATE_TEMP" || return 1

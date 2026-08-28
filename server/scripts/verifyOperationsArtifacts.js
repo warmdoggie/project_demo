@@ -1598,6 +1598,7 @@ FAIL_LOOPBACK=${options.failLoopback ? "true" : "false"}
 MIHOMO_ACTIVE=${options.mihomoActive ? "true" : "false"}
 MIHOMO_INSPECTION_FAIL=${options.mihomoInspectionFails ? "true" : "false"}
 TUN_READY_AFTER=${options.tunReadyAfter || 1}
+MIHOMO_TLS_READY_AFTER=${options.mihomoTlsReadyAfter || 1}
 FAIL_MIHOMO_TLS=${options.failMihomoTls || "none"}
 STATE_FAIL=${options.stateFail ? "true" : "false"}
 STATE_OWNERSHIP=${options.stateOwnership || "root:root"}
@@ -1646,6 +1647,8 @@ docker() {
 curl() {
   printf 'curl:%s\\n' "$*" >> "$EVENT_FILE"
   if [[ "$*" == *"https://api.apimart.ai/"* ]]; then
+    mihomo_tls_calls="$(grep -c '^curl:.*https://api.apimart.ai/' "$EVENT_FILE")"
+    if (( mihomo_tls_calls < MIHOMO_TLS_READY_AFTER )); then return 1; fi
     if [[ "$FAIL_MIHOMO_TLS" == all || ( "$FAIL_MIHOMO_TLS" == new && "$RUNNING_SHA" == "$EXPECTED_SHA" ) ]]; then return 1; fi
     return 0
   fi
@@ -1804,6 +1807,16 @@ function verifyReleaseRuntime(temporaryRoot) {
     `An authorized release must wait for Mihomo TUN creation instead of failing on the first active-service sample: ${delayedTun.result.stderr}`);
   assert((delayedTun.events.match(/ip:-o link show type tun/g) || []).length >= 2,
     "TUN readiness must be polled after Mihomo reports active");
+
+  const delayedTls = scenario("mihomo-delayed-tls", {
+    mihomoActive: true,
+    mihomoTlsReadyAfter: 2,
+    args: ["--confirm-mihomo-route-refresh", "v1.2.3"]
+  });
+  assert.equal(delayedTls.result.status, 0,
+    `An authorized release must wait for Mihomo DNS/TLS readiness instead of failing after TUN creation: ${delayedTls.result.stderr}`);
+  assert((delayedTls.events.match(/curl:.*https:\/\/api\.apimart\.ai\//g) || []).length >= 2,
+    "Host APIMart TLS readiness must be polled after the TUN appears");
 
   const failedRoute = scenario("mihomo-route-tls-failure", {
     mihomoActive: true,
@@ -2091,6 +2104,11 @@ function verifyReleaseRuntime(temporaryRoot) {
   assert.equal(fs.readFileSync(path.join(rollback.releasesDir, "state"), "utf8"), `${NEW_SHA}\n${OLD_SHA}\n`, "Successful rollback must atomically publish the rollback and prior SHAs");
   assert.match(rollback.events, /docker:image inspect/, "Rollback must inspect the local image");
   assert.doesNotMatch(rollback.events, /git:|docker:build|backup/, "Rollback must not fetch, checkout, build, or back up");
+
+  const sameShaRollback = scenario("rollback-current-sha", { args: ["--rollback", OLD_SHA] });
+  assert.equal(sameShaRollback.result.status, 0, `Rollback to the recorded current SHA must remain idempotent: ${sameShaRollback.result.stderr}`);
+  assert.equal(fs.readFileSync(path.join(sameShaRollback.releasesDir, "state"), "utf8"), `${OLD_SHA}\n\n`,
+    "Rollback to the current SHA must not publish a duplicate previous SHA");
 
   const rollbackStateFailure = scenario("rollback-state-failure", { stateFail: true, args: ["--rollback", NEW_SHA] });
   assert.notEqual(rollbackStateFailure.result.status, 0, "Rollback state publication failure must remain an error");
