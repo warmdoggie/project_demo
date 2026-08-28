@@ -88,6 +88,20 @@ Search by the visible message first, then by module, workflow, status code, or s
 - Confirmed: `2026-08-28`
 - Supersedes: `VALIDATION_ERROR: core_selling_point.objective must use Simplified Chinese` with a registered product name
 
+## `VALIDATION_ERROR: Review Prompt contains ambiguous repeated English ad copy` when copy equals a repeated product fact
+
+- Module: `server/services/promptExecutionPackage.js`, `server/scripts/verifyPromptCompiler.js`
+- Trigger: Start single-image or suite generation when the selected English ad copy is also a legitimate repeated product value, such as the SKU/color label `Coral` appearing in product name, SKU, verified facts, and sales direction.
+- Error signature: Generation fails deterministically with HTTP `400`, code `VALIDATION_ERROR`, and message `Review Prompt contains ambiguous repeated English ad copy` before any image Provider request.
+- Misleading wrapper: Repeated occurrences look like duplicated advertising copy, but they are source-qualified product facts that must remain available to the image model.
+- Root cause: Runtime assembly counted every literal substring equal to `englishAdCopy` across the complete Review Prompt and treated any count above one as duplicate ad-copy placement, without distinguishing product-fact lines from dedicated advertising-copy lines.
+- Fix: Detect ambiguity only when the complete selected copy is repeated as standalone copy text or under a dedicated advertising-copy label; retain the existing instruction path when the same literal occurs in product facts, without appending another literal copy.
+- Regression test: `server/scripts/verifyPromptCompiler.js` reproduces four legitimate `Coral` product-fact occurrences and requires generation assembly to preserve them without error or another literal, while the existing two-standalone-copy case remains rejected with the exact dedicated occurrence count.
+- Verification: `node server/scripts/verifyPromptCompiler.js`; `node server/scripts/verifyPromptSuiteGeneration.js`; `node server/scripts/verifyPromptOptimization.js`; `node server/scripts/verifyHttpApi.js`; `npm.cmd run encoding:check`; `git diff --check`
+- Evidence: Local persisted Plan `prompt_plan_1787879815024_f91ca709b4cb` contained 13 legitimate `Coral` occurrences for `suite_slot_02`; focused RED reproduced `details.occurrences: 4`, GREEN passed after source-qualified counting, and all listed verifiers passed on `2026-08-28`.
+- Confirmed: `2026-08-28`
+- Supersedes: None
+
 ## `VALIDATION_ERROR: core_selling_point.objective must use Simplified Chinese` with a registered product name
 
 - Module: `server/services/promptReviewLocalization.js`, `server/agents/creativeIrValidator.js`, `server/scripts/verifyPromptAgentProvider.js`

@@ -706,6 +706,15 @@ async function main() {
   }
   expect(duplicateCopyError?.code === "VALIDATION_ERROR", "Runtime assembly rejects ambiguous repeated English copy without deleting source text");
   expect(duplicateCopyError?.details?.occurrences === 2, "Repeated-copy validation reports the exact ambiguity");
+  const repeatedProductFactPrompt = [
+    "Product name: Coral",
+    "SKU label: Coral",
+    "Verified product fact: SKU 03 | Coral",
+    "Sales objective: show the Coral color"
+  ].join("\n");
+  const repeatedProductFactRuntime = appendEnglishAdCopyInstruction(repeatedProductFactPrompt, "Coral");
+  expect(count(repeatedProductFactRuntime, "Coral") === 4,
+    "Repeated product-fact occurrences equal to the selected copy do not become ambiguous repeated ad copy");
   expect(preservedCopyPrompt.includes("正文中已存在与英文广告文案相同的原文；无需再次添加"), "Runtime instruction refers to an existing matching original without relabeling its fact source");
   expect(!preservedCopyPrompt.includes("审核释义"), "Runtime instruction never reads review-only Chinese meaning metadata");
   const first = compilePromptItem(base);

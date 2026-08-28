@@ -54,14 +54,23 @@ function appendEnglishAdCopyInstruction(renderedPromptText, englishAdCopy) {
   const copy = String(englishAdCopy || "").trim();
   const prompt = String(renderedPromptText || "");
   if (!copy) return prompt;
-  const occurrences = prompt.split(copy).length - 1;
-  if (occurrences > 1) {
+  const dedicatedOccurrences = prompt.split(/\r?\n/).filter((line) => {
+    const trimmed = line.trim();
+    if (trimmed === copy) return true;
+    const separatorIndex = trimmed.search(/[:：=]/u);
+    if (separatorIndex < 0) return false;
+    const label = trimmed.slice(0, separatorIndex);
+    const value = trimmed.slice(separatorIndex + 1).trim();
+    return /(?:headline|callout|tagline|slogan|caption|advertising\s*copy|ad\s*copy|广告标题|广告文案|宣传语|口号)/iu.test(label)
+      && value === copy;
+  }).length;
+  if (dedicatedOccurrences > 1) {
     throw createHttpError(400, "VALIDATION_ERROR", "Review Prompt contains ambiguous repeated English ad copy", {
       field: "englishAdCopy",
-      occurrences
+      occurrences: dedicatedOccurrences
     });
   }
-  return [prompt, englishCopyInstruction(copy, occurrences === 1)].filter(Boolean).join("\n\n");
+  return [prompt, englishCopyInstruction(copy, prompt.includes(copy))].filter(Boolean).join("\n\n");
 }
 
 function englishCopyInstruction(englishAdCopy, copyIsInPrompt = false) {
