@@ -215,6 +215,40 @@ assert.equal(restoredPromptPlanning.activity.approving, true,
   "Reopening during Prompt planning must preserve the pending action");
 assert.equal(restoredPromptPlanning.activity.planning, false);
 
+const identityPlanningStartedAt = new Date(Date.now() - 16 * 60 * 1000).toISOString();
+const restoredExpiredIdentityPlanning = snapshotFromTaskDetail({
+  task: { id: "task_expired_identity_planning", workflowType: "suite" },
+  promptExecutionLeaseMs: 30 * 60 * 1000,
+  identityPlanningLeaseMs: 15 * 60 * 1000,
+  promptOptimization: {
+    plan: {
+      id: "plan_expired_identity_planning", pipelineVersion: "identity_creative_v1", status: "reviewed",
+      creativeRevision: 1, factsSnapshot: { sourceAssetIds: [] }, promptExecutions: [],
+      identityPlanning: { status: "started", creativeRevision: 1, startedAt: identityPlanningStartedAt }
+    },
+    items: []
+  }
+});
+assert.equal(restoredExpiredIdentityPlanning.activity.approving, false,
+  "Identity planning expiry uses the server identity lease instead of a longer generic execution lease");
+
+const longIdentityPlanningStartedAt = new Date(Date.now() - 70 * 60 * 1000).toISOString();
+const restoredLongIdentityPlanning = snapshotFromTaskDetail({
+  task: { id: "task_long_identity_planning", workflowType: "suite" },
+  promptExecutionLeaseMs: 60 * 60 * 1000,
+  identityPlanningLeaseMs: 2 * 60 * 60 * 1000,
+  promptOptimization: {
+    plan: {
+      id: "plan_long_identity_planning", pipelineVersion: "identity_creative_v1", status: "reviewed",
+      creativeRevision: 1, factsSnapshot: { sourceAssetIds: [] }, promptExecutions: [],
+      identityPlanning: { status: "started", creativeRevision: 1, startedAt: longIdentityPlanningStartedAt }
+    },
+    items: []
+  }
+});
+assert.equal(restoredLongIdentityPlanning.activity.approving, true,
+  "Identity planning remains locked for the exact longer server identity lease");
+
 const restoredUnauthorized = snapshotFromTaskDetail({
   task: { id: "task_unauthorized_restore", workflowType: "suite", submissionStatus: "preparing" },
   assets: [{ id: "unauthorized_product", type: "product_standard" }],
@@ -347,4 +381,4 @@ for (const key of ["local-draft:draft_b", "server-task:task_a", "server-task:tas
   assert.equal(store.get(key), null, `Session purge must remove cached suite partition ${key}`);
 }
 
-console.log(JSON.stringify({ ok: true, cases: 37 }, null, 2));
+console.log(JSON.stringify({ ok: true, cases: 39 }, null, 2));

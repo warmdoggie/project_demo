@@ -783,6 +783,186 @@ async function verifyFailedDraftPlanRetriesAnalysisInPlace() {
   assert.equal(workspaceApi.getWorkspaceSnapshot(`server-task:${detail.task.id}`).activity.tone, "success");
 }
 
+async function verifyConfirmedPlanResumeSkipsPlanCreation() {
+  let creationCalls = 0;
+  const requests = [];
+  const harness = createWorkspaceBehaviorHarness({
+    async runPromptOptimizationPlanCreation() {
+      creationCalls += 1;
+      throw new Error("A restored confirmed Plan must not be created again");
+    }
+  });
+  const confirmedPlan = {
+    ...planResultFor("task_confirmed_resume", "Confirmed Resume"),
+    status: "confirmed",
+    promptExecutions: [{
+      id: "prompt_execution_confirmed_resume",
+      kind: "planning",
+      status: "succeeded",
+      stages: []
+    }]
+  };
+  const item = promptItemFor("task_confirmed_resume");
+  const detail = taskDetailFor("task_confirmed_resume", "Confirmed Resume Product", {
+    plan: confirmedPlan,
+    items: [item]
+  });
+  const workspaceApi = harness.mount({
+    request: async (apiPath, options) => {
+      requests.push({ apiPath, options });
+      throw new Error("A restored confirmed Plan must not call a preparation endpoint");
+    }
+  });
+  await workspaceApi.openServerTask(detail, {
+    workspaceRef: { source: "server-task", id: detail.task.id }
+  });
+
+  await workspaceApi.createPromptOptimizationPlan();
+
+  const snapshot = workspaceApi.getWorkspaceSnapshot(`server-task:${detail.task.id}`);
+  assert.equal(creationCalls, 0, "Resuming a confirmed Plan skips task, asset, and Plan creation");
+  assert.deepEqual(requests, [], "Resuming a confirmed Plan does not replay preparation or generation");
+  assert.equal(snapshot.plan.id, confirmedPlan.id);
+  assert.equal(snapshot.items[0].id, item.id);
+  assert.equal(snapshot.stage, "prompts", "The existing confirmed checkpoint returns to its Prompt stage");
+}
+
+async function verifyReviewedPlanResumeRetriesPlanningInPlace() {
+  let creationCalls = 0;
+  const requests = [];
+  const harness = createWorkspaceBehaviorHarness({
+    async runPromptOptimizationPlanCreation() {
+      creationCalls += 1;
+      throw new Error("A restored reviewed Plan must not be created again");
+    }
+  });
+  const reviewedPlan = {
+    ...planResultFor("task_reviewed_resume", "Reviewed Resume"),
+    status: "reviewed",
+    promptExecutions: [{
+      id: "prompt_execution_reviewed_resume",
+      kind: "planning",
+      status: "failed",
+      stages: [{ stage: "creative_planning", status: "failed", errorCode: "VALIDATION_ERROR" }]
+    }]
+  };
+  const plannedItem = promptItemFor("task_reviewed_resume");
+  const detail = taskDetailFor("task_reviewed_resume", "Reviewed Resume Product", { plan: reviewedPlan });
+  const workspaceApi = harness.mount({
+    request: async (apiPath, options) => {
+      requests.push({ apiPath, options });
+      return { plan: { ...reviewedPlan, status: "planned" }, items: [plannedItem] };
+    }
+  });
+  await workspaceApi.openServerTask(detail, {
+    workspaceRef: { source: "server-task", id: detail.task.id }
+  });
+
+  await workspaceApi.createPromptOptimizationPlan();
+
+  const snapshot = workspaceApi.getWorkspaceSnapshot(`server-task:${detail.task.id}`);
+  assert.equal(creationCalls, 0, "Retrying a reviewed checkpoint skips task, asset, and Plan creation");
+  assert.deepEqual(requests.map(({ apiPath }) => apiPath), [
+    `/api/prompt-optimizations/${reviewedPlan.id}/generate`
+  ], "Retrying a reviewed checkpoint resumes only the unfinished planning stage");
+  assert.equal(snapshot.plan.status, "planned");
+  assert.equal(snapshot.items[0].id, plannedItem.id);
+  assert.equal(snapshot.stage, "prompts");
+}
+
+async function verifyActiveReviewedPlanCannotSubmitAgain() {
+  let creationCalls = 0;
+  const requests = [];
+  const harness = createWorkspaceBehaviorHarness({
+    async runPromptOptimizationPlanCreation() {
+      creationCalls += 1;
+      throw new Error("An active restored Plan must not be created again");
+    }
+  });
+  const activePlan = {
+    ...planResultFor("task_active_resume", "Active Resume"),
+    pipelineVersion: "identity_creative_v1",
+    status: "reviewed",
+    creativeRevision: 1,
+    identityPlanning: {
+      token: "identity_planning_active_resume",
+      creativeRevision: 1,
+      status: "started",
+      startedAt: new Date().toISOString()
+    },
+    promptExecutions: []
+  };
+  const detail = taskDetailFor("task_active_resume", "Active Resume Product", { plan: activePlan });
+  const workspaceApi = harness.mount({
+    request: async (apiPath, options) => {
+      requests.push({ apiPath, options });
+      throw new Error("An active restored Plan must not call another endpoint");
+    }
+  });
+  await workspaceApi.openServerTask(detail, {
+    workspaceRef: { source: "server-task", id: detail.task.id }
+  });
+
+  assert.equal(harness.byId("temuCreatePlan").disabled, true,
+    "An active restored planning checkpoint disables the preparation action");
+  await workspaceApi.createPromptOptimizationPlan();
+
+  assert.equal(creationCalls, 0);
+  assert.deepEqual(requests, [], "An active restored planning checkpoint cannot submit twice");
+}
+
+async function verifyExpiredIdentityPlanningClaimResumesThroughDirection() {
+  let creationCalls = 0;
+  const requests = [];
+  const harness = createWorkspaceBehaviorHarness({
+    async runPromptOptimizationPlanCreation() {
+      creationCalls += 1;
+      throw new Error("An expired identity claim must not create another Plan");
+    }
+  });
+  const expiredPlan = {
+    ...planResultFor("task_expired_identity_resume", "Expired Identity Resume"),
+    pipelineVersion: "identity_creative_v1",
+    status: "reviewed",
+    creativeRevision: 1,
+    userDirection: "保留原创意方向",
+    identityPlanning: {
+      token: "identity_planning_expired_resume",
+      creativeRevision: 1,
+      status: "started",
+      startedAt: "2026-08-01T00:00:00.000Z"
+    },
+    promptExecutions: []
+  };
+  const replanned = {
+    ...expiredPlan,
+    creativeRevision: 2,
+    identityPlanning: null
+  };
+  const plannedItem = promptItemFor("task_expired_identity_resume");
+  const detail = taskDetailFor("task_expired_identity_resume", "Expired Identity Resume Product", { plan: expiredPlan });
+  const workspaceApi = harness.mount({
+    request: async (apiPath, options) => {
+      requests.push({ apiPath, options });
+      if (apiPath.endsWith("/direction")) return { plan: replanned, items: [] };
+      return { plan: { ...replanned, status: "planned" }, items: [plannedItem] };
+    }
+  });
+  await workspaceApi.openServerTask(detail, {
+    workspaceRef: { source: "server-task", id: detail.task.id }
+  });
+
+  await workspaceApi.createPromptOptimizationPlan();
+
+  assert.equal(creationCalls, 0);
+  assert.deepEqual(requests.map(({ apiPath, options }) => [apiPath, options.method]), [
+    [`/api/prompt-optimizations/${expiredPlan.id}/direction`, "PATCH"],
+    [`/api/prompt-optimizations/${expiredPlan.id}/generate`, "POST"]
+  ], "An expired identity claim renews its revision before planning resumes");
+  assert.equal(requests[0].options.body.userDirection, expiredPlan.userDirection);
+  assert.equal(workspaceApi.getWorkspaceSnapshot(`server-task:${detail.task.id}`).items[0].id, plannedItem.id);
+}
+
 async function verifyReloadedPreparingTaskCannotCreateDuplicatePlan() {
   let planningCalls = 0;
   const harness = createWorkspaceBehaviorHarness({
@@ -2325,6 +2505,10 @@ async function verifyPromptExecutionLogSeparatesLatestFromHistory() {
     verifyCuratedTemplatePathStaysIsolatedFromFreeformPlanning,
     verifyServerRetryBindsExistingTask,
     verifyFailedDraftPlanRetriesAnalysisInPlace,
+    verifyConfirmedPlanResumeSkipsPlanCreation,
+    verifyReviewedPlanResumeRetriesPlanningInPlace,
+    verifyActiveReviewedPlanCannotSubmitAgain,
+    verifyExpiredIdentityPlanningClaimResumesThroughDirection,
     verifyReloadedPreparingTaskCannotCreateDuplicatePlan,
     verifyUncachedServerTaskLocksFormUntilDetailArrives,
     verifyReloadedCopyMeaningUsesUiOwnedLabel,
@@ -2381,7 +2565,7 @@ async function verifyPromptExecutionLogSeparatesLatestFromHistory() {
   }
   if (failures.length) throw new AggregateError(failures, `${failures.length} prompt workspace behavior cases failed`);
 })()
-  .then(() => console.log(JSON.stringify({ ok: true, cases: 212 }, null, 2)))
+  .then(() => console.log(JSON.stringify({ ok: true, cases: 216 }, null, 2)))
   .catch((error) => {
     console.error(error);
     process.exit(1);

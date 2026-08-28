@@ -250,7 +250,7 @@ if (typeof document !== "undefined") (function definePromptOptimizationWorkspace
           : "修改方向并重新规划（不生图）";
     }
     if (state.readOnly) return;
-    if (createButton) createButton.disabled = Boolean(state.activity.planning);
+    if (createButton) createButton.disabled = Boolean(state.activity.planning || state.activity.approving);
     if (approveButton) {
       approveButton.disabled = Boolean(state.activity.approving);
     }
@@ -1258,15 +1258,62 @@ if (typeof document !== "undefined") (function definePromptOptimizationWorkspace
     if (state.readOnly) return;
     const operation = beginSuiteOperation();
     const initialSnapshot = operationSnapshot(operation);
-    if (initialSnapshot?.activity?.planning) return;
+    if (initialSnapshot?.activity?.planning || initialSnapshot?.activity?.approving) return;
     let taskPromotion = null;
     let captured = null;
     let planningStarted = false;
     try {
-      const failedDraftPlan = operation.workspaceRef.source === "server-task"
-        && initialSnapshot?.plan?.status === "draft"
-        && initialSnapshot.plan.promptExecutions?.some((execution) => execution?.status === "failed");
-      if (failedDraftPlan) {
+      const existingServerPlan = operation.workspaceRef.source === "server-task"
+        ? initialSnapshot?.plan
+        : null;
+      if (existingServerPlan?.status === "reviewed") {
+        updateOperationActivity(operation, {
+          planning: true,
+          message: "正在使用原任务、原方案和原素材继续生成 Prompt…",
+          tone: "working"
+        });
+        planningStarted = true;
+        const resumed = existingServerPlan.pipelineVersion === "identity_creative_v1"
+          && existingServerPlan.identityPlanning?.status === "started"
+          ? await apiRequest(`/api/prompt-optimizations/${existingServerPlan.id}/direction`, {
+            method: "PATCH",
+            body: { userDirection: String(existingServerPlan.userDirection || "") }
+          })
+          : { plan: existingServerPlan };
+        const planned = await apiRequest(`/api/prompt-optimizations/${resumed.plan.id}/generate`, {
+          method: "POST",
+          body: {}
+        });
+        updateSuiteOperation(operation, (snapshot) => ({
+          ...snapshot,
+          plan: planned.plan,
+          items: planned.items,
+          stage: "prompts",
+          activity: {
+            ...(snapshot.activity || {}),
+            planning: false,
+            message: "已从原断点继续生成 Prompt，请逐张确认。",
+            tone: "success"
+          }
+        }));
+        return;
+      }
+      if (existingServerPlan && ["analyzed", "analysis_review", "planned", "confirmed"].includes(existingServerPlan.status)) {
+        updateSuiteOperation(operation, (snapshot) => ({
+          ...snapshot,
+          stage: "prompts",
+          activity: {
+            ...(snapshot.activity || {}),
+            planning: false,
+            message: snapshot.items?.length
+              ? "已恢复原任务的 Prompt 断点。"
+              : "已恢复原任务的分析断点，请继续确认。",
+            tone: "success"
+          }
+        }));
+        return;
+      }
+      if (existingServerPlan?.status === "draft") {
         updateOperationActivity(operation, {
           planning: true,
           message: "正在使用原任务、原方案和原素材重新分析…",

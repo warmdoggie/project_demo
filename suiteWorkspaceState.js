@@ -133,6 +133,20 @@
       && Number.isFinite(startedAt)
       && Date.now() - startedAt < restoredPreparationLeaseMs;
     const abandonedExecution = startedExecution && !activeExecution;
+    const identityPlanning = plan?.pipelineVersion === "identity_creative_v1"
+      && plan.identityPlanning?.status === "started"
+      && Number(plan.identityPlanning.creativeRevision) === (Number(plan.creativeRevision) || 1)
+      ? plan.identityPlanning
+      : null;
+    const identityPlanningStartedAt = Date.parse(identityPlanning?.startedAt || "");
+    const configuredIdentityPlanningLeaseMs = Number(detail.identityPlanningLeaseMs ?? plan?.identityPlanningLeaseMs);
+    const identityPlanningLeaseMs = Number.isFinite(configuredIdentityPlanningLeaseMs) && configuredIdentityPlanningLeaseMs > 0
+      ? configuredIdentityPlanningLeaseMs
+      : defaultRestoredPreparationLeaseMs;
+    const activeIdentityPlanning = identityPlanning
+      && Number.isFinite(identityPlanningStartedAt)
+      && Date.now() - identityPlanningStartedAt < identityPlanningLeaseMs;
+    const abandonedIdentityPlanning = identityPlanning && !activeIdentityPlanning;
     const failedExecution = promptExecutions.find((execution) => execution?.status === "failed");
     const failedStage = failedExecution?.stages?.find((stage) => stage?.status === "failed");
     const planUpdatedAt = Date.parse(plan?.updatedAt || plan?.createdAt || "");
@@ -152,10 +166,17 @@
       activity = startedExecution.kind === "planning"
         ? { ...activity, approving: true, message: "正在规划套图差异并生成 Prompt，请稍等…", tone: "working" }
         : { ...activity, planning: true, message: "正在分析商品与风格，请稍等…", tone: "working" };
+    } else if (activeIdentityPlanning) {
+      activity = { ...activity, approving: true, message: "正在规划套图差异并生成 Prompt，请稍等…", tone: "working" };
     } else if (abandonedExecution) {
       activity = {
         ...activity, planning: false,
         message: "上一次商品与风格分析已中断，可以确认素材后重新提交。", tone: "error"
+      };
+    } else if (abandonedIdentityPlanning) {
+      activity = {
+        ...activity, approving: false,
+        message: "上一次套图 Prompt 规划已中断，可以从原方向继续。", tone: "error"
       };
     } else if (planHandoffPending) {
       activity = {

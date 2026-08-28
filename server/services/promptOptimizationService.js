@@ -45,10 +45,9 @@ const identityCreativeLayoutPlanner = require("../agents/identityCreativeLayoutP
 const { nanoNegativeInstructionTexts } = require("../providers/nanoBananaRequestCompiler");
 const { GPT_IMAGE_MODEL_ID, NANO_BANANA_MODEL_ID, assertSelectableImageModel } = require("../config/imageModelCatalog");
 const { assertCanonicalIdentityPromptItem, compileIdentityExecutionPackage } = require("./canonicalIdentityExecutionPackage");
-const { getPromptExecutionLeaseMs } = require("./promptExecutionLease");
+const { IDENTITY_PLANNING_LEASE_MS, getIdentityPlanningLeaseMs, getPromptExecutionLeaseMs } = require("./promptExecutionLease");
 const { validateConceptSet } = identityCreativePlanner;
 
-const IDENTITY_PLANNING_LEASE_MS = 15 * 60 * 1000;
 let identityPlanningClock = () => new Date();
 
 function text(value) {
@@ -116,14 +115,6 @@ function identityPlanningNow() {
   return normalized;
 }
 
-function getIdentityPlanningLeaseMs(env = process.env) {
-  const configuredTimeoutMs = Number(env.PROMPT_AGENT_TIMEOUT_MS ?? 120000);
-  const plannerTimeoutMs = Number.isFinite(configuredTimeoutMs) && configuredTimeoutMs > 0
-    ? Math.ceil(configuredTimeoutMs)
-    : 120000;
-  return Math.max(IDENTITY_PLANNING_LEASE_MS, plannerTimeoutMs);
-}
-
 function identityPlanningClaimExpired(claim, now = identityPlanningNow()) {
   const startedAtMs = Date.parse(claim?.startedAt || "");
   return !Number.isFinite(startedAtMs)
@@ -152,7 +143,10 @@ function planForRead(plan) {
     ...plan,
     executionLeaseMs: getPromptExecutionLeaseMs(),
     pipelineVersion,
-    ...(pipelineVersion === "identity_creative_v1" ? { creativeRevision: creativeRevisionForRead(plan) } : {})
+    ...(pipelineVersion === "identity_creative_v1" ? {
+      creativeRevision: creativeRevisionForRead(plan),
+      identityPlanningLeaseMs: getIdentityPlanningLeaseMs()
+    } : {})
   };
 }
 

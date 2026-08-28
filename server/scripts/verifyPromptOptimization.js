@@ -571,6 +571,8 @@ async function main() {
     && typeof promptOptimizationService.getIdentityPlanningLeaseMs === "function",
   "Identity planning exposes a bounded server clock seam and lease for deterministic recovery tests");
   const identityPlanningLeaseMs = promptOptimizationService.getIdentityPlanningLeaseMs();
+  expect((await getPromptOptimization(minimalIdentityCreated.plan.id, "designer_1")).plan.identityPlanningLeaseMs === identityPlanningLeaseMs,
+    "Identity Plan reads expose the exact server lease used to classify restored planning claims");
   let identityPlanningNowMs = Date.parse("2030-01-01T00:00:00.000Z");
   promptOptimizationService.setIdentityPlanningClock(() => new Date(identityPlanningNowMs));
   let leaseConceptCalls = 0;

@@ -12,7 +12,7 @@ const { isFidelityVerificationEnabled } = require("../config/fidelityVerificatio
 const { projectTaskWorkspaceSummary } = require("./taskWorkspaceSummary");
 const { stableValue } = require("./promptExecutionPackage");
 const { summarizeSlots } = require("./generationState");
-const { getPromptExecutionLeaseMs } = require("./promptExecutionLease");
+const { getIdentityPlanningLeaseMs, getPromptExecutionLeaseMs } = require("./promptExecutionLease");
 const { createObjectStorage } = require("../storage/objectStorage");
 const defaultGenerationRunner = require("./generationRunner");
 const productImageObjectStorage = createObjectStorage();
@@ -445,8 +445,9 @@ async function getTaskDetail(id, actorInput) {
       .sort((left, right) => Number(left.slotIndex || 0) - Number(right.slotIndex || 0))
     : [];
   const promptExecutionLeaseMs = getPromptExecutionLeaseMs();
+  const identityPlanningLeaseMs = getIdentityPlanningLeaseMs();
   const promptOptimization = promptPlan ? {
-    plan: { ...promptPlan, executionLeaseMs: promptExecutionLeaseMs },
+    plan: { ...promptPlan, executionLeaseMs: promptExecutionLeaseMs, identityPlanningLeaseMs },
     items: promptItems
   } : null;
 
@@ -458,6 +459,7 @@ async function getTaskDetail(id, actorInput) {
     promptSuite: buildPromptSuiteTaskView({ jobs, items: promptItems, versions }),
     promptOptimization,
     promptExecutionLeaseMs,
+    identityPlanningLeaseMs,
     fidelityVerificationEnabled: isFidelityVerificationEnabled({
       pipelineVersion: promptPlan?.pipelineVersion
         || (jobs.some((job) => job.pipelineVersion === "identity_creative_v1") ? "identity_creative_v1" : "legacy_v5")

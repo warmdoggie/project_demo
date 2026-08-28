@@ -322,6 +322,9 @@ async function main() {
       assert.equal(detail.status, 200);
       assert.equal(detail.body.data.promptOptimization.plan.id, "plan_owned_suite");
       assert.equal(detail.body.data.promptOptimization.plan.factsSnapshot.productName, "Owned Product");
+      assert.equal(detail.body.data.promptOptimization.plan.identityPlanningLeaseMs,
+        detail.body.data.identityPlanningLeaseMs,
+        "Task detail exposes the exact identity planning lease with the restored Plan");
       assert.deepEqual(
         detail.body.data.promptOptimization.items.map((item) => item.id),
         ["item_owned_detail", "item_owned_hero"]

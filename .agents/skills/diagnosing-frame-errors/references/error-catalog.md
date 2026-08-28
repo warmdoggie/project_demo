@@ -46,18 +46,18 @@ Search by the visible message first, then by module, workflow, status code, or s
 - Confirmed: `2026-08-26`
 - Supersedes: None
 
-## `PROMPT_PREPARATION_IDEMPOTENCY_CONFLICT` when retrying a failed restored suite task
+## `PROMPT_PREPARATION_IDEMPOTENCY_CONFLICT` when resuming a restored suite task
 
-- Module: `promptOptimizationWorkspace.js`, `suiteWorkspaceState.js`, `productCardUiAdapters.js`, `server/services/promptOptimizationService.js`, `server/scripts/verifyPromptOptimizationUi.js`
-- Trigger: Reload a server task whose existing Prompt Plan is still `draft` and whose latest analysis execution failed, then click `智能生成套图 Prompt` to retry.
+- Module: `promptOptimizationWorkspace.js`, `suiteWorkspaceState.js`, `productCardUiAdapters.js`, `server/services/promptExecutionLease.js`, `server/services/promptOptimizationService.js`, `server/services/taskService.js`, `server/scripts/verifyPromptOptimizationUi.js`, `server/scripts/verifySuiteWorkspaceState.js`
+- Trigger: Reopen an owned server task with an existing Prompt Plan at any persisted checkpoint, return to the facts stage, then click `智能生成套图 Prompt` to continue.
 - Error signature: `POST /api/prompt-optimizations` returns HTTP `409` because the restored task reuses its original preparation key with a different reconstructed fingerprint; the existing Plan, task, and assets are still present.
-- Misleading wrapper: The conflict suggests a duplicate submission, although the user is retrying the same failed Plan and the browser cannot reconstruct hidden facts such as the original `skuFacts` exactly after reload.
-- Root cause: The retry action always entered the new preparation orchestration path, which rebuilt facts/assets and attempted to create a Plan with the old preparation identity instead of invoking the existing draft Plan's analysis endpoint.
-- Fix: For an owned restored server task with a failed `draft` Plan, skip task creation, asset upload/reuse, fact reconstruction, and Plan creation; call only `POST /api/prompt-optimizations/:existingPlanId/analyze`, retain the prior failed execution history, and continue the existing pipeline from the returned Plan.
-- Regression test: `verifyFailedDraftPlanRetriesAnalysisInPlace` in `server/scripts/verifyPromptOptimizationUi.js` restores a failed Plan and asserts exactly one `/analyze` call, zero preparation-orchestrator calls, unchanged assets, and a successful updated Plan.
-- Verification: `npm.cmd run verify:prompt-optimization-ui`; `npm.cmd run verify:product-card-ui`; `npm.cmd run verify:prompt-optimization`; `npm.cmd run verify:prompt-suite-generation`; `npm.cmd run encoding:check`; `git diff --check`
-- Evidence: Production task `task_1787642618802_07ba4b4e517c` retained draft Plan `prompt_plan_1787642619379_28bead55d5cf`, its assets, and a failed `copy_suggestions` stage; observed RED/GREEN verifier evidence on `2026-08-25`.
-- Confirmed: `2026-08-25`
+- Misleading wrapper: The conflict suggests a duplicate submission, although the user is continuing the same Plan and the browser cannot reconstruct hidden facts such as the original `skuFacts` exactly after reload.
+- Root cause: Resume dispatch recognized only the special case `draft` plus a failed execution. Restored `analyzed`, `reviewed`, `planned`, and `confirmed` Plans fell through to the new-preparation orchestration, which rebuilt facts/assets and attempted to create a Plan with the old preparation identity. Identity planning also persists its active lease in `plan.identityPlanning`, outside the legacy `promptExecutions` list, so the restored UI did not disable duplicate actions for that pipeline.
+- Fix: Dispatch restored server tasks by the persisted Plan checkpoint: resume `draft` through `/analyze`, resume `reviewed` through `/generate`, and restore `analyzed`, `planned`, or `confirmed` checkpoints in place without replaying preparation. Return the exact server-owned `identityPlanningLeaseMs` with Plan/task reads, classify identity claims with that value, block active work at the button and function boundary, and renew an expired identity claim through `/direction` before resuming `/generate`. Keep the server fingerprint conflict intact and never recreate or re-upload the existing task, Plan, or assets.
+- Regression test: `verifyFailedDraftPlanRetriesAnalysisInPlace`, `verifyReviewedPlanResumeRetriesPlanningInPlace`, `verifyConfirmedPlanResumeSkipsPlanCreation`, `verifyActiveReviewedPlanCannotSubmitAgain`, and `verifyExpiredIdentityPlanningClaimResumesThroughDirection` in `server/scripts/verifyPromptOptimizationUi.js` prove stage-local continuation, zero preparation-orchestrator calls, retained assets/items, no requests for a completed checkpoint, no duplicate request while identity planning is active, and safe renewal of an expired identity claim.
+- Verification: `npm.cmd run verify:prompt-optimization-ui`; `npm.cmd run verify:suite-workspace-state`; `npm.cmd run verify:workspace-isolation`; `npm.cmd run verify:product-card-ui`; `npm.cmd run verify:prompt-optimization`; `npm.cmd run verify:prompt-suite-generation`; `npm.cmd run encoding:check`; `git diff --check`
+- Evidence: Local task `task_1787293465837_ccf399a052aa` retained confirmed Plan `prompt_plan_1787293483195_1cc19dff53b9`, four Prompt items, four historical failed planning executions, and a later successful execution; the UI emitted the 409 before the repair. The confirmed-checkpoint verifier failed with one preparation call before the repair and passed afterward on `2026-08-28`.
+- Confirmed: `2026-08-28`
 - Supersedes: None
 
 ## `VALIDATION_ERROR: comparison.creativeDirection must use Simplified Chinese` with `paired_comparison`
