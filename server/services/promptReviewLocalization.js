@@ -44,18 +44,73 @@ const DEFAULT_COPY_MEANINGS = Object.freeze({
 
 function scrubAllowedOriginals(value, { allowedOriginals = [], allowedIdentifiers = [] } = {}) {
   let scrubbed = String(value || "");
-  const registered = [...new Set([...allowedOriginals, ...allowedIdentifiers].map((item) => String(item || "").trim()).filter(Boolean))];
-  registered
+  [...new Set([...allowedOriginals, ...allowedIdentifiers].map((item) => String(item || "").trim()).filter(Boolean))]
     .sort((left, right) => right.length - left.length)
-    .forEach((original) => { scrubbed = scrubbed.split(original).join(""); });
-  const registeredLatinPhrases = registered
-    .map((original) => (original.match(/[A-Za-z]{2,}/g) || []).join(" ").toLowerCase())
-    .filter(Boolean);
-  scrubbed = scrubbed.replace(/[A-Za-z]{2,}(?:[\s-]+[A-Za-z]{2,})+/g, (candidate) => {
-    const normalized = (candidate.match(/[A-Za-z]{2,}/g) || []).join(" ").toLowerCase();
-    return registeredLatinPhrases.some((original) => original.includes(normalized)) ? "" : candidate;
-  });
+    .forEach((original) => {
+      let cursor = 0;
+      let next = "";
+      while (cursor < scrubbed.length) {
+        const index = scrubbed.indexOf(original, cursor);
+        if (index < 0) {
+          next += scrubbed.slice(cursor);
+          break;
+        }
+        const startsWithLatin = /[A-Za-z0-9]/.test(original[0]);
+        const endsWithLatin = /[A-Za-z0-9]/.test(original.at(-1));
+        const bounded = (!startsWithLatin || !/[A-Za-z0-9]/.test(scrubbed[index - 1] || ""))
+          && (!endsWithLatin || !/[A-Za-z0-9]/.test(scrubbed[index + original.length] || ""));
+        if (bounded) {
+          next += scrubbed.slice(cursor, index);
+          cursor = index + original.length;
+        } else {
+          next += scrubbed.slice(cursor, index + 1);
+          cursor = index + 1;
+        }
+      }
+      scrubbed = next;
+    });
   return scrubbed;
+}
+
+function buildAuthorizedOriginals(groups = {}) {
+  return [...new Set(Object.values(groups).flatMap((values) => (
+    Array.isArray(values) ? values : [values]
+  )).map((value) => String(value || "").trim()).filter(Boolean))];
+}
+
+function canonicalizeAllowedOriginalFragments(value, { allowedOriginals = [], allowedIdentifiers = [] } = {}) {
+  const originals = [...new Set(allowedOriginals.map((item) => String(item || "").trim()).filter(Boolean))];
+  const protectedValues = [...new Set([
+    ...originals,
+    ...allowedIdentifiers.map((item) => String(item || "").trim()).filter(Boolean)
+  ])].sort((left, right) => right.length - left.length);
+  const canonicalizeSegment = (segment) => segment.replace(/[A-Za-z]{2,}(?:[\s-]+[A-Za-z]{2,})+/g, (candidate) => {
+    const candidateWords = candidate.match(/[A-Za-z]{2,}/g) || [];
+    const matches = originals.filter((original) => {
+      const originalWords = original.match(/[A-Za-z]{2,}/g) || [];
+      return originalWords.some((word, start) => candidateWords.every((candidateWord, offset) => (
+        originalWords[start + offset] === candidateWord
+      )));
+    });
+    return matches.length === 1 ? matches[0] : candidate;
+  });
+  const input = String(value || "");
+  let cursor = 0;
+  let canonicalized = "";
+  while (cursor < input.length) {
+    let nextMatch = null;
+    protectedValues.forEach((original) => {
+      const index = input.indexOf(original, cursor);
+      if (index < 0) return;
+      if (!nextMatch || index < nextMatch.index || (index === nextMatch.index && original.length > nextMatch.original.length)) {
+        nextMatch = { index, original };
+      }
+    });
+    if (!nextMatch) return canonicalized + canonicalizeSegment(input.slice(cursor));
+    canonicalized += canonicalizeSegment(input.slice(cursor, nextMatch.index)) + nextMatch.original;
+    cursor = nextMatch.index + nextMatch.original.length;
+  }
+  return canonicalized;
 }
 
 function isGeneratedChinese(value, options = {}) {
@@ -130,4 +185,4 @@ function assertChineseReviewPrompt(prompt, { allowedOriginals = [], slotInstance
   return prompt;
 }
 
-module.exports = { assertGeneratedChinese, assertChineseReviewPrompt, defaultCopyMeaning, isGeneratedChinese, localizeRegisteredReviewTokens, reviewLabel };
+module.exports = { assertGeneratedChinese, assertChineseReviewPrompt, buildAuthorizedOriginals, canonicalizeAllowedOriginalFragments, defaultCopyMeaning, isGeneratedChinese, localizeRegisteredReviewTokens, reviewLabel };

@@ -74,6 +74,20 @@ Search by the visible message first, then by module, workflow, status code, or s
 - Confirmed: `2026-08-25`
 - Supersedes: None
 
+## `VALIDATION_ERROR · Generated review Prompt contains unexplained English` for authorized user or product originals
+
+- Module: `server/services/promptReviewLocalization.js`, `server/agents/creativeIrValidator.js`, `server/agents/openaiCompatibleTemuPromptAgent.js`, `server/services/promptCompiler.js`
+- Trigger: Replan or compile Prompts containing an English or mixed-language value that came from user direction, an exact product fact such as product name/brand/SKU/package text, the current slot's selected `approvedCopyId`, or verified visual identity; the product-name variant can appear as a unique shortened multi-word fragment such as `Velvet Lip Gloss` for registered `Velvet Lip Gloss - Pre-merge Preview`.
+- Error signature: creative planning or deterministic compilation fails with HTTP `400`, code `VALIDATION_ERROR`, and either `<slot>.<field> must use Simplified Chinese` or `Generated review Prompt contains unexplained English`, even though the Latin text has an authorized source.
+- Misleading wrapper: The same text may pass when it happens to be Chinese or exactly matches a previously added local exception, making the failure appear to be random Qwen copying instead of inconsistent source attribution across validation boundaries.
+- Root cause: Language gates validated whole assembled fields without a shared source model. Local exceptions treated some product strings as allowed but did not distinguish AI-authored prose from user originals, selected approved copy, exact product facts, and visual identity; repair retries could also accept a full replacement response and thereby alter fields outside the reported language issue.
+- Fix: Build one structured authorized-original collection from user input, exact facts, the current slot's selected approved copy, referenced approved claims, and verified visual identity. Apply it at Creative IR, service revalidation, and final compilation boundaries; remove originals only at Latin token boundaries, allow complete user originals, canonicalize only uniquely matched product/visual fragments with the registered spelling and case, localize controlled prop tokens, keep claim authorization separate and case-insensitive, and reject unregistered English. During language retry, copy back only the reported artist-facing field for the exact `slotInstanceId` (including trusted IDs containing punctuation), require that value to change, and discard every non-target mutation.
+- Regression test: `server/scripts/verifyPromptAgentProvider.js`, `server/scripts/verifyPromptCompiler.js`, and `server/scripts/verifyPromptOptimization.js` cover mixed-language user input through both Provider and service validation, selected versus unselected `Eleven` copy, boundary attacks such as `Elevena`, product name/brand/SKU/package originals, ambiguous, case-mismatched, and character-only product fragments, controlled prop localization, unauthorized English and case-varied claims, punctuated and duplicate slot instances, and repair responses that are unchanged or mutate non-target fields. Focused mutation checks demonstrated failures before the corresponding repairs and passes afterward.
+- Verification: `node server/scripts/verifyPromptAgentProvider.js`; `node server/scripts/verifyPromptContractRunner.js`; `node server/scripts/verifyPromptCompiler.js`; `node server/scripts/verifyPromptOptimization.js`; `node server/scripts/verifyPromptSuiteGeneration.js`; `node server/scripts/verifyPromptGoldenSet.js`; `node server/scripts/verifyPromptVisualIr.js`; `node server/scripts/verifyPromptVisualAnalyzerProvider.js`; `node server/scripts/verifyPromptCopyAgent.js`; `node server/scripts/verifyPromptOptimizationUi.js`; `node server/scripts/verifyPromptBriefAndClaims.js`; `npm.cmd run encoding:check`; `git diff --check`
+- Evidence: Local Plan `prompt_plan_1787879815024_f91ca709b4cb`, execution `prompt_execution_1787880503778_ff948f2744c1`, and stage `prompt_stage_1787880503778_1807f67c3213` recorded the compiler symptom; focused RED/GREEN and mutation evidence was observed in this isolated worktree on `2026-08-28`.
+- Confirmed: `2026-08-28`
+- Supersedes: `VALIDATION_ERROR: core_selling_point.objective must use Simplified Chinese` with a registered product name
+
 ## `VALIDATION_ERROR: core_selling_point.objective must use Simplified Chinese` with a registered product name
 
 - Module: `server/services/promptReviewLocalization.js`, `server/agents/creativeIrValidator.js`, `server/scripts/verifyPromptAgentProvider.js`
@@ -87,6 +101,7 @@ Search by the visible message first, then by module, workflow, status code, or s
 - Evidence: Production Plan `prompt_plan_1787708228493_2b60a43a2d40`, execution `prompt_execution_1787730891295_d46c883b46d5`, and stage `prompt_stage_1787730891295_151a79565f55` recorded the same objective failure on both Provider attempts; observed focused RED/GREEN verifier evidence on `2026-08-26`.
 - Confirmed: `2026-08-26`
 - Supersedes: None
+- Superseded by: `VALIDATION_ERROR · Generated review Prompt contains unexplained English` after successful creative planning
 
 ## `Copy suggestion must be English-only ASCII text` during Prompt analysis
 

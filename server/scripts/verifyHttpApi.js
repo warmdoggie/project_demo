@@ -414,13 +414,11 @@ async function main() {
       });
     };
     for (const visualStyle of ["industrial", "高级 clean luxury"]) {
-      const rejectedStyle = await compileDeterministicStyle(visualStyle);
+      const compiledStyle = await compileDeterministicStyle(visualStyle);
       expect(
-        rejectedStyle.response.status === 400
-          && rejectedStyle.payload.error.code === "PROMPT_MANUAL_STYLE_CHINESE_REQUIRED"
-          && rejectedStyle.payload.error.details?.field === "visualStyle"
-          && rejectedStyle.payload.error.details?.action === "edit_style",
-        "HTTP deterministic style rejection tells the user which field to correct"
+        compiledStyle.response.status === 200
+          && compiledStyle.payload.data.items[0].renderedPromptText.includes(visualStyle),
+        "HTTP deterministic planning preserves authorized English and mixed-language user styles"
       );
     }
     const chineseStyle = await compileDeterministicStyle("工业金属质感");

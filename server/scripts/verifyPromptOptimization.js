@@ -1310,7 +1310,7 @@ async function main() {
       sourceAssetIds: ["asset_standard"]
     },
     suiteSlots: [
-      { slotInstanceId: "suite_slot_01", slotIndex: 1, slotType: "hero" },
+      { slotInstanceId: "suite_slot_01", slotIndex: 1, slotType: "hero", userDirection: "为 Eleven 做 premium hero" },
       { slotInstanceId: "suite_slot_02", slotIndex: 2, slotType: "core_selling_point" },
       { slotInstanceId: "suite_slot_03", slotIndex: 3, slotType: "dimensions" },
       { slotInstanceId: "suite_slot_04", slotIndex: 4, slotType: "multi_angle" }
@@ -1546,7 +1546,13 @@ async function main() {
     plannerCalls += 1;
     plannedSlotIds = input.slots.map((slot) => slot.id);
     plannerReviewedObservations = input.reviewedObservations;
-    return originalPlanSlots(input);
+    const result = await originalPlanSlots(input);
+    return {
+      ...result,
+      items: result.items.map((item, index) => index === 0
+        ? { ...item, objective: `遵循用户原文：${input.slots[0].userDirection}` }
+        : item)
+    };
   };
   const planned = await generatePlanItems(created.plan.id, "designer_1");
   promptAgent.planSlots = originalPlanSlots;
@@ -1565,6 +1571,8 @@ async function main() {
   expect(planned.items.every((item) => /^[\x00-\x7F\s\p{P}]+$/u.test(item.englishAdCopy)), "Advertising copy remains English-only");
   expect(planned.items.every((item) => item.promptVersion === 1), "Generated prompts begin at version one");
   expect(planned.items.every((item) => item.objective), "Every compiled item keeps a review title");
+  expect(planned.items.find((item) => item.slotInstanceId === "suite_slot_01").objective.includes("为 Eleven 做 premium hero"),
+    "Service-level Creative IR revalidation preserves the complete mixed-language user original");
   expect(planned.items.find((item) => item.slotId === "dimensions").creativePlan === null, "Deterministic slots compile without Creative IR");
   expect(planned.items.find((item) => item.slotId === "dimensions").chinesePrompt.includes("120 × 20 × 20 mm"), "Deterministic required facts are injected");
   expect(!planned.items.find((item) => item.slotId === "core_selling_point").chinesePrompt.includes("HIGH SHINE FINISH"), "Approved copy stays outside the Chinese review Prompt");
@@ -1613,16 +1621,19 @@ async function main() {
       }
       : plan)
   }));
-  const deterministicStyleServiceError = await expectReject(
-    () => generatePlanItems(created.plan.id, "designer_1"),
-    "PROMPT_MANUAL_STYLE_CHINESE_REQUIRED",
-    "Service rejects deterministic manual style without Chinese semantics"
-  );
-  expect(deterministicStyleServiceError.details?.field === "visualStyle" && deterministicStyleServiceError.details?.action === "edit_style", "Service preserves the actionable manual-style API details");
-  const afterDeterministicStyleFailure = await getPromptOptimization(created.plan.id);
+  const mixedLanguageStylePlan = await generatePlanItems(created.plan.id, "designer_1");
+  const priorPromptBySlot = new Map(persistedPromptState.map((item) => [item.id, item]));
   expect(
-    JSON.stringify(afterDeterministicStyleFailure.items.map((item) => ({ id: item.id, promptVersion: item.promptVersion, chinesePrompt: item.chinesePrompt }))) === JSON.stringify(persistedPromptState),
-    "Manual-style validation failure preserves prior Prompt items"
+    mixedLanguageStylePlan.items.every((item) => priorPromptBySlot.has(item.id) && item.promptVersion === priorPromptBySlot.get(item.id).promptVersion + 1),
+    "Replanning with an authorized English user style updates each existing Prompt item in place"
+  );
+  expect(
+    mixedLanguageStylePlan.items.filter((item) => !item.creativePlan).every((item) => item.chinesePrompt.includes("industrial")),
+    "Deterministic Prompt items preserve the authorized English user style verbatim"
+  );
+  expect(
+    new Set(mixedLanguageStylePlan.items.map((item) => item.slotInstanceId)).size === persistedPromptState.length,
+    "Replanning with an authorized English user style preserves every suite slot"
   );
   await updateDatabase((db) => ({
     ...db,
@@ -1630,6 +1641,8 @@ async function main() {
       ? { ...plan, visualStyle: beforeCompilerLeak.plan.visualStyle, styleIr: persistedStyleIr }
       : plan)
   }));
+  const restoredStylePlan = await generatePlanItems(created.plan.id, "designer_1");
+  const restoredVersionById = new Map(restoredStylePlan.items.map((item) => [item.id, item.promptVersion]));
 
   const creativeItems = planned.items.filter((item) => item.creativePlan).slice(0, 2);
   const homogeneous = creativeItems.map((item) => ({ ...item, creativePlan: { ...creativeItems[0].creativePlan, slotId: item.slotId } }));
@@ -1654,7 +1667,7 @@ async function main() {
   promptAgent.planSlots = originalPlanSlots;
   const afterFailure = await getPromptOptimization(created.plan.id);
   expect(afterFailure.items.length === 4, "Failed regeneration retains usable items");
-  expect(afterFailure.items.every((item) => item.promptVersion === 1), "Failed regeneration retains prompt versions");
+  expect(afterFailure.items.every((item) => item.promptVersion === restoredVersionById.get(item.id)), "Failed regeneration retains prompt versions");
   expect(afterFailure.plan.planningRuns[0].status === "failed", "Failed run is auditable");
   expect(afterFailure.plan.planningRuns[0].validationErrors[0].details.expected === 3, "Failed run retains sanitized expected planner count");
   expect(afterFailure.plan.planningRuns[0].validationErrors[0].details.received === 0, "Failed run retains sanitized received planner count");
@@ -1690,7 +1703,8 @@ async function main() {
     chinesePrompt: unchangedCopy.chinesePrompt,
     englishAdCopy: "REFINED PRODUCT STORY"
   }, "designer_1");
-  expect(revised.promptVersion === 3 && revised.promptRevisions.length === 3, "Prompt revision history is retained across copy edits");
+  const expectedRevisedVersion = restoredVersionById.get(revised.id) + 2;
+  expect(revised.promptVersion === expectedRevisedVersion && revised.promptRevisions.length === expectedRevisedVersion, "Prompt revision history is retained across copy edits");
   expect(revised.englishAdCopyChineseMeaning === "英文文案已修改，中文释义需重新确认。", "Changing English copy invalidates the prior Chinese meaning atomically");
   expect(revised.promptRevisions.at(-1).englishAdCopyChineseMeaning === revised.englishAdCopyChineseMeaning, "Changed-copy meaning state is retained in revision metadata");
   const reloadedRevision = await getPromptOptimization(created.plan.id);

@@ -1,6 +1,6 @@
 const { createHttpError } = require("../utils/errors");
 const { getSlotSkill } = require("../services/temuSlotSkills");
-const { assertGeneratedChinese, localizeRegisteredReviewTokens } = require("../services/promptReviewLocalization");
+const { assertGeneratedChinese, buildAuthorizedOriginals, canonicalizeAllowedOriginalFragments, localizeRegisteredReviewTokens } = require("../services/promptReviewLocalization");
 const { findCommercialCopySemantics } = require("../services/commercialCopySemantics");
 const { reusesVisualIdentityText } = require("../services/visualIdentityCopyAuthorization");
 
@@ -83,9 +83,11 @@ function enumValue(value, allowed, field) {
 
 function propName(value, field, languageContext) {
   const normalized = text(value, field, 120);
-  return REGISTERED_PROP_NAMES.includes(normalized)
-    ? normalized
-    : assertGeneratedChinese(normalized, field, languageContext);
+  return assertGeneratedChinese(
+    localizeRegisteredReviewTokens(normalized, REGISTERED_PROP_NAMES),
+    field,
+    languageContext
+  );
 }
 
 function number(value, field, min, max, integer = false) {
@@ -236,7 +238,7 @@ function normalizeCreativeIrFactReferences(items, factRegistry) {
   });
 }
 
-function creativeLanguageContext(factRegistry, context = {}) {
+function creativeLanguageContext(factRegistry, context = {}, slotInstanceId, approvedCopyId) {
   const exactFacts = (factRegistry?.facts || []).filter((fact) => fact.lockLevel === "exact");
   const types = new Set(exactFacts.map((fact) => fact.type));
   const visualIdentityTypes = new Set(["logo", "brand_name", "product_name", "package_identity_text", "capacity_text", "size_text"]);
@@ -245,7 +247,16 @@ function creativeLanguageContext(factRegistry, context = {}) {
       && Number(anchor?.confidence) >= 0.8)
     .map((anchor) => anchor.value);
   return {
-    allowedOriginals: [...exactFacts.map((fact) => fact.value), ...visualIdentityOriginals],
+    allowedOriginals: buildAuthorizedOriginals({
+      userOriginals: context.userDirections?.[slotInstanceId],
+      factOriginals: exactFacts.map((fact) => fact.value),
+      approvedCopyOriginals: approvedCopyId ? context.approvedCopy?.[approvedCopyId] : null,
+      visualOriginals: visualIdentityOriginals
+    }),
+    canonicalOriginals: buildAuthorizedOriginals({
+      factOriginals: exactFacts.map((fact) => fact.value),
+      visualOriginals: visualIdentityOriginals
+    }),
     allowedIdentifiers: [
       ...([...types].some((type) => type === "brand" || type === "package_text") ? ["Logo"] : []),
       ...([...types].some((type) => type === "registered_sku" || type.startsWith("sku_")) ? ["SKU"] : []),
@@ -288,7 +299,7 @@ function validateCreativeItem(item, slot, factRegistry, context = {}) {
   exactKeys(referenceControl, ["productIdentityAssetIds", "styleAssetIds"], `${slot.id}.referenceControl`);
   exactKeys(copy, ["approvedCopyId", "zone", "alignment", "factRefs", "claimRefs"], `${slot.id}.copy`);
 
-  const languageContext = creativeLanguageContext(factRegistry, context);
+  const languageContext = creativeLanguageContext(factRegistry, context, slotInstanceId, copy.approvedCopyId);
   const artistFacingEnumTokens = [
     ...Object.values(CREATIVE_IR_ENUMS).flat(),
     ...skill.compositionRules.allowedLayoutTypes,
@@ -296,14 +307,15 @@ function validateCreativeItem(item, slot, factRegistry, context = {}) {
     ...skill.copyRules.safeZones,
     ...skill.propRules.allowedTypes
   ];
-  const objective = localizeRegisteredReviewTokens(
+  const canonicalContext = { ...languageContext, allowedOriginals: languageContext.canonicalOriginals };
+  const objective = canonicalizeAllowedOriginalFragments(localizeRegisteredReviewTokens(
     text(item.objective, `${slot.id}.objective`), artistFacingEnumTokens
-  );
-  const creativeDirection = localizeRegisteredReviewTokens(
+  ), canonicalContext);
+  const creativeDirection = canonicalizeAllowedOriginalFragments(localizeRegisteredReviewTokens(
     text(item.creativeDirection, `${slot.id}.creativeDirection`), artistFacingEnumTokens
-  );
-  assertGeneratedChinese(objective, `${slot.id}.objective`, languageContext);
-  assertGeneratedChinese(creativeDirection, `${slot.id}.creativeDirection`, languageContext);
+  ), canonicalContext);
+  assertGeneratedChinese(objective, `${slotInstanceId}.objective`, languageContext);
+  assertGeneratedChinese(creativeDirection, `${slotInstanceId}.creativeDirection`, languageContext);
   const strategyId = text(item.strategyId, `${slot.id}.strategyId`, 200);
   const expectedStrategy = context.strategies?.[slotInstanceId] || context.strategies?.[slotType] || context.strategy;
   if (expectedStrategy?.strategyId && strategyId !== expectedStrategy.strategyId) {
@@ -338,8 +350,10 @@ function validateCreativeItem(item, slot, factRegistry, context = {}) {
   enumValue(artDirection.visualDensity, ["low", "medium", "high"], `${slot.id}.artDirection.visualDensity`);
   enumValue(artDirection.styleStrength, ["low", "medium", "high"], `${slot.id}.artDirection.styleStrength`);
   const graphicMotifs = stringList(artDirection.graphicMotifs, `${slot.id}.artDirection.graphicMotifs`, { max: 12 })
-    .map((motif) => localizeRegisteredReviewTokens(motif, artistFacingEnumTokens));
-  graphicMotifs.forEach((motif, index) => assertGeneratedChinese(motif, `${slot.id}.artDirection.graphicMotifs[${index}]`, languageContext));
+    .map((motif) => canonicalizeAllowedOriginalFragments(
+      localizeRegisteredReviewTokens(motif, artistFacingEnumTokens), canonicalContext
+    ));
+  graphicMotifs.forEach((motif, index) => assertGeneratedChinese(motif, `${slotInstanceId}.artDirection.graphicMotifs[${index}]`, languageContext));
 
   const productIdentityAssetIds = stringList(referenceControl.productIdentityAssetIds, `${slot.id}.referenceControl.productIdentityAssetIds`, { min: 1, max: 12 });
   const styleAssetIds = stringList(referenceControl.styleAssetIds, `${slot.id}.referenceControl.styleAssetIds`, { max: 12 });
@@ -382,18 +396,20 @@ function validateCreativeItem(item, slot, factRegistry, context = {}) {
   if (!Array.isArray(item.props) || item.props.length > skill.propRules.maxCount) {
     fail("Creative IR contains too many props", { slotId: slot.id, maxCount: skill.propRules.maxCount });
   }
-  for (const [index, prop] of item.props.entries()) {
+  const props = item.props.map((prop, index) => {
     object(prop, `${slot.id}.props[${index}]`);
     exactKeys(prop, ["type", "name", "position"], `${slot.id}.props[${index}]`);
     enumValue(prop.type, skill.propRules.allowedTypes, `${slot.id}.props[${index}].type`);
-    propName(prop.name, `${slot.id}.props[${index}].name`, languageContext);
+    const name = propName(prop.name, `${slotInstanceId}.props[${index}].name`, languageContext);
     enumValue(prop.position, TOKEN_ENUMS.propPosition, `${slot.id}.props[${index}].position`);
-  }
+    return { ...JSON.parse(JSON.stringify(prop)), name };
+  });
   return {
     ...JSON.parse(JSON.stringify(item)),
     objective,
     creativeDirection,
-    artDirection: { ...JSON.parse(JSON.stringify(item.artDirection)), graphicMotifs }
+    artDirection: { ...JSON.parse(JSON.stringify(item.artDirection)), graphicMotifs },
+    props
   };
 }
 

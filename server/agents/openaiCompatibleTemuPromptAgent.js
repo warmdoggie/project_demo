@@ -203,7 +203,7 @@ function enumFieldPath(field) {
   const source = String(field || "");
   const firstDot = source.indexOf(".");
   const slotType = source.slice(0, firstDot);
-  if (firstDot <= 0 || !/^[A-Za-z][A-Za-z0-9_]*$/.test(slotType)) return null;
+  if (firstDot <= 0 || !/^[^.[\]\s]+$/u.test(slotType)) return null;
   const remainder = source.slice(firstDot + 1);
   const path = [];
   let cursor = 0;
@@ -274,6 +274,39 @@ function applyEnumValueRepair(baselineItems, repairedItems, issues) {
     const index = candidates[0].index;
     const replacement = nestedValue(repairedItems[index], path);
     if (!allowed.includes(replacement)) return baselineItems;
+    const replacedItem = replaceNestedValue(result[index], path, replacement);
+    if (!replacedItem) return baselineItems;
+    result = result.map((item, itemIndex) => itemIndex === index ? replacedItem : item);
+  }
+  return result;
+}
+
+function applyLanguageFieldRepair(baselineItems, repairedItems, issues) {
+  if (!Array.isArray(baselineItems) || !Array.isArray(repairedItems) || baselineItems.length !== repairedItems.length) {
+    return baselineItems;
+  }
+  const allowedPath = (path) => (
+    path.length === 1 && ["objective", "creativeDirection"].includes(path[0])
+  ) || (
+    path.length === 3 && path[0] === "artDirection" && path[1] === "graphicMotifs" && typeof path[2] === "number"
+  ) || (
+    path.length === 3 && path[0] === "props" && typeof path[1] === "number" && path[2] === "name"
+  );
+  let result = baselineItems;
+  for (const issue of issues || []) {
+    if (issue?.issueType !== "language") return baselineItems;
+    const candidates = baselineItems.map((item, index) => {
+      const slotIdentity = String(item?.slotInstanceId || item?.slotType || item?.slotId || "");
+      const prefix = `${slotIdentity}.`;
+      if (!slotIdentity || !String(issue?.field || "").startsWith(prefix)) return null;
+      const parsedPath = enumFieldPath(`slot.${String(issue.field).slice(prefix.length)}`);
+      return parsedPath && allowedPath(parsedPath.path) ? { item, index, path: parsedPath.path } : null;
+    }).filter(Boolean);
+    if (candidates.length !== 1) return baselineItems;
+    const { index, path } = candidates[0];
+    const baselineValue = nestedValue(baselineItems[index], path);
+    const replacement = nestedValue(repairedItems[index], path);
+    if (typeof baselineValue !== "string" || typeof replacement !== "string" || replacement === baselineValue) return baselineItems;
     const replacedItem = replaceNestedValue(result[index], path, replacement);
     if (!replacedItem) return baselineItems;
     result = result.map((item, itemIndex) => itemIndex === index ? replacedItem : item);
@@ -635,6 +668,9 @@ async function planSlotsWithConfig(input, config = {}) {
   let enumRepairBaseline;
   let enumRepairIssues;
   let enumRepairActive = false;
+  let languageRepairBaseline;
+  let languageRepairIssues;
+  let languageRepairActive = false;
   try {
     contracted = await runPromptContract({
       contractName,
@@ -651,9 +687,15 @@ async function planSlotsWithConfig(input, config = {}) {
           ? applyClaimReferenceRepair(claimRepairBaseline, latestNormalizedItems, contract.allowedClaimIds)
           : enumRepairActive
             ? applyEnumValueRepair(enumRepairBaseline, latestNormalizedItems, enumRepairIssues)
+            : languageRepairActive
+              ? applyLanguageFieldRepair(languageRepairBaseline, latestNormalizedItems, languageRepairIssues)
             : latestNormalizedItems;
         const validated = validateCreativeIr(candidateItems, input.slots, factRegistry, {
           approvedCopy: input.approvedCopy || {},
+          userDirections: Object.fromEntries(input.slots.map((slot) => [
+            slot.slotInstanceId || slot.id,
+            String(slot.userDirection || "")
+          ])),
           claimRegistry: input.claimRegistry || [],
           assetManifest: contract.assetManifest,
           strategies: contract.strategies,
@@ -677,6 +719,11 @@ async function planSlotsWithConfig(input, config = {}) {
         }
         const lengthRepair = issues.some((issue) => issue.issueType === "max_length");
         const languageRepair = issues.some((issue) => issue.issueType === "language");
+        if (languageRepair) {
+          languageRepairBaseline = latestNormalizedItems;
+          languageRepairIssues = issues.filter((issue) => issue.issueType === "language");
+          languageRepairActive = true;
+        }
         const repairPolicy = claimReferenceRepair
           ? "Repair claim references: change only invalid claimRefs, use only exact IDs from allowedClaimIds, and preserve every other Creative IR field."
           : languageRepair

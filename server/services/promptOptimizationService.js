@@ -1061,6 +1061,10 @@ async function compileLegacyPlanItems({ planId, actorInput }) {
     failureStage = "schema";
     validateCreativeIr(result.items, plannerSlots, registry, {
       approvedCopy,
+      userDirections: Object.fromEntries(plannerSlots.map((slot) => [
+        slot.slotInstanceId || slot.id,
+        String(slot.userDirection || "")
+      ])),
       claimRegistry: plan.claimRegistry || [],
       assetManifest: buildAssetManifest(assetManifestInput),
       strategies,

@@ -7,6 +7,7 @@ const { classifyPromptProviderFailure, planSlots, planSlotsWithConfig, selectPro
 const { normalizeCreativeIrFactReferences, validateCreativeIr, validateIdentityCreativeItem } = require("../agents/creativeIrValidator");
 const mockTemuPromptAgent = require("../agents/mockTemuPromptAgent");
 const { buildFactRegistry } = require("../services/promptFactRegistry");
+const { assertChineseReviewPrompt, canonicalizeAllowedOriginalFragments, isGeneratedChinese } = require("../services/promptReviewLocalization");
 const { ROLE_SPECS, getPromptRoleConfig, getPromptRoleReadiness } = require("../config/promptModelRoles");
 const { planCreativeConceptsWithConfig } = require("../agents/identityCreativePlanner");
 const { planSlotsWithConfig: planIdentityLayoutsWithConfig } = require("../agents/identityCreativeLayoutPlanner");
@@ -555,6 +556,99 @@ async function main() {
     [originalAwareCreative], originalInput.slots, originalInput.factRegistry, { platform: originalInput.platform }
   );
   expect(directOriginal[0].creativeDirection.includes("SKU 03"), "Creative IR accepts exact verified fact originals and backed identifiers inside Chinese prose");
+  const mixedUserDirectionText = "为 Eleven 做 premium hero";
+  const mixedUserDirectionInput = input();
+  mixedUserDirectionInput.slots = mixedUserDirectionInput.slots.map((slot) => ({ ...slot, userDirection: mixedUserDirectionText }));
+  let mixedUserDirectionCalls = 0;
+  const mixedUserDirectionResult = await planSlotsWithConfig(mixedUserDirectionInput, {
+    baseUrl: "https://example.com/v1", apiKey: "secret", model: "qwen3.7-plus",
+    fetchImpl: async () => {
+      mixedUserDirectionCalls += 1;
+      return response({
+        model: "qwen-resolved",
+        choices: [{ message: { content: JSON.stringify({ items: [creativeItem({ objective: `遵循用户原文：${mixedUserDirectionText}` })] }) }, finish_reason: "stop" }]
+      });
+    }
+  });
+  expect(mixedUserDirectionCalls === 1 && mixedUserDirectionResult.items[0].objective.includes(mixedUserDirectionText),
+    "A mixed-language user original remains authorized when the planner quotes it exactly");
+  let partialUserDirectionCalls = 0;
+  await expectReject(() => planSlotsWithConfig(mixedUserDirectionInput, {
+    baseUrl: "https://example.com/v1", apiKey: "secret", model: "qwen3.7-plus",
+    fetchImpl: async () => {
+      partialUserDirectionCalls += 1;
+      return response({
+        model: "qwen-resolved",
+        choices: [{ message: { content: JSON.stringify({ items: [creativeItem({ objective: "采用 premium hero 视觉" })] }) }, finish_reason: "stop" }]
+      });
+    }
+  }), "VALIDATION_ERROR", "A partial English phrase copied from user input remains generated prose and is rejected");
+  expect(partialUserDirectionCalls === 2, "Partial user-source text receives only the bounded language repair attempt");
+  const approvedCopyInput = input();
+  approvedCopyInput.approvedCopy = { copy_eleven: "Eleven" };
+  const approvedCopyCreative = creativeItem({
+    objective: "围绕已确认文案 Eleven 规划中文美术说明",
+    copy: { approvedCopyId: "copy_eleven", zone: "top_left", alignment: "left", factRefs: [], claimRefs: [] }
+  });
+  let approvedCopyCalls = 0;
+  const approvedCopyResult = await planSlotsWithConfig(approvedCopyInput, {
+    baseUrl: "https://example.com/v1", apiKey: "secret", model: "qwen3.7-plus",
+    fetchImpl: async () => {
+      approvedCopyCalls += 1;
+      return response({ model: "qwen-resolved", choices: [{ message: { content: JSON.stringify({ items: [approvedCopyCreative] }) }, finish_reason: "stop" }] });
+    }
+  });
+  expect(approvedCopyCalls === 1 && approvedCopyResult.items[0].copy.approvedCopyId === "copy_eleven",
+    "Selected Eleven copy remains authorized through its approvedCopyId provenance");
+  await expectReject(() => Promise.resolve(validateCreativeIr(
+    [creativeItem({ objective: "围绕 Eleven 规划中文美术说明" })],
+    approvedCopyInput.slots,
+    approvedCopyInput.factRegistry,
+    { platform: approvedCopyInput.platform, approvedCopy: approvedCopyInput.approvedCopy }
+  )), "VALIDATION_ERROR", "An available but unselected Eleven copy does not authorize English in generated prose");
+  assert.equal(isGeneratedChinese("突出 Elevena 产品", { allowedOriginals: ["Eleven"] }), false,
+    "An approved original does not authorize a longer unregistered Latin word");
+  assert.equal(
+    canonicalizeAllowedOriginalFragments("采用 clean luxury 风格", { allowedOriginals: ["Clean Luxury Serum"] }),
+    "采用 clean luxury 风格",
+    "Lowercase style prose is not guessed to be a title-cased product-name fragment"
+  );
+  const localizedProp = validateCreativeIr(
+    [creativeItem()],
+    approvedCopyInput.slots,
+    approvedCopyInput.factRegistry,
+    { platform: approvedCopyInput.platform }
+  );
+  assert.equal(localizedProp[0].props[0].name, "柔和亚克力展台",
+    "Controlled English prop tokens are localized instead of bypassing artist-facing language validation");
+  const injectedPlaceholder = "\uE0000\uE001";
+  assert.equal(
+    canonicalizeAllowedOriginalFragments(`突出 ${injectedPlaceholder} 产品`, { allowedOriginals: ["Velvet Lip Gloss"] }),
+    `突出 ${injectedPlaceholder} 产品`,
+    "Provider text cannot inject an internal marker that becomes a registered original"
+  );
+  const subwordOriginalInput = input();
+  subwordOriginalInput.facts = { ...subwordOriginalInput.facts, productName: "Super Velvet Lip Gloss" };
+  subwordOriginalInput.factRegistry = buildFactRegistry(subwordOriginalInput.facts);
+  await expectReject(() => Promise.resolve(validateCreativeIr(
+    [creativeItem({ objective: "突出 per Velvet 产品" })],
+    subwordOriginalInput.slots,
+    subwordOriginalInput.factRegistry,
+    { platform: subwordOriginalInput.platform }
+  )), "VALIDATION_ERROR", "A character substring spanning part of a registered English word is rejected");
+  const ambiguousOriginalInput = input();
+  ambiguousOriginalInput.facts = {
+    ...ambiguousOriginalInput.facts,
+    productName: "Velvet Lip Gloss Classic",
+    packageText: ["Velvet Lip Gloss Limited"]
+  };
+  ambiguousOriginalInput.factRegistry = buildFactRegistry(ambiguousOriginalInput.facts);
+  await expectReject(() => Promise.resolve(validateCreativeIr(
+    [creativeItem({ objective: "突出 Velvet Lip Gloss 产品" })],
+    ambiguousOriginalInput.slots,
+    ambiguousOriginalInput.factRegistry,
+    { platform: ambiguousOriginalInput.platform }
+  )), "VALIDATION_ERROR", "An ambiguous English fact fragment is rejected instead of guessing its registered original");
   const composedOriginalInput = input();
   composedOriginalInput.facts = {
     ...composedOriginalInput.facts,
@@ -563,14 +657,26 @@ async function main() {
   };
   composedOriginalInput.factRegistry = buildFactRegistry(composedOriginalInput.facts);
   const composedOriginalCreative = creativeItem({
-    objective: "\u7a81\u51fa FRAME Velvet Lip Gloss (Coral) \u7684\u6838\u5fc3\u5356\u70b9"
+    objective: "\u7a81\u51fa FRAME Velvet Lip Gloss (Coral) \u7684\u6838\u5fc3\u5356\u70b9",
+    creativeDirection: "\u91c7\u7528\u5355\u7126\u70b9\u6784\u56fe\u5c55\u793a FRAME Velvet Lip Gloss (Coral)"
   });
-  const composedOriginal = validateCreativeIr(
-    [composedOriginalCreative], composedOriginalInput.slots, composedOriginalInput.factRegistry,
-    { platform: composedOriginalInput.platform }
-  );
-  expect(composedOriginal[0].objective.includes("FRAME Velvet Lip Gloss (Coral)"),
-    "Creative IR accepts a Chinese sentence containing a composite of registered brand, contiguous product-name text, and SKU label");
+  let composedOriginalCalls = 0;
+  const composedOriginal = await planSlotsWithConfig(composedOriginalInput, {
+    baseUrl: "https://example.com/v1", apiKey: "secret", model: "qwen3.7-plus",
+    fetchImpl: async () => {
+      composedOriginalCalls += 1;
+      return response({ model: "qwen-resolved", choices: [{ message: { content: JSON.stringify({ items: [composedOriginalCreative] }) }, finish_reason: "stop" }] });
+    }
+  });
+  expect(composedOriginalCalls === 1, "Exact product-name restoration is deterministic and does not spend a Provider repair call");
+  expect(composedOriginal.items[0].objective.includes("FRAME Velvet Lip Gloss - Pre-merge Preview (Coral)"),
+    "Creative IR restores a shortened English product name to its exact registered original");
+  expect(composedOriginal.items[0].creativeDirection.includes("FRAME Velvet Lip Gloss - Pre-merge Preview (Coral)"),
+    "Every generated artist-facing sentence receives the same exact product-name restoration");
+  assertChineseReviewPrompt(`${composedOriginal.items[0].objective}\n${composedOriginal.items[0].creativeDirection}`, {
+    allowedOriginals: ["FRAME", "Velvet Lip Gloss - Pre-merge Preview", "Coral"],
+    slotInstanceId: "suite_slot_01"
+  });
   const localizedEnumCreative = creativeItem({
     objective: "突出 paired_comparison 构图关系",
     creativeDirection: "采用 paired_comparison 构图，产品均匀分布",
@@ -714,17 +820,31 @@ async function main() {
     ...originalAwareCreative,
     creativeDirection: "保留 FRAME 产品并加入 unrelated luxury"
   };
-  const languageRepaired = await planSlotsWithConfig(originalInput, {
+  const overreachingLanguageRepair = {
+    ...originalAwareCreative,
+    objective: "服务商试图改写未报错的目标字段",
+    creativeDirection: "保留 FRAME 产品并采用克制的高级视觉",
+    composition: { ...originalAwareCreative.composition, productScalePercent: 70 },
+    copy: { ...originalAwareCreative.copy, approvedCopyId: "copy_eleven" }
+  };
+  const languageRepairInput = { ...originalInput, approvedCopy: { copy_eleven: "Eleven" } };
+  const languageRepaired = await planSlotsWithConfig(languageRepairInput, {
     baseUrl: "https://example.com/v1", apiKey: "secret", model: "qwen3.7-plus",
     fetchImpl: async (url, options) => {
       languageRepairBodies.push(JSON.parse(options.body));
       const item = languageRepairBodies.length === 1
         ? unrelatedCreative
-        : originalAwareCreative;
+        : overreachingLanguageRepair;
       return response({ model: "qwen-resolved", choices: [{ message: { content: JSON.stringify({ items: [item] }) }, finish_reason: "stop" }] });
     }
   });
   expect(languageRepaired.items[0].objective === "突出 FRAME 产品", "Unrelated English is repaired once while verified originals remain exact");
+  expect(languageRepaired.items[0].creativeDirection === overreachingLanguageRepair.creativeDirection,
+    "Language repair applies the changed value of the listed generated field");
+  expect(languageRepaired.items[0].composition.productScalePercent === originalAwareCreative.composition.productScalePercent,
+    "Language repair discards Provider changes outside the listed generated field");
+  expect(languageRepaired.items[0].copy.approvedCopyId === null,
+    "Language repair preserves approvedCopyId provenance outside the listed generated field");
   const languageRepairSystemInstruction = languageRepairBodies[1].messages[0].content;
   expect(!languageRepairSystemInstruction.includes('"slotId"')
     && !languageRepairSystemInstruction.includes('"slotType"')
@@ -749,6 +869,27 @@ async function main() {
     }
   }), "VALIDATION_ERROR", "A second unrelated-English Creative IR remains rejected");
   expect(repeatedLanguageCalls === 2 && repeatedLanguageError.promptAttempts.length === 2, "Unrelated English receives at most one repair request");
+
+  const punctuatedInstanceInput = input();
+  punctuatedInstanceInput.slots = [{
+    ...punctuatedInstanceInput.slots[0],
+    slotInstanceId: "hero.v1[primary]"
+  }];
+  let punctuatedInstanceCalls = 0;
+  const punctuatedInstanceResult = await planSlotsWithConfig(punctuatedInstanceInput, {
+    baseUrl: "https://example.com/v1", apiKey: "secret", model: "qwen3.7-plus",
+    fetchImpl: async () => {
+      punctuatedInstanceCalls += 1;
+      const item = punctuatedInstanceCalls === 1
+        ? creativeItem({ creativeDirection: "加入 unapproved flare" })
+        : creativeItem({ creativeDirection: "加入克制光泽" });
+      return response({ model: "qwen-resolved", choices: [{ message: { content: JSON.stringify({ items: [item] }) }, finish_reason: "stop" }] });
+    }
+  });
+  expect(punctuatedInstanceCalls === 2
+    && punctuatedInstanceResult.items[0].slotInstanceId === "hero.v1[primary]"
+    && punctuatedInstanceResult.items[0].creativeDirection === "加入克制光泽",
+  "Language repair targets the exact slot instance when its trusted ID contains punctuation");
 
   const globalFetchMarker = () => "global";
   const proxyFetchMarker = () => "proxy";
@@ -1478,7 +1619,7 @@ async function main() {
   expect(liveFailure.report.requestedModel === "qwen-live-test", "Failed live preflight retains the requested model");
   expect(!JSON.stringify(liveFailure.report).includes("live-test-secret"), "Failed live preflight does not expose the API key");
 
-  console.log(JSON.stringify({ ok: true, cases: 68 }, null, 2));
+  console.log(JSON.stringify({ ok: true, cases: 74 }, null, 2));
 }
 
 main().catch((error) => {

@@ -709,6 +709,14 @@ async function main() {
   expect(preservedCopyPrompt.includes("正文中已存在与英文广告文案相同的原文；无需再次添加"), "Runtime instruction refers to an existing matching original without relabeling its fact source");
   expect(!preservedCopyPrompt.includes("审核释义"), "Runtime instruction never reads review-only Chinese meaning metadata");
   const first = compilePromptItem(base);
+  const mixedUserDirectionText = "为 Eleven 做 premium hero，保留 original packaging text";
+  const mixedUserDirection = compilePromptItem({
+    ...base,
+    slotInstanceId: "mixed_user_direction",
+    constraints: { ...base.constraints, userDirection: mixedUserDirectionText }
+  });
+  expect(mixedUserDirection.renderedPromptText.includes(mixedUserDirectionText),
+    "Mixed Chinese-English user direction remains an authorized original instead of being judged as generated prose");
   const pureEnglishStyle = compilePromptItem({
     ...base,
     slotInstanceId: "manual_style_pure",
@@ -782,26 +790,21 @@ async function main() {
 
   const deterministicManualFacts = { ...base.facts, dimensions: "120 × 20 × 20 mm" };
   for (const visualStyle of ["industrial", "高级 clean luxury"]) {
-    let deterministicStyleError;
-    try {
-      compilePromptItem({
-        ...base,
-        slotInstanceId: `manual_style_${visualStyle === "industrial" ? "english" : "mixed"}`,
-        facts: deterministicManualFacts,
-        registry: buildFactRegistry(deterministicManualFacts),
-        skill: getSlotSkill("dimensions"),
-        creativeIr: null,
-        constraints: {
-          ...base.constraints,
-          visualStyle,
-          styleIr: userTextStyle(visualStyle)
-        }
-      });
-    } catch (error) {
-      deterministicStyleError = error;
-    }
-    expect(deterministicStyleError?.code === "PROMPT_MANUAL_STYLE_CHINESE_REQUIRED", "Deterministic slot rejects manual style without a Chinese semantic representation");
-    expect(deterministicStyleError?.details?.field === "visualStyle" && deterministicStyleError.details.action === "edit_style", "Deterministic style error gives an actionable field contract");
+    const deterministicUserStyle = compilePromptItem({
+      ...base,
+      slotInstanceId: `manual_style_${visualStyle === "industrial" ? "english" : "mixed"}`,
+      facts: deterministicManualFacts,
+      registry: buildFactRegistry(deterministicManualFacts),
+      skill: getSlotSkill("dimensions"),
+      creativeIr: null,
+      constraints: {
+        ...base.constraints,
+        visualStyle,
+        styleIr: userTextStyle(visualStyle)
+      }
+    });
+    expect(deterministicUserStyle.renderedPromptText.includes(visualStyle),
+      "Deterministic slots preserve mixed-language user style as an authorized original");
   }
   const deterministicChineseStyle = compilePromptItem({
     ...base,
@@ -953,6 +956,23 @@ async function main() {
   });
   expect(!approved.renderedPromptText.includes("GLASS-LIKE SHINE"), "Approved copy stays outside the rendered prompt");
   expect(approved.englishAdCopyChineseMeaning === "高光泽质感", "Approved copy meaning is review content without an embedded UI label");
+  const elevenCopyId = "copy_eleven";
+  const elevenCopy = compilePromptItem({
+    ...base,
+    slotInstanceId: "approved_copy_eleven",
+    creativeIr: {
+      ...creativeIr(),
+      copy: { approvedCopyId: elevenCopyId, zone: "top_left", alignment: "left", factRefs: [], claimRefs: [] }
+    },
+    constraints: {
+      ...base.constraints,
+      approvedCopy: { [elevenCopyId]: "Eleven" },
+      approvedCopyMeanings: { [elevenCopyId]: "十一" }
+    }
+  });
+  const elevenRuntimePrompt = appendEnglishAdCopyInstruction(elevenCopy.renderedPromptText, elevenCopy.englishAdCopy);
+  expect(elevenCopy.creativePlan.copy.approvedCopyId === elevenCopyId && count(elevenRuntimePrompt, "Eleven") === 1,
+    "Selected Eleven copy keeps its approvedCopyId provenance and appears exactly once in the runtime Prompt");
   let missingMeaningError;
   try {
     compilePromptItem({
@@ -1006,6 +1026,23 @@ async function main() {
     pendingClaimLanguageError = error;
   }
   expect(pendingClaimLanguageError?.code === "VALIDATION_ERROR" && pendingClaimLanguageError.details?.leaked?.includes("clinically proven"), "Pending reference-only claim cannot bypass the generated Prompt language gate");
+  let pendingClaimCaseError;
+  try {
+    compilePromptItem({
+      ...base,
+      facts: pendingClaimFacts,
+      registry: buildFactRegistry(pendingClaimFacts),
+      constraints: {
+        ...base.constraints,
+        userDirection: "突出 Clinically Proven 卖点",
+        claimRegistry: [{ claimId: "claim_pending", value: "clinically proven", status: "pending", source: "user_submitted" }]
+      }
+    });
+  } catch (error) {
+    pendingClaimCaseError = error;
+  }
+  expect(pendingClaimCaseError?.code === "VALIDATION_ERROR" && pendingClaimCaseError.details?.leaked?.includes("clinically proven"),
+    "Pending claims cannot bypass user-direction authorization through letter-case changes");
 
   const renderedVerifiedClaimFacts = { ...base.facts, claims: ["VISIBLE RESULTS"] };
   const renderedVerifiedClaim = compilePromptItem({

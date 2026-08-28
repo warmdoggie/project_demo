@@ -3,7 +3,7 @@ const { buildAssetManifest, createExecutionPackage } = require("./promptExecutio
 const { adaptPromptSections } = require("./promptProviderAdapter");
 const { COMMON_PRODUCT_IDENTITY_LOCKS, NEGATIVE_TEXT_BY_CODE } = require("./productRetouchPolicy");
 const { renderVisualConstraintSections } = require("../visualOntology/promptConstraintAdapter");
-const { assertChineseReviewPrompt, defaultCopyMeaning, isGeneratedChinese, reviewLabel } = require("./promptReviewLocalization");
+const { assertChineseReviewPrompt, buildAuthorizedOriginals, defaultCopyMeaning, isGeneratedChinese, reviewLabel } = require("./promptReviewLocalization");
 
 const PRODUCT_IDENTITY_LOCK_TEXT_BY_CODE = Object.freeze({
   shape: "产品形状",
@@ -89,6 +89,7 @@ function reviewVisualStyle(creativeIr, constraints, registry, slotInstanceId) {
   const semanticStyle = String(
     styleIr?.composition?.layoutFamily || constraints?.visualStyle || "干净、清晰、专业的电商商品视觉"
   ).trim();
+  if (styleIr?.sourceType === "user_text") return semanticStyle;
   const languageContext = {
     allowedOriginals: (registry?.facts || []).filter((fact) => fact.lockLevel === "exact").map((fact) => fact.value),
     allowedIdentifiers: ["Logo", "SKU", "TEMU"]
@@ -156,6 +157,30 @@ function approvedClaims(skill, creativeIr, constraints) {
     .filter((claim) => claim && ["verified", "approved"].includes(claim.status));
 }
 
+function assertUserDirectionClaimsAuthorized(skill, creativeIr, constraints, slotInstanceId) {
+  const userDirection = String(constraints?.userDirection || "");
+  if (!userDirection) return;
+  const normalizedDirection = userDirection.toLocaleLowerCase("en-US");
+  const selectedValues = new Set(approvedClaims(skill, creativeIr, constraints).map((claim) => String(claim.value || "").toLocaleLowerCase("en-US")));
+  const unauthorized = (constraints?.claimRegistry || []).map((claim) => String(claim?.value || "").trim()).filter((value) => (
+    value && /[A-Za-z]{2,}/.test(value)
+      && normalizedDirection.includes(value.toLocaleLowerCase("en-US"))
+      && !selectedValues.has(value.toLocaleLowerCase("en-US"))
+  ));
+  if (!unauthorized.length) return;
+  throw createHttpError(400, "VALIDATION_ERROR", "Generated review Prompt contains unexplained English", {
+    slotInstanceId,
+    leaked: [...new Set(unauthorized)].slice(0, 12),
+    repairable: false,
+    issues: unauthorized.slice(0, 12).map((actual) => ({
+      field: `${slotInstanceId}.userDirection`,
+      issueType: "unauthorized_claim",
+      expected: "an approved claim selected by this Creative IR",
+      actual
+    }))
+  });
+}
+
 function approvedClaimLines(skill, creativeIr, constraints) {
   return approvedClaims(skill, creativeIr, constraints).map((claim) => `已核验卖点：${claim.value}`);
 }
@@ -195,6 +220,7 @@ function compilePromptItem(input = {}) {
   if (skill.executorType !== "deterministic" && !creativeIr) {
     throw createHttpError(400, "VALIDATION_ERROR", "Planner and hybrid slots require Creative IR", { slotId: skill.slotId });
   }
+  assertUserDirectionClaimsAuthorized(skill, creativeIr, constraints, input.slotInstanceId || skill.slotId);
 
   const negativeInstructions = [
     ...skill.negativeElements.map((code) => ({ code, text: NEGATIVE_TEXT_BY_CODE[code] || `避免 ${code}` })),
@@ -246,14 +272,21 @@ function compilePromptItem(input = {}) {
     throw createHttpError(400, "VALIDATION_ERROR", "Approved copy is missing a verified Chinese meaning", { copyId: creativeIr?.copy?.approvedCopyId });
   }
   const renderedPromptText = adaptPromptSections(constraints.generationProvider, sections);
-  const allowedOriginals = [
-    ...(registry?.facts || []).filter((fact) => fact.lockLevel === "exact").map((fact) => fact.value),
-    ...approvedClaims(skill, creativeIr, constraints).map((claim) => claim.value),
-    ...(constraints.productVisualIr?.identityAnchors || []).map((anchor) => anchor.value),
-    ...(constraints.productVisualIr?.colors || []).map((color) => color.value),
-    ...(constraints.reviewedObservations?.product || []),
-    ...(constraints.reviewedObservations?.style || [])
-  ];
+  const allowedOriginals = buildAuthorizedOriginals({
+    userOriginals: [
+      constraints.userDirection,
+      constraints.styleIr?.sourceType === "user_text" ? constraints.visualStyle : null
+    ],
+    factOriginals: (registry?.facts || []).filter((fact) => fact.lockLevel === "exact").map((fact) => fact.value),
+    approvedCopyOriginals: englishAdCopy,
+    approvedClaimOriginals: approvedClaims(skill, creativeIr, constraints).map((claim) => claim.value),
+    visualOriginals: [
+      ...(constraints.productVisualIr?.identityAnchors || []).map((anchor) => anchor.value),
+      ...(constraints.productVisualIr?.colors || []).map((color) => color.value),
+      ...(constraints.reviewedObservations?.product || []),
+      ...(constraints.reviewedObservations?.style || [])
+    ]
+  });
   assertChineseReviewPrompt(renderedPromptText, { allowedOriginals, slotInstanceId: input.slotInstanceId });
   return createExecutionPackage({
     slotInstanceId: input.slotInstanceId,
