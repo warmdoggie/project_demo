@@ -160,8 +160,16 @@ async function main() {
     { claimId: "claim_001", copyId: "copy_bad", text: "10X MORE SHINE" },
     { claimId: "claim_002", copyId: "copy_claim_002_01", text: "CLEAR BOTTLE DESIGN" }
   ] }, claims)), "VALIDATION_ERROR", "Unfounded digits and comparison are rejected");
+  const numericClaim = [{ claimId: "claim_numeric", value: "11", status: "pending", source: "user_submitted" }];
+  const preservedNumericCopy = validateCopySuggestions({ items: [
+    { claimId: "claim_numeric", copyId: "copy_numeric", text: "11" }
+  ] }, numericClaim);
+  expect(preservedNumericCopy.items[0].text === "11", "Exact ASCII numeric source copy remains unchanged");
+  await expectReject(() => Promise.resolve(validateCopySuggestions({ items: [
+    { claimId: "claim_numeric", copyId: "copy_numeric_bad", text: "12" }
+  ] }, numericClaim)), "VALIDATION_ERROR", "A letterless copy cannot replace the registered numeric source");
 
-  console.log(JSON.stringify({ ok: true, cases: 23 }, null, 2));
+  console.log(JSON.stringify({ ok: true, cases: 25 }, null, 2));
 }
 
 main().catch((error) => {

@@ -60,7 +60,12 @@ function validateCopySuggestions(value, claims = []) {
     if (copyIds.has(copyId)) fail("Copy suggestion ids must be unique", { copyId });
     copyIds.add(copyId);
     const copy = text(item.text, `${field}.text`);
-    if (!/^[\x00-\x7F]+$/.test(copy) || !/[A-Za-z]/.test(copy)) {
+    const rawSource = String(expectedClaim?.value || "").trim();
+    const exactNumericSource = copy === rawSource
+      && /^[\x00-\x7F]+$/.test(rawSource)
+      && /\d/.test(rawSource)
+      && !/[A-Za-z]/.test(rawSource);
+    if (!/^[\x00-\x7F]+$/.test(copy) || (!/[A-Za-z]/.test(copy) && !exactNumericSource)) {
       fail("Copy suggestion must be English-only ASCII text", {
         claimId,
         repairable: true,
@@ -68,7 +73,7 @@ function validateCopySuggestions(value, claims = []) {
       });
     }
     if (copy.split(/\s+/).length > 8) fail("Copy suggestion exceeds eight words", { claimId });
-    const source = String(expectedClaim?.value || "").toLowerCase();
+    const source = rawSource.toLowerCase();
     const normalizedCopy = copy.toLowerCase();
     const addedRiskTerms = RISK_TERMS.filter((term) => new RegExp(`\\b${term}\\b`, "i").test(normalizedCopy) && !new RegExp(`\\b${term}\\b`, "i").test(source));
     if (addedRiskTerms.length) fail("Copy suggestion adds unsupported regulated or comparative language", { claimId, addedRiskTerms });

@@ -131,6 +131,20 @@ Search by the visible message first, then by module, workflow, status code, or s
 - Confirmed: `2026-08-26`
 - Supersedes: None
 
+## `Copy suggestion must be English-only ASCII text` after repair repeats an exact numeric claim
+
+- Module: `server/agents/openaiCompatiblePromptCopyAgent.js`, `server/scripts/verifyPromptCopyAgent.js`
+- Trigger: Analyze a Prompt optimization plan whose registered source claim is entirely numeric ASCII text, such as the user-submitted selling point `11`, and the copy model preserves that exact source on both the initial and bounded repair responses.
+- Error signature: The `copy_suggestions` stage returns HTTP `400`, code `VALIDATION_ERROR`, and message `Copy suggestion must be English-only ASCII text`; both recorded attempts contain the exact numeric source and the second attempt is marked `repairAttempt: true`.
+- Misleading wrapper: The message implies that the model ignored an English-language repair, but converting `11` to an English phrase would alter an exact source while keeping `11` violates the validator's separate letter requirement.
+- Root cause: `validateCopySuggestions()` required every suggestion to contain an ASCII letter without considering the registered claim source, while the model policy and repair policy prohibited inventing or changing source meaning. A numeric-only source therefore made the two contracts mutually unsatisfiable.
+- Fix: Permit letterless ASCII copy only when it exactly equals the registered source and that source contains a digit; keep rejecting non-ASCII text, punctuation-only text, and any changed numeric value.
+- Regression test: `server/scripts/verifyPromptCopyAgent.js` accepts exact source `11` for claim `11` and rejects `12` for the same claim; the exact-source assertion failed before the repair and the focused verifier passed afterward.
+- Verification: `node server/scripts/verifyPromptCopyAgent.js`; `node server/scripts/verifyPromptContractRunner.js`; `node server/scripts/verifyPromptOptimization.js`; `node server/scripts/verifyHttpApi.js`; `npm.cmd run encoding:check`; `git diff --check`
+- Evidence: Plan `prompt_plan_1787891481156_5722e50021e3`, execution `prompt_execution_1787891484046_7d29fd6bf467`, and stage `prompt_stage_1787891484047_c57f9f537b31` recorded initial and repair responses with `text: "11"`; observed focused RED/GREEN evidence on `2026-08-28`.
+- Confirmed: `2026-08-28`
+- Supersedes: None
+
 ## `INCOMPLETE_RESPONSE: Prompt copy response was incomplete` during Prompt analysis
 
 - Module: `server/agents/openaiCompatiblePromptCopyAgent.js`, `server/scripts/verifyPromptCopyAgent.js`
