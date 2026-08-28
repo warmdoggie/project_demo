@@ -248,11 +248,11 @@ function creativeLanguageContext(factRegistry, context = {}, slotInstanceId, app
     .map((anchor) => anchor.value);
   return {
     allowedOriginals: buildAuthorizedOriginals({
-      userOriginals: context.userDirections?.[slotInstanceId],
       factOriginals: exactFacts.map((fact) => fact.value),
       approvedCopyOriginals: approvedCopyId ? context.approvedCopy?.[approvedCopyId] : null,
       visualOriginals: visualIdentityOriginals
     }),
+    originalSources: context.originalSourcesBySlot?.[slotInstanceId] || [],
     canonicalOriginals: buildAuthorizedOriginals({
       factOriginals: exactFacts.map((fact) => fact.value),
       visualOriginals: visualIdentityOriginals

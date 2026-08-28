@@ -42,9 +42,9 @@ const DEFAULT_COPY_MEANINGS = Object.freeze({
   hero: "发现产品细节", usage_scene: "专为日常使用而设计", multi_angle: "查看每个角度", ambient_scene: "生来出众", model: "查看完整效果", core_selling_point: "探索产品", product_detail: "近距离查看", comparison: "比较产品细节", dimensions: "产品尺寸", specification_table: "产品规格", accessories: "包装内含物", craft: "用心制作", sku_series: "探索产品系列", ingredients: "产品成分", usage_advice: "使用方法", after_sales: "客户支持", purchase_guide: "选择适合的选项"
 });
 
-function scrubAllowedOriginals(value, { allowedOriginals = [], allowedIdentifiers = [] } = {}) {
+function scrubAllowedOriginals(value, { allowedOriginals = [], allowedIdentifiers = [], originalSources = [] } = {}) {
   let scrubbed = String(value || "");
-  [...new Set([...allowedOriginals, ...allowedIdentifiers].map((item) => String(item || "").trim()).filter(Boolean))]
+  [...new Set([...allowedOriginals, ...allowedIdentifiers, ...sourceAuthorizedFragments(value, originalSources)].map((item) => String(item || "").trim()).filter(Boolean))]
     .sort((left, right) => right.length - left.length)
     .forEach((original) => {
       let cursor = 0;
@@ -76,6 +76,72 @@ function buildAuthorizedOriginals(groups = {}) {
   return [...new Set(Object.values(groups).flatMap((values) => (
     Array.isArray(values) ? values : [values]
   )).map((value) => String(value || "").trim()).filter(Boolean))];
+}
+
+function containsBoundedOriginal(value, original) {
+  let cursor = 0;
+  while (cursor < value.length) {
+    const index = value.indexOf(original, cursor);
+    if (index < 0) return false;
+    const startsWithLatin = /[A-Za-z0-9]/.test(original[0]);
+    const endsWithLatin = /[A-Za-z0-9]/.test(original.at(-1));
+    if ((!startsWithLatin || !/[A-Za-z0-9]/.test(value[index - 1] || ""))
+      && (!endsWithLatin || !/[A-Za-z0-9]/.test(value[index + original.length] || ""))) return true;
+    cursor = index + 1;
+  }
+  return false;
+}
+
+function sourceAuthorizedFragments(value, sources = []) {
+  const target = String(value || "");
+  const sourceValues = sources.map((source) => String(source?.value || "").trim()).filter(Boolean);
+  if (!target || !sourceValues.length) return [];
+  const words = [...target.matchAll(/[A-Za-z][A-Za-z0-9]*/g)].map((match) => ({
+    start: match.index,
+    end: match.index + match[0].length
+  }));
+  const fragments = [];
+  let start = 0;
+  while (start < words.length) {
+    let longest = null;
+    let longestEnd = start - 1;
+    for (let end = start; end < words.length; end += 1) {
+      if (end > start && !/^[\s-]+$/.test(target.slice(words[end - 1].end, words[end].start))) break;
+      const candidate = target.slice(words[start].start, words[end].end);
+      if (sourceValues.some((source) => containsBoundedOriginal(source, candidate))) {
+        longest = candidate;
+        longestEnd = end;
+      }
+    }
+    if (longest) fragments.push(longest);
+    start = longest ? longestEnd + 1 : start + 1;
+  }
+  return buildAuthorizedOriginals({ fragments });
+}
+
+function userOriginalSource({ sourceType = "user_direction", sourceId, value } = {}) {
+  const normalizedId = String(sourceId || "").trim();
+  const normalizedValue = String(value || "").trim();
+  if (!normalizedId || !normalizedValue) return null;
+  return {
+    sourceType,
+    sourceId: normalizedId,
+    value: normalizedValue
+  };
+}
+
+function buildCreativeOriginalSources(slots = [], { visualStyle } = {}) {
+  return Object.fromEntries(slots.map((slot) => {
+    const sourceId = String(slot?.slotInstanceId || slot?.id || "").trim();
+    return [sourceId, [
+      userOriginalSource({ sourceId, value: slot?.userDirection }),
+      userOriginalSource({ sourceType: "user_visual_style", sourceId: "suite_visual_style", value: visualStyle })
+    ].filter(Boolean)];
+  }).filter(([sourceId]) => sourceId));
+}
+
+function originalSourceValues(sources = [], value = "") {
+  return sourceAuthorizedFragments(value, sources);
 }
 
 function canonicalizeAllowedOriginalFragments(value, { allowedOriginals = [], allowedIdentifiers = [] } = {}) {
@@ -165,11 +231,8 @@ function defaultCopyMeaning(slotId) {
   reviewLabel(slotId, `default copy meaning for ${slotId}`);
 }
 
-function assertChineseReviewPrompt(prompt, { allowedOriginals = [], slotInstanceId } = {}) {
-  let scrubbed = String(prompt || "");
-  [...new Set(allowedOriginals.map((value) => String(value || "").trim()).filter(Boolean))]
-    .sort((left, right) => right.length - left.length)
-    .forEach((original) => { scrubbed = scrubbed.split(original).join(""); });
+function assertChineseReviewPrompt(prompt, { allowedOriginals = [], originalSources = [], slotInstanceId } = {}) {
+  let scrubbed = scrubAllowedOriginals(prompt, { allowedOriginals, originalSources });
   scrubbed = scrubbed.replace(/Logo|SKU|TEMU/g, "");
   const leaked = scrubbed.match(/[A-Za-z]{2,}(?:[ -][A-Za-z]{2,})*/g) || [];
   if (leaked.length) {
@@ -185,4 +248,4 @@ function assertChineseReviewPrompt(prompt, { allowedOriginals = [], slotInstance
   return prompt;
 }
 
-module.exports = { assertGeneratedChinese, assertChineseReviewPrompt, buildAuthorizedOriginals, canonicalizeAllowedOriginalFragments, defaultCopyMeaning, isGeneratedChinese, localizeRegisteredReviewTokens, reviewLabel };
+module.exports = { assertGeneratedChinese, assertChineseReviewPrompt, buildAuthorizedOriginals, buildCreativeOriginalSources, canonicalizeAllowedOriginalFragments, defaultCopyMeaning, isGeneratedChinese, localizeRegisteredReviewTokens, originalSourceValues, reviewLabel, sourceAuthorizedFragments, userOriginalSource };

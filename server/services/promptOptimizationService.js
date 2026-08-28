@@ -24,6 +24,7 @@ const { normalizePromptBrief } = require("./promptBriefNormalizer");
 const { approvedCopyMap, approvedCopyMeaningMap, createClaimRegistry, reviewClaims } = require("./promptClaimRegistry");
 const { appendEnglishAdCopyInstruction, buildAssetManifest, fingerprintPromptInput, generationVersionBundle, IDENTITY_CREATIVE_VERSION_BUNDLE, PROMPT_VERSION_BUNDLE, stableValue } = require("./promptExecutionPackage");
 const { resolvePromptStrategy } = require("./promptStrategyRegistry");
+const { buildCreativeOriginalSources } = require("./promptReviewLocalization");
 const { normalizeTemuSuiteSlots } = require("./temuSuiteTemplate");
 const { assertPipelineCreationEnabled, assertPipelineExecutionEnabled, getPromptPipeline, resolvePipelineVersion } = require("./promptPipelineRegistry");
 const {
@@ -1061,10 +1062,7 @@ async function compileLegacyPlanItems({ planId, actorInput }) {
     failureStage = "schema";
     validateCreativeIr(result.items, plannerSlots, registry, {
       approvedCopy,
-      userDirections: Object.fromEntries(plannerSlots.map((slot) => [
-        slot.slotInstanceId || slot.id,
-        String(slot.userDirection || "")
-      ])),
+      originalSourcesBySlot: buildCreativeOriginalSources(plannerSlots, { visualStyle: plan.visualStyle }),
       claimRegistry: plan.claimRegistry || [],
       assetManifest: buildAssetManifest(assetManifestInput),
       strategies,

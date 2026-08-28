@@ -1310,13 +1310,13 @@ async function main() {
       sourceAssetIds: ["asset_standard"]
     },
     suiteSlots: [
-      { slotInstanceId: "suite_slot_01", slotIndex: 1, slotType: "hero", userDirection: "为 Eleven 做 premium hero" },
+      { slotInstanceId: "suite_slot_01", slotIndex: 1, slotType: "hero", userDirection: "突出清透持妆效果" },
       { slotInstanceId: "suite_slot_02", slotIndex: 2, slotType: "core_selling_point" },
       { slotInstanceId: "suite_slot_03", slotIndex: 3, slotType: "dimensions" },
       { slotInstanceId: "suite_slot_04", slotIndex: 4, slotType: "multi_angle" }
     ],
     styleReferenceAssetIds: ["asset_style"],
-    visualStyle: "简洁高级的美妆商业风格"
+    visualStyle: "Clean Girl 清透持妆，高级简约的美妆商业风格"
   }, "designer_1");
   const duplicateCreated = await createPromptOptimization({
     taskId: "task_temugloss",
@@ -1550,7 +1550,7 @@ async function main() {
     return {
       ...result,
       items: result.items.map((item, index) => index === 0
-        ? { ...item, objective: `遵循用户原文：${input.slots[0].userDirection}` }
+        ? { ...item, objective: "延续 Clean Girl 风格并用中文描述清透妆效" }
         : item)
     };
   };
@@ -1571,8 +1571,8 @@ async function main() {
   expect(planned.items.every((item) => /^[\x00-\x7F\s\p{P}]+$/u.test(item.englishAdCopy)), "Advertising copy remains English-only");
   expect(planned.items.every((item) => item.promptVersion === 1), "Generated prompts begin at version one");
   expect(planned.items.every((item) => item.objective), "Every compiled item keeps a review title");
-  expect(planned.items.find((item) => item.slotInstanceId === "suite_slot_01").objective.includes("为 Eleven 做 premium hero"),
-    "Service-level Creative IR revalidation preserves the complete mixed-language user original");
+  expect(planned.items.find((item) => item.slotInstanceId === "suite_slot_01").objective.includes("Clean Girl"),
+    "Service validation and compilation preserve a bounded English phrase from the user original");
   expect(planned.items.find((item) => item.slotId === "dimensions").creativePlan === null, "Deterministic slots compile without Creative IR");
   expect(planned.items.find((item) => item.slotId === "dimensions").chinesePrompt.includes("120 × 20 × 20 mm"), "Deterministic required facts are injected");
   expect(!planned.items.find((item) => item.slotId === "core_selling_point").chinesePrompt.includes("HIGH SHINE FINISH"), "Approved copy stays outside the Chinese review Prompt");

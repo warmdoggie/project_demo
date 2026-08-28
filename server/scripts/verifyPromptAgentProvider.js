@@ -7,7 +7,7 @@ const { classifyPromptProviderFailure, planSlots, planSlotsWithConfig, selectPro
 const { normalizeCreativeIrFactReferences, validateCreativeIr, validateIdentityCreativeItem } = require("../agents/creativeIrValidator");
 const mockTemuPromptAgent = require("../agents/mockTemuPromptAgent");
 const { buildFactRegistry } = require("../services/promptFactRegistry");
-const { assertChineseReviewPrompt, canonicalizeAllowedOriginalFragments, isGeneratedChinese } = require("../services/promptReviewLocalization");
+const { assertChineseReviewPrompt, buildCreativeOriginalSources, canonicalizeAllowedOriginalFragments, isGeneratedChinese, originalSourceValues, sourceAuthorizedFragments } = require("../services/promptReviewLocalization");
 const { ROLE_SPECS, getPromptRoleConfig, getPromptRoleReadiness } = require("../config/promptModelRoles");
 const { planCreativeConceptsWithConfig } = require("../agents/identityCreativePlanner");
 const { planSlotsWithConfig: planIdentityLayoutsWithConfig } = require("../agents/identityCreativeLayoutPlanner");
@@ -572,18 +572,39 @@ async function main() {
   });
   expect(mixedUserDirectionCalls === 1 && mixedUserDirectionResult.items[0].objective.includes(mixedUserDirectionText),
     "A mixed-language user original remains authorized when the planner quotes it exactly");
+  const cleanGirlUserDirection = "要求清透持妆，突出 Clean Girl 高级简约风格";
+  const cleanGirlInput = input();
+  cleanGirlInput.visualStyle = cleanGirlUserDirection;
+  cleanGirlInput.slots = cleanGirlInput.slots.map((slot) => ({ ...slot, userDirection: "" }));
   let partialUserDirectionCalls = 0;
-  await expectReject(() => planSlotsWithConfig(mixedUserDirectionInput, {
+  const partialUserDirectionResult = await planSlotsWithConfig(cleanGirlInput, {
     baseUrl: "https://example.com/v1", apiKey: "secret", model: "qwen3.7-plus",
     fetchImpl: async () => {
       partialUserDirectionCalls += 1;
       return response({
         model: "qwen-resolved",
-        choices: [{ message: { content: JSON.stringify({ items: [creativeItem({ objective: "采用 premium hero 视觉" })] }) }, finish_reason: "stop" }]
+        choices: [{ message: { content: JSON.stringify({ items: [creativeItem({ objective: "延续 Clean Girl 风格并用中文描述清透妆效" })] }) }, finish_reason: "stop" }]
       });
     }
-  }), "VALIDATION_ERROR", "A partial English phrase copied from user input remains generated prose and is rejected");
-  expect(partialUserDirectionCalls === 2, "Partial user-source text receives only the bounded language repair attempt");
+  });
+  expect(partialUserDirectionCalls === 1
+    && partialUserDirectionResult.items[0].objective.includes("Clean Girl"),
+  "A bounded English phrase quoted from a longer suite visual style retains its user-source authorization");
+  const cleanGirlSources = buildCreativeOriginalSources(cleanGirlInput.slots, {
+    visualStyle: cleanGirlInput.visualStyle
+  }).suite_slot_01;
+  assert.deepEqual(cleanGirlSources, [{
+    sourceType: "user_visual_style",
+    sourceId: "suite_visual_style",
+    value: cleanGirlUserDirection
+  }], "Suite visual style retains a compact server-owned source record for every slot");
+  expect(originalSourceValues(cleanGirlSources, "延续 Clean Girl 风格").includes("Clean Girl"),
+    "The visual-style source record authorizes the exact bounded phrase quoted by Qwen");
+  assert.equal(isGeneratedChinese("延续 Clean Girls 风格", { originalSources: cleanGirlSources }), false,
+    "A visual-style source phrase does not authorize a longer unregistered English word");
+  const longVisualStyle = Array.from({ length: 80 }, (_, index) => `Word${index}`).join(" ");
+  assert.deepEqual(sourceAuthorizedFragments(longVisualStyle, [{ value: longVisualStyle }]), [longVisualStyle],
+    "A long exact user original produces one maximal authorized fragment instead of quadratic overlaps");
   const approvedCopyInput = input();
   approvedCopyInput.approvedCopy = { copy_eleven: "Eleven" };
   const approvedCopyCreative = creativeItem({

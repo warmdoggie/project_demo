@@ -9,6 +9,7 @@ const { resolvePromptStrategy } = require("../services/promptStrategyRegistry");
 const { contractInstruction } = require("./promptResponseContracts");
 const { runPromptContract } = require("./promptContractRunner");
 const { hashRawResponse, responseKeys, sanitizeResponsePreview } = require("../services/promptModelDiagnostics");
+const { buildCreativeOriginalSources } = require("../services/promptReviewLocalization");
 const { createId } = require("../utils/ids");
 const {
   buildSuiteDiversityBlueprint,
@@ -692,10 +693,7 @@ async function planSlotsWithConfig(input, config = {}) {
             : latestNormalizedItems;
         const validated = validateCreativeIr(candidateItems, input.slots, factRegistry, {
           approvedCopy: input.approvedCopy || {},
-          userDirections: Object.fromEntries(input.slots.map((slot) => [
-            slot.slotInstanceId || slot.id,
-            String(slot.userDirection || "")
-          ])),
+          originalSourcesBySlot: buildCreativeOriginalSources(input.slots, { visualStyle: input.visualStyle }),
           claimRegistry: input.claimRegistry || [],
           assetManifest: contract.assetManifest,
           strategies: contract.strategies,

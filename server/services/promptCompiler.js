@@ -3,7 +3,7 @@ const { buildAssetManifest, createExecutionPackage } = require("./promptExecutio
 const { adaptPromptSections } = require("./promptProviderAdapter");
 const { COMMON_PRODUCT_IDENTITY_LOCKS, NEGATIVE_TEXT_BY_CODE } = require("./productRetouchPolicy");
 const { renderVisualConstraintSections } = require("../visualOntology/promptConstraintAdapter");
-const { assertChineseReviewPrompt, buildAuthorizedOriginals, defaultCopyMeaning, isGeneratedChinese, reviewLabel } = require("./promptReviewLocalization");
+const { assertChineseReviewPrompt, buildAuthorizedOriginals, defaultCopyMeaning, isGeneratedChinese, reviewLabel, userOriginalSource } = require("./promptReviewLocalization");
 
 const PRODUCT_IDENTITY_LOCK_TEXT_BY_CODE = Object.freeze({
   shape: "产品形状",
@@ -272,11 +272,11 @@ function compilePromptItem(input = {}) {
     throw createHttpError(400, "VALIDATION_ERROR", "Approved copy is missing a verified Chinese meaning", { copyId: creativeIr?.copy?.approvedCopyId });
   }
   const renderedPromptText = adaptPromptSections(constraints.generationProvider, sections);
+  const userOriginalSources = [
+    userOriginalSource({ sourceId: input.slotInstanceId, value: constraints.userDirection }),
+    userOriginalSource({ sourceType: "user_visual_style", sourceId: "suite_visual_style", value: constraints.visualStyle })
+  ].filter(Boolean);
   const allowedOriginals = buildAuthorizedOriginals({
-    userOriginals: [
-      constraints.userDirection,
-      constraints.styleIr?.sourceType === "user_text" ? constraints.visualStyle : null
-    ],
     factOriginals: (registry?.facts || []).filter((fact) => fact.lockLevel === "exact").map((fact) => fact.value),
     approvedCopyOriginals: englishAdCopy,
     approvedClaimOriginals: approvedClaims(skill, creativeIr, constraints).map((claim) => claim.value),
@@ -287,7 +287,7 @@ function compilePromptItem(input = {}) {
       ...(constraints.reviewedObservations?.style || [])
     ]
   });
-  assertChineseReviewPrompt(renderedPromptText, { allowedOriginals, slotInstanceId: input.slotInstanceId });
+  assertChineseReviewPrompt(renderedPromptText, { allowedOriginals, originalSources: userOriginalSources, slotInstanceId: input.slotInstanceId });
   return createExecutionPackage({
     slotInstanceId: input.slotInstanceId,
     slotIndex: input.slotIndex,
