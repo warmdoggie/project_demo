@@ -1,6 +1,7 @@
 const { createHttpError } = require("../utils/errors");
 
 const HAN = /[\u3400-\u9fff]/u;
+const HAN_CHARACTER = /[\u3400-\u9fff]/gu;
 const LATIN_WORD = /[A-Za-z]{2,}/u;
 
 const REVIEW_LABELS = Object.freeze({
@@ -184,6 +185,26 @@ function isGeneratedChinese(value, options = {}) {
   return HAN.test(normalized) && !LATIN_WORD.test(scrubAllowedOriginals(normalized, options));
 }
 
+function isArtistFacingChinese(value, { minHanCharacters = 4 } = {}) {
+  const normalized = String(value || "");
+  return (normalized.match(HAN_CHARACTER) || []).length >= minHanCharacters;
+}
+
+function assertArtistFacingChinese(value, field, options = {}) {
+  const normalized = String(value || "").trim();
+  if (isArtistFacingChinese(normalized, options)) return normalized;
+  throw createHttpError(400, "VALIDATION_ERROR", `${field} must include readable Simplified Chinese`, {
+    field,
+    repairable: options.repairable !== false,
+    issues: [{
+      field,
+      issueType: "language",
+      expected: `at least ${options.minHanCharacters || 4} Chinese characters; English names and terms are allowed`,
+      actual: normalized.slice(0, 120)
+    }]
+  });
+}
+
 function localizeRegisteredReviewTokens(value, registeredTokens = []) {
   let localized = String(value || "");
   [...new Set([
@@ -231,21 +252,9 @@ function defaultCopyMeaning(slotId) {
   reviewLabel(slotId, `default copy meaning for ${slotId}`);
 }
 
-function assertChineseReviewPrompt(prompt, { allowedOriginals = [], originalSources = [], slotInstanceId } = {}) {
-  let scrubbed = scrubAllowedOriginals(prompt, { allowedOriginals, originalSources });
-  scrubbed = scrubbed.replace(/Logo|SKU|TEMU/g, "");
-  const leaked = scrubbed.match(/[A-Za-z]{2,}(?:[ -][A-Za-z]{2,})*/g) || [];
-  if (leaked.length) {
-    throw createHttpError(400, "VALIDATION_ERROR", "Generated review Prompt contains unexplained English", {
-      slotInstanceId,
-      leaked: [...new Set(leaked)].slice(0, 12),
-      repairable: false,
-      issues: leaked.slice(0, 12).map((actual) => ({
-        field: `${slotInstanceId}.renderedPromptText`, issueType: "language", expected: "Simplified Chinese or an allowed product original", actual
-      }))
-    });
-  }
+function assertChineseReviewPrompt(prompt, { slotInstanceId } = {}) {
+  assertArtistFacingChinese(prompt, `${slotInstanceId}.renderedPromptText`, { minHanCharacters: 4, repairable: false });
   return prompt;
 }
 
-module.exports = { assertGeneratedChinese, assertChineseReviewPrompt, buildAuthorizedOriginals, buildCreativeOriginalSources, canonicalizeAllowedOriginalFragments, defaultCopyMeaning, isGeneratedChinese, localizeRegisteredReviewTokens, originalSourceValues, reviewLabel, sourceAuthorizedFragments, userOriginalSource };
+module.exports = { assertGeneratedChinese, assertArtistFacingChinese, assertChineseReviewPrompt, buildAuthorizedOriginals, buildCreativeOriginalSources, canonicalizeAllowedOriginalFragments, defaultCopyMeaning, isArtistFacingChinese, isGeneratedChinese, localizeRegisteredReviewTokens, originalSourceValues, reviewLabel, sourceAuthorizedFragments, userOriginalSource };

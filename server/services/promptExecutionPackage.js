@@ -76,6 +76,7 @@ function appendEnglishAdCopyInstruction(renderedPromptText, englishAdCopy) {
 function englishCopyInstruction(englishAdCopy, copyIsInPrompt = false) {
   return [
     "【画面文字硬约束】",
+    "美术说明中的文字只用于描述视觉意图，不得作为画面新增文字来源；画面新增广告文字只认本节的结构化文案。",
     copyIsInPrompt
       ? "正文中已存在与英文广告文案相同的原文；无需再次添加，只须确保画面广告文案逐字使用该原文，不得翻译、改写、增删或替换。"
       : `新增广告文字必须逐字使用以下英文原文，不得翻译、改写、增删或替换：${englishAdCopy}`,

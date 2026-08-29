@@ -48,6 +48,7 @@ async function main() {
   const promptOptimizationService = require("../services/promptOptimizationService");
   const taskService = require("../services/taskService");
   const generationProvider = require("../providers/generationProvider");
+  const { compileGptImageRequest } = require("../providers/gptImageRequestCompiler");
   const { compileNanoBananaRequest } = require("../providers/nanoBananaRequestCompiler");
   const generationRunner = require("../services/generationRunner");
   const generationService = require("../services/generationService");
@@ -1730,6 +1731,15 @@ async function main() {
   expect(generated.job.prompt.userPrompt.includes(planned.items[1].englishAdCopy), "Generation receives the exact English ad copy");
   expect(generated.job.prompt.userPrompt.includes("不得出现中文广告文字或其他未授权新增文字"), "Generation forbids Chinese and unapproved added text");
   expect((generated.job.prompt.userPrompt.match(new RegExp(escapeRegExp(planned.items[1].englishAdCopy), "g")) || []).length === 1, "Generation instruction carries the exact English copy once");
+  const compiledLegacyGptRequest = await compileGptImageRequest(generated.job, {
+    model: "gpt-image-2",
+    count: 1,
+    config: { imageSizeParameter: "size", includeQuality: true, referenceImagesParameter: "image_urls" }
+  });
+  expect(compiledLegacyGptRequest.body.prompt.includes("美术说明中的文字只用于描述视觉意图，不得作为画面新增文字来源"),
+    "The final GPT Image request receives the runtime artist-prose boundary");
+  expect(compiledLegacyGptRequest.body.prompt.includes(planned.items[1].englishAdCopy),
+    "The final GPT Image request receives the structured English advertising copy");
   expect(!generated.job.prompt.userPrompt.includes(englishSourceCopyItem.englishAdCopyChineseMeaning), "English-source fallback meaning never enters generation");
   const defaultCopyItem = planned.items.find((item) => item.englishAdCopyChineseMeaning === "发现产品细节");
   const defaultCopyGeneration = await startItemGeneration(defaultCopyItem.id, {}, "designer_1");

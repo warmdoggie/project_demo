@@ -965,6 +965,27 @@ async function main() {
   });
   expect(!approved.renderedPromptText.includes("GLASS-LIKE SHINE"), "Approved copy stays outside the rendered prompt");
   expect(approved.englishAdCopyChineseMeaning === "高光泽质感", "Approved copy meaning is review content without an embedded UI label");
+  const copyLikeArtistProse = compilePromptItem({
+    ...base,
+    creativeIr: {
+      ...approvedIr,
+      objective: "突出 headline ELEVATE YOUR ROUTINE 中文构图"
+    },
+    constraints: {
+      ...base.constraints,
+      approvedCopy: { copy_001: "GLASS-LIKE SHINE" },
+      approvedCopyMeanings: { copy_001: "高光泽质感" },
+      claimRegistry: [{ claimId: "claim_001", value: "高光泽质感", status: "approved", source: "user_verified" }]
+    }
+  });
+  expect(copyLikeArtistProse.englishAdCopy === "GLASS-LIKE SHINE",
+    "Artist prose cannot replace the advertising copy selected by approvedCopyId");
+  const copyLikeArtistRuntimePrompt = appendEnglishAdCopyInstruction(
+    copyLikeArtistProse.renderedPromptText,
+    copyLikeArtistProse.englishAdCopy
+  );
+  expect(copyLikeArtistRuntimePrompt.includes("美术说明中的文字只用于描述视觉意图，不得作为画面新增文字来源"),
+    "Runtime Prompt declares that artist prose is not a renderable copy source");
   const elevenCopyId = "copy_eleven";
   const elevenCopy = compilePromptItem({
     ...base,
@@ -1120,15 +1141,19 @@ async function main() {
   });
   expect(groupedClaims.renderedPromptText.includes("SKU 03 | Rose · claims: 玫瑰光泽"), "A verified SKU claim reaches a restricted selling-point prompt with its identity");
   expect(groupedClaims.renderedPromptText.includes("SKU 04 | Coral · claims: 珊瑚光泽"), "Every verified grouped claim reaches the restricted selling-point prompt");
-  let leakageError;
+  const mixedStylePrompt = compilePromptItem({ ...base, constraints: { ...base.constraints, styleIr: { ...styleFixture, graphicMotifs: ["sharp diagonal highlight"] } } });
+  expect(mixedStylePrompt.renderedPromptText.includes("sharp diagonal highlight"),
+    "A Chinese-readable review Prompt may preserve English visual terminology");
+  let englishOnlyError;
   try {
-    compilePromptItem({ ...base, constraints: { ...base.constraints, styleIr: { ...styleFixture, graphicMotifs: ["sharp diagonal highlight"] } } });
+    assertChineseReviewPrompt("Create a premium Halloween party hero image", { slotInstanceId: "suite_slot_01" });
   } catch (error) {
-    leakageError = error;
+    englishOnlyError = error;
   }
-  expect(leakageError?.code === "VALIDATION_ERROR", "Unexplained style English must fail compilation");
-  expect(leakageError?.details?.slotInstanceId === "suite_slot_01" && leakageError.details.leaked.includes("sharp diagonal highlight"), "Leakage error identifies the slot and leaked fragment");
-  expect(assertChineseReviewPrompt("FRAME，SKU 03，Rose Gold，120 × 20 mm", { allowedOriginals: ["FRAME", "SKU 03", "Rose Gold", "120 × 20 mm"], slotInstanceId: "suite_slot_01" }), "Allowed product originals pass the review gate");
+  expect(englishOnlyError?.code === "VALIDATION_ERROR", "An English-only review Prompt remains rejected");
+  expect(assertChineseReviewPrompt("突出 FRAME、SKU 03、Rose Gold 和 120 × 20 mm 产品信息", {
+    allowedOriginals: ["FRAME", "SKU 03", "Rose Gold", "120 × 20 mm"], slotInstanceId: "suite_slot_01"
+  }), "Chinese-readable guidance with allowed product originals passes the review gate");
 
   console.log(JSON.stringify({ ok: true }, null, 2));
 }

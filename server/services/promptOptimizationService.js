@@ -1716,14 +1716,15 @@ async function startLegacyItemGeneration({ itemId, input = {}, actorInput }) {
   const renderedPromptText = fidelityRepairText
     ? `${item.renderedPromptText}\n\n针对上一次产品保真失败，必须修复以下问题：${fidelityRepairText}。继续严格遵守全部产品锁定事实，不得通过改变其他产品特征规避问题。`
     : item.renderedPromptText;
+  const runtimePromptText = appendEnglishAdCopyInstruction(renderedPromptText, item.englishAdCopy);
   const versionBundle = generationVersionBundle({ pipelineVersion: pipelineVersionForRead(item), versions: item.versions });
   const result = await generationService.createGenerationJob(item.taskId, {
     requestedCount: 1,
     imageType: item.slotType || item.slotId,
     inputAssetIds: item.assetManifest.map((asset) => asset.assetId),
     prompt: {
-      userPrompt: appendEnglishAdCopyInstruction(renderedPromptText, item.englishAdCopy),
-      renderedPromptText,
+      userPrompt: runtimePromptText,
+      renderedPromptText: runtimePromptText,
       negativeInstructions: item.negativeInstructions,
       assetManifest: item.assetManifest,
       inputFingerprint: item.inputFingerprint,
