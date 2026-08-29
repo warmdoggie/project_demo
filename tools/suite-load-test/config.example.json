@@ -1,0 +1,21 @@
+{
+  "baseUrl": "https://frame.heciai.net",
+  "durationMinutes": 300,
+  "drainMinutes": 30,
+  "concurrency": 2,
+  "pollIntervalMs": 5000,
+  "maxSuiteStarts": 200,
+  "maxConsecutiveLaunchFailures": 3,
+  "planIds": [
+    "REPLACE_WITH_CONFIRMED_PLAN_ID_1",
+    "REPLACE_WITH_CONFIRMED_PLAN_ID_2"
+  ],
+  "modelConfig": {
+    "provider": "apimart",
+    "model": "gpt-image-2",
+    "size": "1:1",
+    "quality": "high"
+  },
+  "outputDirectory": "../../outputs/load-tests",
+  "executionConfirmed": false
+}

@@ -2,6 +2,8 @@
   "scripts": {
     "start": "node server/index.js",
     "dev": "node server/index.js",
+    "load:suite": "node tools/suite-load-test/run.js",
+    "verify:suite-load-test": "node server/scripts/verifySuiteLoadTest.js",
     "encoding:check": "node server/scripts/checkEncoding.js",
     "auth:reset-admin": "node server/scripts/resetAdminPassword.js",
     "errors:export": "node server/scripts/exportErrorEvents.js",

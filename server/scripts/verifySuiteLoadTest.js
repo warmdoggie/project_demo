@@ -1,0 +1,261 @@
+const assert = require("node:assert/strict");
+const { spawnSync } = require("node:child_process");
+const fs = require("node:fs");
+const http = require("node:http");
+const os = require("node:os");
+const path = require("node:path");
+
+const {
+  assertExecutionAuthorized,
+  FrameApiClient,
+  renderMarkdownReport,
+  runSuiteLoadTest,
+  validateConfig
+} = require("../../tools/suite-load-test");
+
+function confirmedPlan(planId) {
+  return {
+    plan: { id: planId, status: "confirmed" },
+    items: Array.from({ length: 6 }, (_, index) => ({
+      id: `${planId}-item-${index + 1}`,
+      slotInstanceId: `${planId}-slot-${index + 1}`,
+      slotIndex: index + 1
+    }))
+  };
+}
+
+async function main() {
+  const baseConfig = {
+    baseUrl: "https://frame.example.test",
+    durationMinutes: 300,
+    drainMinutes: 30,
+    concurrency: 2,
+    pollIntervalMs: 1000,
+    maxSuiteStarts: 2,
+    planIds: ["plan-a", "plan-b"],
+    modelConfig: { provider: "apimart", model: "gpt-image-2", size: "1:1", quality: "high" }
+  };
+
+  assert.throws(
+    () => validateConfig({ ...baseConfig, concurrency: 3 }),
+    /concurrency cannot exceed the number of planIds/,
+    "A lane without its own confirmed plan would defeat per-task concurrency isolation"
+  );
+  assert.throws(
+    () => assertExecutionAuthorized({ execute: true, allowPaidTraffic: false, executionConfirmed: true }),
+    /FRAME_LOAD_TEST_ALLOW_PAID=true/,
+    "The CLI must require the process-level paid traffic switch"
+  );
+  assert.throws(
+    () => assertExecutionAuthorized({ execute: true, allowPaidTraffic: true, executionConfirmed: false }),
+    /executionConfirmed/,
+    "The CLI must also require confirmation in the reviewed config"
+  );
+
+  const launches = [];
+  const jobStatuses = new Map();
+  const api = {
+    async getPlan(planId) {
+      return confirmedPlan(planId);
+    },
+    async startSuite(planId, input) {
+      launches.push({ planId, input });
+      const launchIndex = launches.length;
+      const jobs = Array.from({ length: 6 }, (_, index) => {
+        const jobId = `job-${launchIndex}-${index + 1}`;
+        jobStatuses.set(jobId, launchIndex === 2 && index === 5 ? "failed" : "succeeded");
+        return { slotInstanceId: `${planId}-slot-${index + 1}`, job: { id: jobId } };
+      });
+      return { jobs };
+    },
+    async getJob(jobId) {
+      const status = jobStatuses.get(jobId);
+      return {
+        job: {
+          id: jobId,
+          status,
+          prompt: { internalSecret: "prompt-must-not-enter-report" },
+          slots: [{
+            id: `${jobId}-slot`,
+            status,
+            failureCategory: status === "failed" ? "rate_limit" : undefined,
+            startedAt: "2026-08-29T00:00:01.000Z",
+            completedAt: "2026-08-29T00:00:05.000Z"
+          }]
+        }
+      };
+    }
+  };
+
+  let clockMs = Date.parse("2026-08-29T00:00:00.000Z");
+  const progressEvents = [];
+  const report = await runSuiteLoadTest(baseConfig, {
+    api,
+    now: () => clockMs,
+    sleep: async (delayMs) => { clockMs += delayMs; },
+    onEvent: (event) => progressEvents.push(event)
+  });
+
+  assert.equal(launches.length, 2, "The deterministic suite cap must prevent a third paid launch");
+  assert.deepEqual(
+    launches.map((entry) => entry.planId).sort(),
+    ["plan-a", "plan-b"],
+    "Each concurrent lane must use a distinct plan"
+  );
+  assert.ok(
+    launches.every((entry) => entry.input.regenerateSlotIds.length === 6),
+    "Every repeated suite run must explicitly regenerate all six plan slots"
+  );
+  assert.equal(report.summary.suitesStarted, 2);
+  assert.equal(report.summary.suitesTerminal, 2);
+  assert.equal(report.summary.suitesSucceeded, 1);
+  assert.equal(report.summary.suitesFailed, 1);
+  assert.equal(report.summary.slotsSucceeded, 11);
+  assert.equal(report.summary.slotsFailed, 1);
+  assert.equal(report.summary.suiteSuccessRate, 0.5);
+  assert.equal(report.summary.slotSuccessRate, 11 / 12);
+  assert.equal(report.summary.failureCategories.rate_limit, 1);
+  assert.equal(report.summary.maxActiveSuitesObserved, 2);
+  assert.doesNotMatch(JSON.stringify(report), /prompt-must-not-enter-report/, "Reports must project jobs to non-sensitive fields");
+  assert.deepEqual(
+    [...new Set(progressEvents.map((event) => event.type))].sort(),
+    ["run_stopped", "suite_completed", "suite_started"],
+    "Unattended runs must expose launch, completion, and stop progress events"
+  );
+
+  const markdown = renderMarkdownReport(report);
+  assert.match(markdown, /完整套图成功率[^\n]*50\.00%/);
+  assert.match(markdown, /单图成功率[^\n]*91\.67%/);
+  assert.doesNotMatch(markdown, /password|FRAME_LOAD_TEST_PASSWORD/i, "Reports must not expose credential fields");
+
+  const received = [];
+  const server = http.createServer(async (req, res) => {
+    let body = "";
+    for await (const chunk of req) body += chunk;
+    received.push({ method: req.method, url: req.url, cookie: req.headers.cookie, body });
+    res.setHeader("Content-Type", "application/json");
+    if (req.url === "/api/auth/login") {
+      res.setHeader("Set-Cookie", "connect.sid=test-session; Path=/; HttpOnly");
+      res.end(JSON.stringify({ data: { user: { id: "user-load" } } }));
+      return;
+    }
+    if (req.url === "/api/prompt-optimizations/plan-http" && req.method === "GET") {
+      res.end(JSON.stringify({ data: confirmedPlan("plan-http") }));
+      return;
+    }
+    if (req.url === "/api/prompt-optimizations/plan-http/generate-suite") {
+      res.statusCode = 202;
+      res.end(JSON.stringify({ data: { jobs: [] } }));
+      return;
+    }
+    res.statusCode = 404;
+    res.end(JSON.stringify({ error: { code: "NOT_FOUND", message: "missing" } }));
+  });
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  try {
+    const address = server.address();
+    const client = new FrameApiClient(`http://127.0.0.1:${address.port}`);
+    await client.login("load@example.test", "top-secret-password");
+    const plan = await client.getPlan("plan-http");
+    assert.equal(plan.items.length, 6, "The real client must unwrap FRAME's data envelope");
+    await client.startSuite("plan-http", {
+      regenerateSlotIds: plan.items.map((item) => item.slotInstanceId),
+      modelConfig: baseConfig.modelConfig
+    });
+    assert.ok(
+      received.slice(1).every((entry) => entry.cookie === "connect.sid=test-session"),
+      "Authenticated API calls must reuse the login session cookie"
+    );
+    assert.deepEqual(
+      JSON.parse(received.find((entry) => entry.url.endsWith("/generate-suite")).body).regenerateSlotIds,
+      plan.items.map((item) => item.slotInstanceId),
+      "The HTTP client must send all requested regeneration slots"
+    );
+    assert.ok(
+      received.every((entry) => !entry.body.includes("top-secret-password") || entry.url === "/api/auth/login"),
+      "Credentials must only be sent to the login endpoint"
+    );
+  } finally {
+    await new Promise((resolve) => server.close(resolve));
+  }
+
+  let failedLaunches = 0;
+  const breakerReport = await runSuiteLoadTest({
+    ...baseConfig,
+    concurrency: 1,
+    planIds: ["plan-breaker"],
+    maxSuiteStarts: 10,
+    maxConsecutiveLaunchFailures: 2
+  }, {
+    api: {
+      async getPlan() { return confirmedPlan("plan-breaker"); },
+      async startSuite() {
+        failedLaunches += 1;
+        const error = new Error("upstream rejected secret=must-not-appear");
+        error.code = "UPSTREAM_UNAVAILABLE";
+        error.status = 503;
+        throw error;
+      }
+    },
+    now: () => clockMs,
+    sleep: async (delayMs) => { clockMs += delayMs; }
+  });
+  assert.equal(failedLaunches, 2, "The circuit breaker must stop after the configured consecutive launch failures");
+  assert.equal(breakerReport.run.stopReason, "consecutive_launch_failures");
+  assert.equal(breakerReport.summary.suitesFailed, 2);
+  assert.doesNotMatch(JSON.stringify(breakerReport), /must-not-appear/, "Raw upstream errors must not enter reports");
+
+  const rotatedPlans = [];
+  await runSuiteLoadTest({
+    ...baseConfig,
+    concurrency: 2,
+    planIds: ["plan-rotate-a", "plan-rotate-b", "plan-rotate-c"],
+    maxSuiteStarts: 3
+  }, {
+    api: {
+      async getPlan(planId) { return confirmedPlan(planId); },
+      async startSuite(planId) {
+        rotatedPlans.push(planId);
+        return {
+          jobs: Array.from({ length: 6 }, (_, index) => ({ job: { id: `${planId}-job-${index}` } }))
+        };
+      },
+      async getJob(jobId) {
+        return { job: { id: jobId, status: "succeeded", slots: [{ id: `${jobId}-slot`, status: "succeeded" }] } };
+      }
+    },
+    now: () => clockMs,
+    sleep: async (delayMs) => { clockMs += delayMs; }
+  });
+  assert.deepEqual(
+    [...new Set(rotatedPlans)].sort(),
+    ["plan-rotate-a", "plan-rotate-b", "plan-rotate-c"],
+    "A larger plan pool must rotate every confirmed plan into the load"
+  );
+
+  const cliDirectory = fs.mkdtempSync(path.join(os.tmpdir(), "frame-suite-load-cli-"));
+  const cliConfigPath = path.join(cliDirectory, "config.json");
+  fs.writeFileSync(cliConfigPath, JSON.stringify({ ...baseConfig, executionConfirmed: false }));
+  const cliPath = path.resolve(__dirname, "../../tools/suite-load-test/run.js");
+  const dryRun = spawnSync(process.execPath, [cliPath, "--config", cliConfigPath], {
+    cwd: path.resolve(__dirname, "../.."),
+    encoding: "utf8"
+  });
+  assert.equal(dryRun.status, 0, dryRun.stderr);
+  assert.match(dryRun.stdout, /"mode":\s*"dry-run"/);
+  assert.match(dryRun.stdout, /"plannedSuiteStarts":\s*2/);
+  const blockedExecution = spawnSync(process.execPath, [cliPath, "--config", cliConfigPath, "--execute"], {
+    cwd: path.resolve(__dirname, "../.."),
+    encoding: "utf8",
+    env: { ...process.env, FRAME_LOAD_TEST_ALLOW_PAID: "false" }
+  });
+  assert.notEqual(blockedExecution.status, 0);
+  assert.match(blockedExecution.stderr, /FRAME_LOAD_TEST_ALLOW_PAID=true/);
+
+  console.log(JSON.stringify({ ok: true, cases: 38 }, null, 2));
+}
+
+main().catch((error) => {
+  console.error(error);
+  process.exitCode = 1;
+});

@@ -10,6 +10,7 @@ __pycache__/
 .u2net/
 .worktrees/
 .local/error-reports/
+outputs/load-tests/
 server/storage/uploads/*
 !server/storage/uploads/.gitkeep
 server/storage/*.sqlite
