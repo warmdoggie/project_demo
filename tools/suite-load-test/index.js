@@ -1,3 +1,6 @@
+const fs = require("node:fs");
+const path = require("node:path");
+
 const TERMINAL_JOB_STATUSES = new Set([
   "succeeded",
   "manual_review_required",
@@ -29,9 +32,13 @@ function validateConfig(input = {}) {
   if (baseUrl.protocol !== "https:" && baseUrl.hostname !== "localhost" && baseUrl.hostname !== "127.0.0.1") {
     throw new Error("baseUrl must use HTTPS unless it targets localhost");
   }
+  if (baseUrl.username || baseUrl.password || baseUrl.search || baseUrl.hash || !["", "/"].includes(baseUrl.pathname)) {
+    throw new Error("baseUrl must not contain credentials, query parameters, or fragments and must target the origin root");
+  }
   const planIds = [...new Set((input.planIds || []).map((value) => String(value).trim()).filter(Boolean))];
   if (!planIds.length) throw new Error("planIds must contain at least one confirmed suite plan ID");
   const concurrency = positiveInteger(input.concurrency ?? 1, "concurrency");
+  if (concurrency > 2) throw new Error("concurrency must not exceed the production safety cap of 2");
   if (concurrency > planIds.length) {
     throw new Error("concurrency cannot exceed the number of planIds");
   }
@@ -63,13 +70,42 @@ function validateConfig(input = {}) {
   };
 }
 
+function prepareOutputDirectory(directory) {
+  const absolute = path.resolve(String(directory || ""));
+  fs.mkdirSync(absolute, { recursive: true });
+  const probe = path.join(absolute, `.frame-suite-load-write-check-${process.pid}-${Date.now()}`);
+  try {
+    fs.writeFileSync(probe, "write-check\n", { flag: "wx" });
+  } finally {
+    if (fs.existsSync(probe)) fs.rmSync(probe);
+  }
+  return absolute;
+}
+
 class FrameApiClient {
   constructor(baseUrl, options = {}) {
     this.baseUrl = String(baseUrl || "").replace(/\/$/, "");
     this.fetch = options.fetch || global.fetch;
+    this.requestTimeoutMs = positiveInteger(options.requestTimeoutMs ?? 30000, "requestTimeoutMs");
     this.cookie = "";
     if (!this.baseUrl || typeof this.fetch !== "function") {
       throw new Error("FrameApiClient requires a base URL and fetch implementation");
+    }
+  }
+
+  async performFetch(url, options, timeoutMs = this.requestTimeoutMs) {
+    try {
+      return await this.fetch(url, {
+        ...options,
+        signal: AbortSignal.timeout(Math.max(1, Math.min(this.requestTimeoutMs, timeoutMs)))
+      });
+    } catch (error) {
+      if (error?.name === "TimeoutError" || error?.name === "AbortError") {
+        const timeoutError = new Error("FRAME API request timed out");
+        timeoutError.code = "FRAME_REQUEST_TIMEOUT";
+        throw timeoutError;
+      }
+      throw error;
     }
   }
 
@@ -82,7 +118,11 @@ class FrameApiClient {
       headers["Content-Type"] = "application/json";
       body = JSON.stringify(options.body);
     }
-    const response = await this.fetch(`${this.baseUrl}${path}`, { method, headers, body });
+    const response = await this.performFetch(
+      `${this.baseUrl}${path}`,
+      { method, headers, body },
+      Number(options.timeoutMs) || this.requestTimeoutMs
+    );
     const payload = await response.json().catch(() => ({}));
     if (!response.ok) {
       const error = new Error(`${method} ${path} failed with HTTP ${response.status}`);
@@ -94,7 +134,7 @@ class FrameApiClient {
   }
 
   async login(email, password) {
-    const response = await this.fetch(`${this.baseUrl}/api/auth/login`, {
+    const response = await this.performFetch(`${this.baseUrl}/api/auth/login`, {
       method: "POST",
       headers: { Accept: "application/json", "Content-Type": "application/json" },
       body: JSON.stringify({ email, password })
@@ -125,8 +165,8 @@ class FrameApiClient {
     });
   }
 
-  getJob(jobId) {
-    return this.request(`/api/generation-jobs/${encodeURIComponent(jobId)}`);
+  getJob(jobId, options = {}) {
+    return this.request(`/api/generation-jobs/${encodeURIComponent(jobId)}`, options);
   }
 }
 
@@ -178,13 +218,19 @@ function projectJob(job = {}) {
 async function pollSuiteJobs(api, entries, { deadlineMs, now, pollIntervalMs, sleep }) {
   const pending = new Set(entries.map((entry) => jobFromEntry(entry)?.id).filter(Boolean));
   const completed = new Map();
+  const pollErrors = {};
   while (pending.size && now() < deadlineMs) {
     for (const jobId of [...pending]) {
-      const detail = await api.getJob(jobId);
-      const job = detail?.job || detail;
-      if (TERMINAL_JOB_STATUSES.has(job?.status)) {
-        completed.set(jobId, projectJob(job));
-        pending.delete(jobId);
+      try {
+        const detail = await api.getJob(jobId, { timeoutMs: Math.max(1, deadlineMs - now()) });
+        const job = detail?.job || detail;
+        if (TERMINAL_JOB_STATUSES.has(job?.status)) {
+          completed.set(jobId, projectJob(job));
+          pending.delete(jobId);
+        }
+      } catch (error) {
+        const code = String(error?.code || "POLL_REQUEST_FAILED");
+        pollErrors[code] = (pollErrors[code] || 0) + 1;
       }
     }
     if (pending.size) await sleep(pollIntervalMs);
@@ -195,12 +241,17 @@ async function pollSuiteJobs(api, entries, { deadlineMs, now, pollIntervalMs, sl
       status: "unfinished",
       slots: []
     }),
-    unfinishedJobIds: [...pending]
+    unfinishedJobIds: [...pending],
+    pollErrors
   };
 }
 
-function suiteRecord({ planId, sequence, submittedAt, completedAt, jobs, unfinishedJobIds }) {
-  const allSucceeded = jobs.length === 6 && jobs.every((job) => job.status === "succeeded");
+function suiteRecord({ planId, sequence, submittedAt, completedAt, jobs, unfinishedJobIds, pollErrors = {} }) {
+  const allSucceeded = jobs.length === 6 && jobs.every((job) => (
+    job.status === "succeeded"
+    && job.slots.length === 1
+    && job.slots[0].status === "succeeded"
+  ));
   const terminal = unfinishedJobIds.length === 0 && jobs.length === 6;
   return {
     sequence,
@@ -210,15 +261,22 @@ function suiteRecord({ planId, sequence, submittedAt, completedAt, jobs, unfinis
     durationMs: Math.max(0, completedAt - submittedAt),
     status: !terminal ? "unfinished" : allSucceeded ? "succeeded" : "failed",
     jobs,
-    unfinishedJobIds
+    unfinishedJobIds,
+    pollErrors
   };
 }
 
 function summarize(records, maxActiveSuitesObserved) {
-  const jobs = records.flatMap((record) => record.jobs || []);
-  const slots = jobs.flatMap((job) => Array.isArray(job.slots) ? job.slots : []);
   const terminal = records.filter((record) => record.status !== "unfinished");
   const succeeded = terminal.filter((record) => record.status === "succeeded");
+  const slots = terminal.flatMap((record) => {
+    if (!Array.isArray(record.jobs) || record.jobs.length !== 6) return [];
+    return record.jobs.map((job) => (
+      Array.isArray(job.slots) && job.slots.length === 1
+        ? job.slots[0]
+        : { status: "invalid_cardinality", failureCategory: "invalid_slot_cardinality" }
+    ));
+  });
   const failureCategories = {};
   for (const slot of slots) {
     if (!slot.failureCategory) continue;
@@ -284,53 +342,69 @@ async function runSuiteLoadTest(inputConfig, dependencies = {}) {
       const { sequence, planId } = reservation;
       const submittedAt = now();
       onEvent({ type: "suite_started", sequence, planId, submittedAt: new Date(submittedAt).toISOString() });
+      let entries;
       try {
         const started = await api.startSuite(planId, {
           modelConfig: config.modelConfig,
           regenerateSlotIds: plans.get(planId)
         });
-        const entries = Array.isArray(started?.jobs) ? started.jobs : [];
-        if (entries.length !== 6) throw new Error(`Suite launch ${sequence} returned ${entries.length} jobs instead of six`);
+        entries = Array.isArray(started?.jobs) ? started.jobs : [];
+        if (entries.length !== 6) {
+          const responseError = new Error(`Suite launch ${sequence} returned ${entries.length} jobs instead of six`);
+          responseError.code = "SUITE_LAUNCH_RESPONSE_INVALID";
+          throw responseError;
+        }
         state.consecutiveLaunchFailures = 0;
-        const polled = await pollSuiteJobs(api, entries, {
-          deadlineMs: drainDeadlineMs,
-          now,
-          pollIntervalMs: config.pollIntervalMs,
-          sleep
-        });
-        const record = suiteRecord({
-          planId,
-          sequence,
-          submittedAt,
-          completedAt: now(),
-          ...polled
-        });
-        records.push(record);
-        onEvent({ type: "suite_completed", sequence, planId, status: record.status });
       } catch (error) {
-        state.consecutiveLaunchFailures += 1;
-        records.push({
+        const statusCode = Number(error?.status || error?.statusCode);
+        const definitelyRejected = statusCode >= 400 && statusCode < 500;
+        const record = {
           sequence,
           planId,
           submittedAt: new Date(submittedAt).toISOString(),
           completedAt: new Date(now()).toISOString(),
           durationMs: Math.max(0, now() - submittedAt),
-          status: "failed",
+          status: definitelyRejected ? "failed" : "unfinished",
           jobs: [],
           unfinishedJobIds: [],
           launchError: {
             code: String(error?.code || "SUITE_LAUNCH_FAILED"),
-            status: Number(error?.status || error?.statusCode) || undefined
+            status: statusCode || undefined,
+            outcome: definitelyRejected ? "rejected" : "ambiguous"
           }
-        });
-        if (state.consecutiveLaunchFailures >= config.maxConsecutiveLaunchFailures) {
-          state.stopReason = "consecutive_launch_failures";
+        };
+        records.push(record);
+        if (definitelyRejected) {
+          state.consecutiveLaunchFailures += 1;
+          if (state.consecutiveLaunchFailures >= config.maxConsecutiveLaunchFailures) {
+            state.stopReason = "consecutive_launch_failures";
+          }
+        } else {
+          state.stopReason = "ambiguous_launch_outcome";
         }
-        onEvent({ type: "suite_completed", sequence, planId, status: "failed" });
-      } finally {
+        onEvent({ type: "suite_completed", sequence, planId, status: record.status });
         state.activeSuites -= 1;
         availablePlanIds.push(planId);
+        continue;
       }
+
+      const polled = await pollSuiteJobs(api, entries, {
+        deadlineMs: drainDeadlineMs,
+        now,
+        pollIntervalMs: config.pollIntervalMs,
+        sleep
+      });
+      const record = suiteRecord({
+        planId,
+        sequence,
+        submittedAt,
+        completedAt: now(),
+        ...polled
+      });
+      records.push(record);
+      onEvent({ type: "suite_completed", sequence, planId, status: record.status });
+      state.activeSuites -= 1;
+      availablePlanIds.push(planId);
     }
   }
 
@@ -385,6 +459,7 @@ ${categories}
 module.exports = {
   assertExecutionAuthorized,
   FrameApiClient,
+  prepareOutputDirectory,
   renderMarkdownReport,
   runSuiteLoadTest,
   validateConfig

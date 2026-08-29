@@ -8,6 +8,7 @@ const path = require("node:path");
 const {
   assertExecutionAuthorized,
   FrameApiClient,
+  prepareOutputDirectory,
   renderMarkdownReport,
   runSuiteLoadTest,
   validateConfig
@@ -37,9 +38,14 @@ async function main() {
   };
 
   assert.throws(
-    () => validateConfig({ ...baseConfig, concurrency: 3 }),
-    /concurrency cannot exceed the number of planIds/,
-    "A lane without its own confirmed plan would defeat per-task concurrency isolation"
+    () => validateConfig({ ...baseConfig, concurrency: 3, planIds: ["plan-a", "plan-b", "plan-c"] }),
+    /concurrency must not exceed the production safety cap of 2/,
+    "The runner must not exceed FRAME's reviewed production suite concurrency"
+  );
+  assert.throws(
+    () => validateConfig({ ...baseConfig, baseUrl: "https://user:secret@frame.example.test/?token=leak#fragment" }),
+    /baseUrl must not contain credentials, query parameters, or fragments/,
+    "A reportable base URL must never carry secret-bearing URL components"
   );
   assert.throws(
     () => assertExecutionAuthorized({ execute: true, allowPaidTraffic: false, executionConfirmed: true }),
@@ -148,6 +154,10 @@ async function main() {
       res.end(JSON.stringify({ data: { jobs: [] } }));
       return;
     }
+    if (req.url === "/api/generation-jobs/hanging") {
+      req.on("aborted", () => res.destroy());
+      return;
+    }
     res.statusCode = 404;
     res.end(JSON.stringify({ error: { code: "NOT_FOUND", message: "missing" } }));
   });
@@ -175,6 +185,13 @@ async function main() {
       received.every((entry) => !entry.body.includes("top-secret-password") || entry.url === "/api/auth/login"),
       "Credentials must only be sent to the login endpoint"
     );
+    const timeoutClient = new FrameApiClient(`http://127.0.0.1:${address.port}`, { requestTimeoutMs: 20 });
+    await timeoutClient.login("load@example.test", "another-secret-password");
+    await assert.rejects(
+      () => timeoutClient.getJob("hanging"),
+      (error) => error?.code === "FRAME_REQUEST_TIMEOUT",
+      "A stalled FRAME request must time out instead of hanging the unattended run"
+    );
   } finally {
     await new Promise((resolve) => server.close(resolve));
   }
@@ -193,7 +210,7 @@ async function main() {
         failedLaunches += 1;
         const error = new Error("upstream rejected secret=must-not-appear");
         error.code = "UPSTREAM_UNAVAILABLE";
-        error.status = 503;
+        error.status = 429;
         throw error;
       }
     },
@@ -204,6 +221,78 @@ async function main() {
   assert.equal(breakerReport.run.stopReason, "consecutive_launch_failures");
   assert.equal(breakerReport.summary.suitesFailed, 2);
   assert.doesNotMatch(JSON.stringify(breakerReport), /must-not-appear/, "Raw upstream errors must not enter reports");
+
+  let transientPollCalls = 0;
+  const transientPollReport = await runSuiteLoadTest({
+    ...baseConfig,
+    concurrency: 1,
+    planIds: ["plan-transient-poll"],
+    maxSuiteStarts: 1
+  }, {
+    api: {
+      async getPlan() { return confirmedPlan("plan-transient-poll"); },
+      async startSuite() {
+        return { jobs: Array.from({ length: 6 }, (_, index) => ({ job: { id: `poll-job-${index}` } })) };
+      },
+      async getJob(jobId) {
+        transientPollCalls += 1;
+        if (transientPollCalls === 1) throw Object.assign(new Error("temporary network error"), { code: "NETWORK_ERROR" });
+        return { job: { id: jobId, status: "succeeded", slots: [{ id: `${jobId}-slot`, status: "succeeded" }] } };
+      }
+    },
+    now: () => clockMs,
+    sleep: async (delayMs) => { clockMs += delayMs; }
+  });
+  assert.equal(transientPollReport.summary.suitesSucceeded, 1, "A transient GET failure must not discard accepted paid jobs");
+
+  let ambiguousLaunchCalls = 0;
+  const ambiguousReport = await runSuiteLoadTest({
+    ...baseConfig,
+    concurrency: 1,
+    planIds: ["plan-ambiguous"],
+    maxSuiteStarts: 5
+  }, {
+    api: {
+      async getPlan() { return confirmedPlan("plan-ambiguous"); },
+      async startSuite() {
+        ambiguousLaunchCalls += 1;
+        throw Object.assign(new Error("request timed out"), { code: "FRAME_REQUEST_TIMEOUT" });
+      }
+    },
+    now: () => clockMs,
+    sleep: async (delayMs) => { clockMs += delayMs; }
+  });
+  assert.equal(ambiguousLaunchCalls, 1, "An ambiguous paid POST outcome must never be retried automatically");
+  assert.equal(ambiguousReport.run.stopReason, "ambiguous_launch_outcome");
+  assert.equal(ambiguousReport.summary.suitesUnfinished, 1);
+  assert.equal(ambiguousReport.summary.suitesFailed, 0);
+
+  const invalidCardinalityReport = await runSuiteLoadTest({
+    ...baseConfig,
+    concurrency: 1,
+    planIds: ["plan-cardinality"],
+    maxSuiteStarts: 1
+  }, {
+    api: {
+      async getPlan() { return confirmedPlan("plan-cardinality"); },
+      async startSuite() {
+        return { jobs: Array.from({ length: 6 }, (_, index) => ({ job: { id: `cardinality-job-${index}` } })) };
+      },
+      async getJob(jobId) {
+        const missingSlot = jobId.endsWith("-5");
+        return { job: { id: jobId, status: "succeeded", slots: missingSlot ? [] : [{ id: `${jobId}-slot`, status: "succeeded" }] } };
+      }
+    },
+    now: () => clockMs,
+    sleep: async (delayMs) => { clockMs += delayMs; }
+  });
+  assert.equal(invalidCardinalityReport.summary.suitesSucceeded, 0, "Six succeeded job labels without six images must fail the suite");
+  assert.equal(invalidCardinalityReport.summary.suitesFailed, 1);
+
+  const cliDirectory = fs.mkdtempSync(path.join(os.tmpdir(), "frame-suite-load-cli-"));
+  const writableOutput = path.join(cliDirectory, "writable-output");
+  assert.equal(prepareOutputDirectory(writableOutput), path.resolve(writableOutput));
+  assert.ok(fs.statSync(writableOutput).isDirectory());
 
   const rotatedPlans = [];
   await runSuiteLoadTest({
@@ -233,7 +322,6 @@ async function main() {
     "A larger plan pool must rotate every confirmed plan into the load"
   );
 
-  const cliDirectory = fs.mkdtempSync(path.join(os.tmpdir(), "frame-suite-load-cli-"));
   const cliConfigPath = path.join(cliDirectory, "config.json");
   fs.writeFileSync(cliConfigPath, JSON.stringify({ ...baseConfig, executionConfirmed: false }));
   const cliPath = path.resolve(__dirname, "../../tools/suite-load-test/run.js");
@@ -252,7 +340,7 @@ async function main() {
   assert.notEqual(blockedExecution.status, 0);
   assert.match(blockedExecution.stderr, /FRAME_LOAD_TEST_ALLOW_PAID=true/);
 
-  console.log(JSON.stringify({ ok: true, cases: 38 }, null, 2));
+  console.log(JSON.stringify({ ok: true, cases: 50 }, null, 2));
 }
 
 main().catch((error) => {

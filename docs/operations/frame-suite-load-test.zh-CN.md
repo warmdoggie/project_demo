@@ -8,6 +8,8 @@
 - 真正执行必须同时提供 `--execute`、配置中的 `executionConfirmed: true` 和环境变量 `FRAME_LOAD_TEST_ALLOW_PAID=true`。
 - `maxSuiteStarts` 是硬套数/费用保护上限。即使 5 小时尚未结束，达到上限也会停止新增任务。
 - 连续启动失败达到 `maxConsecutiveLaunchFailures` 时自动熔断。
+- 启动请求超时、连接断开或 HTTP 5xx 的结果可能是“服务端已受理但客户端没收到响应”；工具会按不确定结果立即停止新增任务，绝不自动重提。
+- 轮询状态的瞬时网络错误会在排空期限内继续查询原 Job，不会重新启动付费套图。
 - 报告只保存任务、图位状态和脱敏错误分类，不保存登录密码、Prompt、图片内容或 Provider 响应正文。
 - 不要把账号、密码、Cookie、API Key 写进配置文件或提交到 Git。
 
@@ -63,6 +65,7 @@ npm.cmd run load:suite -- --config suite-load-test.config.json --execute
 - `slotSuccessRate`：成功图位数 ÷ 报告中的终态图位数。
 - `suitesUnfinished`：排空窗口结束时仍未终态的套图数，不计入成功率分母，单独报告。
 - `failureCategories`：例如 `rate_limit`、`timeout`、`content_policy`、`upstream`。
+- `pollErrors`：查询既有 Job 时出现的脱敏错误代码和次数。
 
 系统技术状态 `succeeded` 不等同于图片业务质量合格。业务可用成功率仍需对随机样本进行人工六图位质检。
 

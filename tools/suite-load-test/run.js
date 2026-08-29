@@ -4,6 +4,7 @@ const path = require("node:path");
 const {
   assertExecutionAuthorized,
   FrameApiClient,
+  prepareOutputDirectory,
   renderMarkdownReport,
   runSuiteLoadTest,
   validateConfig
@@ -55,6 +56,11 @@ async function main() {
     throw new Error("FRAME_LOAD_TEST_EMAIL and FRAME_LOAD_TEST_PASSWORD are required for execution");
   }
 
+  const configuredOutput = String(rawConfig.outputDirectory || "outputs/load-tests").trim();
+  const outputDirectory = prepareOutputDirectory(
+    path.resolve(path.dirname(absoluteConfigPath), configuredOutput)
+  );
+
   const client = new FrameApiClient(config.baseUrl);
   await client.login(email, password);
   const report = await runSuiteLoadTest(config, {
@@ -70,9 +76,6 @@ async function main() {
       }
     }
   });
-  const configuredOutput = String(rawConfig.outputDirectory || "outputs/load-tests").trim();
-  const outputDirectory = path.resolve(path.dirname(absoluteConfigPath), configuredOutput);
-  fs.mkdirSync(outputDirectory, { recursive: true });
   const baseName = `frame-suite-load-${timestampForFile(report.run.startedAt)}`;
   const jsonPath = path.join(outputDirectory, `${baseName}.json`);
   const markdownPath = path.join(outputDirectory, `${baseName}.md`);
