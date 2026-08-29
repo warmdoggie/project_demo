@@ -316,6 +316,40 @@ async function main() {
   assert.equal(concurrentBreakerCalls, 2, "Two concurrent rejections must not reserve a third paid launch before the breaker settles");
   assert.equal(concurrentBreakerReport.run.stopReason, "consecutive_launch_failures");
 
+  let mixedLaunchCalls = 0;
+  let recoveredLaunchesActive = 0;
+  let recoveredLaunchesMax = 0;
+  const mixedRecoveryReport = await runSuiteLoadTest({
+    ...baseConfig,
+    concurrency: 2,
+    maxSuiteStarts: 4,
+    maxConsecutiveLaunchFailures: 2
+  }, {
+    api: {
+      async getPlan(planId) { return confirmedPlan(planId); },
+      async startSuite(planId) {
+        mixedLaunchCalls += 1;
+        const call = mixedLaunchCalls;
+        if (call === 1) throw Object.assign(new Error("rate limited"), { code: "RATE_LIMIT", status: 429 });
+        if (call === 2) await new Promise((resolve) => setTimeout(resolve, 10));
+        if (call >= 3) {
+          recoveredLaunchesActive += 1;
+          recoveredLaunchesMax = Math.max(recoveredLaunchesMax, recoveredLaunchesActive);
+          await new Promise((resolve) => setTimeout(resolve, 20));
+          recoveredLaunchesActive -= 1;
+        }
+        return { jobs: suiteJobs(planId, `mixed-${call}`) };
+      },
+      async getJob(jobId) {
+        return { job: { id: jobId, status: "succeeded", slots: [{ id: `${jobId}-slot`, status: "succeeded" }] } };
+      }
+    },
+    now: () => clockMs,
+    sleep: async (delayMs) => { clockMs += delayMs; }
+  });
+  assert.equal(mixedRecoveryReport.summary.suitesStarted, 4);
+  assert.equal(recoveredLaunchesMax, 2, "A temporarily gated lane must return after the in-flight success resets the breaker");
+
   const partialDrainReport = await runSuiteLoadTest({
     ...baseConfig,
     durationMinutes: 0.001,
@@ -421,7 +455,7 @@ async function main() {
   assert.notEqual(blockedExecution.status, 0);
   assert.match(blockedExecution.stderr, /FRAME_LOAD_TEST_ALLOW_PAID=true/);
 
-  console.log(JSON.stringify({ ok: true, cases: 61 }, null, 2));
+  console.log(JSON.stringify({ ok: true, cases: 63 }, null, 2));
 }
 
 main().catch((error) => {

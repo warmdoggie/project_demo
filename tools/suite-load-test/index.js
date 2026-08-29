@@ -337,6 +337,7 @@ async function runSuiteLoadTest(inputConfig, dependencies = {}) {
     activeSuites: 0,
     consecutiveLaunchFailures: 0,
     launchesInFlight: 0,
+    launchWaiters: [],
     maxActiveSuitesObserved: 0,
     stopReason: ""
   };
@@ -345,7 +346,9 @@ async function runSuiteLoadTest(inputConfig, dependencies = {}) {
   function reserveLaunch() {
     if (state.stopReason || state.nextSequence > config.maxSuiteStarts || now() >= submitDeadlineMs) return null;
     if (state.consecutiveLaunchFailures > 0
-      && state.consecutiveLaunchFailures + state.launchesInFlight >= config.maxConsecutiveLaunchFailures) return null;
+      && state.consecutiveLaunchFailures + state.launchesInFlight >= config.maxConsecutiveLaunchFailures) {
+      return { waitForLaunch: true };
+    }
     const sequence = state.nextSequence;
     const planId = availablePlanIds.shift();
     if (!planId) return null;
@@ -355,10 +358,23 @@ async function runSuiteLoadTest(inputConfig, dependencies = {}) {
     return { sequence, planId };
   }
 
+  function waitForLaunchSettlement() {
+    if (state.launchesInFlight === 0) return Promise.resolve();
+    return new Promise((resolve) => state.launchWaiters.push(resolve));
+  }
+
+  function notifyLaunchSettled() {
+    state.launchWaiters.splice(0).forEach((resolve) => resolve());
+  }
+
   async function lane() {
     while (true) {
       const reservation = reserveLaunch();
       if (!reservation) return;
+      if (reservation.waitForLaunch) {
+        await waitForLaunchSettlement();
+        continue;
+      }
       const { sequence, planId } = reservation;
       const submittedAt = now();
       onEvent({ type: "suite_started", sequence, planId, submittedAt: new Date(submittedAt).toISOString() });
@@ -373,6 +389,7 @@ async function runSuiteLoadTest(inputConfig, dependencies = {}) {
           });
         } finally {
           state.launchesInFlight -= 1;
+          notifyLaunchSettled();
         }
         entries = Array.isArray(started?.jobs) ? started.jobs : [];
         validateLaunchEntries(entries, plans.get(planId), sequence);
