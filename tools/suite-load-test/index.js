@@ -196,6 +196,22 @@ function jobFromEntry(entry) {
   return entry?.job || entry;
 }
 
+function validateLaunchEntries(entries, expectedSlotIds, sequence) {
+  const jobIds = entries.map((entry) => String(jobFromEntry(entry)?.id || "").trim());
+  const slotIds = entries.map((entry) => String(entry?.slotInstanceId || "").trim());
+  const expected = [...expectedSlotIds].sort();
+  const valid = entries.length === 6
+    && jobIds.every(Boolean)
+    && new Set(jobIds).size === 6
+    && slotIds.every(Boolean)
+    && new Set(slotIds).size === 6
+    && JSON.stringify([...slotIds].sort()) === JSON.stringify(expected);
+  if (valid) return;
+  const error = new Error(`Suite launch ${sequence} returned invalid job or slot identities`);
+  error.code = "SUITE_LAUNCH_RESPONSE_INVALID";
+  throw error;
+}
+
 function projectJob(job = {}) {
   return {
     id: job.id,
@@ -236,11 +252,14 @@ async function pollSuiteJobs(api, entries, { deadlineMs, now, pollIntervalMs, sl
     if (pending.size) await sleep(pollIntervalMs);
   }
   return {
-    jobs: entries.map((entry) => completed.get(jobFromEntry(entry)?.id) || {
-      id: jobFromEntry(entry)?.id,
-      status: "unfinished",
-      slots: []
-    }),
+    jobs: entries.map((entry) => ({
+      ...(completed.get(jobFromEntry(entry)?.id) || {
+        id: jobFromEntry(entry)?.id,
+        status: "unfinished",
+        slots: []
+      }),
+      slotInstanceId: entry.slotInstanceId
+    })),
     unfinishedJobIds: [...pending],
     pollErrors
   };
@@ -269,14 +288,12 @@ function suiteRecord({ planId, sequence, submittedAt, completedAt, jobs, unfinis
 function summarize(records, maxActiveSuitesObserved) {
   const terminal = records.filter((record) => record.status !== "unfinished");
   const succeeded = terminal.filter((record) => record.status === "succeeded");
-  const slots = terminal.flatMap((record) => {
-    if (!Array.isArray(record.jobs) || record.jobs.length !== 6) return [];
-    return record.jobs.map((job) => (
-      Array.isArray(job.slots) && job.slots.length === 1
-        ? job.slots[0]
-        : { status: "invalid_cardinality", failureCategory: "invalid_slot_cardinality" }
-    ));
-  });
+  const slots = records.flatMap((record) => (record.jobs || []).flatMap((job) => {
+    if (!TERMINAL_JOB_STATUSES.has(job.status)) return [];
+    return [Array.isArray(job.slots) && job.slots.length === 1
+      ? job.slots[0]
+      : { status: "invalid_cardinality", failureCategory: "invalid_slot_cardinality" }];
+  }));
   const failureCategories = {};
   for (const slot of slots) {
     if (!slot.failureCategory) continue;
@@ -319,6 +336,7 @@ async function runSuiteLoadTest(inputConfig, dependencies = {}) {
     nextSequence: 1,
     activeSuites: 0,
     consecutiveLaunchFailures: 0,
+    launchesInFlight: 0,
     maxActiveSuitesObserved: 0,
     stopReason: ""
   };
@@ -326,6 +344,8 @@ async function runSuiteLoadTest(inputConfig, dependencies = {}) {
   const availablePlanIds = [...config.planIds];
   function reserveLaunch() {
     if (state.stopReason || state.nextSequence > config.maxSuiteStarts || now() >= submitDeadlineMs) return null;
+    if (state.consecutiveLaunchFailures > 0
+      && state.consecutiveLaunchFailures + state.launchesInFlight >= config.maxConsecutiveLaunchFailures) return null;
     const sequence = state.nextSequence;
     const planId = availablePlanIds.shift();
     if (!planId) return null;
@@ -344,16 +364,18 @@ async function runSuiteLoadTest(inputConfig, dependencies = {}) {
       onEvent({ type: "suite_started", sequence, planId, submittedAt: new Date(submittedAt).toISOString() });
       let entries;
       try {
-        const started = await api.startSuite(planId, {
-          modelConfig: config.modelConfig,
-          regenerateSlotIds: plans.get(planId)
-        });
-        entries = Array.isArray(started?.jobs) ? started.jobs : [];
-        if (entries.length !== 6) {
-          const responseError = new Error(`Suite launch ${sequence} returned ${entries.length} jobs instead of six`);
-          responseError.code = "SUITE_LAUNCH_RESPONSE_INVALID";
-          throw responseError;
+        let started;
+        state.launchesInFlight += 1;
+        try {
+          started = await api.startSuite(planId, {
+            modelConfig: config.modelConfig,
+            regenerateSlotIds: plans.get(planId)
+          });
+        } finally {
+          state.launchesInFlight -= 1;
         }
+        entries = Array.isArray(started?.jobs) ? started.jobs : [];
+        validateLaunchEntries(entries, plans.get(planId), sequence);
         state.consecutiveLaunchFailures = 0;
       } catch (error) {
         const statusCode = Number(error?.status || error?.statusCode);

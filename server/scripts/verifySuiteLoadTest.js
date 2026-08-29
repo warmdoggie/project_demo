@@ -25,6 +25,13 @@ function confirmedPlan(planId) {
   };
 }
 
+function suiteJobs(planId, prefix = planId) {
+  return Array.from({ length: 6 }, (_, index) => ({
+    slotInstanceId: `${planId}-slot-${index + 1}`,
+    job: { id: `${prefix}-job-${index + 1}` }
+  }));
+}
+
 async function main() {
   const baseConfig = {
     baseUrl: "https://frame.example.test",
@@ -232,7 +239,7 @@ async function main() {
     api: {
       async getPlan() { return confirmedPlan("plan-transient-poll"); },
       async startSuite() {
-        return { jobs: Array.from({ length: 6 }, (_, index) => ({ job: { id: `poll-job-${index}` } })) };
+        return { jobs: suiteJobs("plan-transient-poll", "poll") };
       },
       async getJob(jobId) {
         transientPollCalls += 1;
@@ -276,7 +283,7 @@ async function main() {
     api: {
       async getPlan() { return confirmedPlan("plan-cardinality"); },
       async startSuite() {
-        return { jobs: Array.from({ length: 6 }, (_, index) => ({ job: { id: `cardinality-job-${index}` } })) };
+        return { jobs: suiteJobs("plan-cardinality", "cardinality") };
       },
       async getJob(jobId) {
         const missingSlot = jobId.endsWith("-5");
@@ -288,6 +295,82 @@ async function main() {
   });
   assert.equal(invalidCardinalityReport.summary.suitesSucceeded, 0, "Six succeeded job labels without six images must fail the suite");
   assert.equal(invalidCardinalityReport.summary.suitesFailed, 1);
+
+  let concurrentBreakerCalls = 0;
+  const concurrentBreakerReport = await runSuiteLoadTest({
+    ...baseConfig,
+    concurrency: 2,
+    maxSuiteStarts: 10,
+    maxConsecutiveLaunchFailures: 2
+  }, {
+    api: {
+      async getPlan(planId) { return confirmedPlan(planId); },
+      async startSuite() {
+        concurrentBreakerCalls += 1;
+        throw Object.assign(new Error("rate limited"), { code: "RATE_LIMIT", status: 429 });
+      }
+    },
+    now: () => clockMs,
+    sleep: async (delayMs) => { clockMs += delayMs; }
+  });
+  assert.equal(concurrentBreakerCalls, 2, "Two concurrent rejections must not reserve a third paid launch before the breaker settles");
+  assert.equal(concurrentBreakerReport.run.stopReason, "consecutive_launch_failures");
+
+  const partialDrainReport = await runSuiteLoadTest({
+    ...baseConfig,
+    durationMinutes: 0.001,
+    drainMinutes: 0.001,
+    concurrency: 1,
+    planIds: ["plan-partial-drain"],
+    maxSuiteStarts: 1
+  }, {
+    api: {
+      async getPlan() { return confirmedPlan("plan-partial-drain"); },
+      async startSuite() { return { jobs: suiteJobs("plan-partial-drain", "partial") }; },
+      async getJob(jobId) {
+        const unfinished = jobId.endsWith("-6");
+        return {
+          job: {
+            id: jobId,
+            status: unfinished ? "polling" : "succeeded",
+            slots: unfinished ? [{ id: `${jobId}-slot`, status: "polling" }] : [{ id: `${jobId}-slot`, status: "succeeded" }]
+          }
+        };
+      }
+    },
+    now: () => clockMs,
+    sleep: async (delayMs) => { clockMs += delayMs; }
+  });
+  assert.equal(partialDrainReport.summary.suitesUnfinished, 1);
+  assert.equal(partialDrainReport.summary.slotsTerminal, 5, "Terminal images in an unfinished suite must remain in slot metrics");
+  assert.equal(partialDrainReport.summary.slotsSucceeded, 5);
+
+  let invalidMappingCalls = 0;
+  const invalidMappingReport = await runSuiteLoadTest({
+    ...baseConfig,
+    concurrency: 1,
+    planIds: ["plan-invalid-mapping"],
+    maxSuiteStarts: 5
+  }, {
+    api: {
+      async getPlan() { return confirmedPlan("plan-invalid-mapping"); },
+      async startSuite() {
+        invalidMappingCalls += 1;
+        return {
+          jobs: suiteJobs("plan-invalid-mapping", "duplicate").map((entry) => ({
+            ...entry,
+            slotInstanceId: "plan-invalid-mapping-slot-1",
+            job: { id: "duplicate-job-id" }
+          }))
+        };
+      }
+    },
+    now: () => clockMs,
+    sleep: async (delayMs) => { clockMs += delayMs; }
+  });
+  assert.equal(invalidMappingCalls, 1, "Malformed 2xx launch metadata has an ambiguous paid outcome and must fail closed");
+  assert.equal(invalidMappingReport.run.stopReason, "ambiguous_launch_outcome");
+  assert.equal(invalidMappingReport.summary.suitesUnfinished, 1);
 
   const cliDirectory = fs.mkdtempSync(path.join(os.tmpdir(), "frame-suite-load-cli-"));
   const writableOutput = path.join(cliDirectory, "writable-output");
@@ -305,9 +388,7 @@ async function main() {
       async getPlan(planId) { return confirmedPlan(planId); },
       async startSuite(planId) {
         rotatedPlans.push(planId);
-        return {
-          jobs: Array.from({ length: 6 }, (_, index) => ({ job: { id: `${planId}-job-${index}` } }))
-        };
+        return { jobs: suiteJobs(planId, planId) };
       },
       async getJob(jobId) {
         return { job: { id: jobId, status: "succeeded", slots: [{ id: `${jobId}-slot`, status: "succeeded" }] } };
@@ -340,7 +421,7 @@ async function main() {
   assert.notEqual(blockedExecution.status, 0);
   assert.match(blockedExecution.stderr, /FRAME_LOAD_TEST_ALLOW_PAID=true/);
 
-  console.log(JSON.stringify({ ok: true, cases: 50 }, null, 2));
+  console.log(JSON.stringify({ ok: true, cases: 61 }, null, 2));
 }
 
 main().catch((error) => {
