@@ -42,6 +42,14 @@ async function readDatabase() {
   return getRepository().readDatabase();
 }
 
+async function readTaskWorkspaceSummaryDatabase(actor) {
+  return getRepository().readTaskWorkspaceSummaryDatabase(actor);
+}
+
+async function getTaskWorkspaceSummaryVersion(actor) {
+  return getRepository().getTaskWorkspaceSummaryVersion(actor);
+}
+
 async function writeDatabase(data) {
   const mutation = mutationTail.then(() => getRepository().writeDatabase(data));
   mutationTail = mutation.catch(() => undefined);
@@ -117,8 +125,10 @@ module.exports = {
   claimVisualAnnotationProject,
   finalizeVisualAnnotationProject,
   getStorageDriverName,
+  getTaskWorkspaceSummaryVersion,
   listErrorEventRecords,
   readDatabase,
+  readTaskWorkspaceSummaryDatabase,
   releaseGenerationSlotClaim,
   releaseVisualAnnotationProject,
   renewGenerationSlotClaim,

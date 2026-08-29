@@ -1,7 +1,12 @@
 const fs = require("fs/promises");
 const path = require("path");
 const crypto = require("crypto");
-const { readDatabase, updateDatabase } = require("../repositories/storageRepository");
+const {
+  getTaskWorkspaceSummaryVersion,
+  readDatabase,
+  readTaskWorkspaceSummaryDatabase,
+  updateDatabase
+} = require("../repositories/storageRepository");
 const { appendAuditLog } = require("./auditService");
 const { createId } = require("../utils/ids");
 const { createHttpError } = require("../utils/errors");
@@ -392,7 +397,7 @@ async function listTasks(filters = {}, actorInput) {
 
 async function listTaskWorkspaceSummaries(actorInput) {
   const actor = normalizeActor(actorInput);
-  const db = await readDatabase();
+  const db = await readTaskWorkspaceSummaryDatabase(actor);
 
   return filterTasksForRead(db.tasks, actor)
     .filter((task) => !task.sidebarHiddenAt)
@@ -406,6 +411,15 @@ async function listTaskWorkspaceSummaries(actorInput) {
       });
     })
     .sort((a, b) => String(b.updatedAt).localeCompare(String(a.updatedAt)));
+}
+
+async function taskWorkspaceSummaryVersion(actorInput) {
+  const actor = normalizeActor(actorInput);
+  const version = await getTaskWorkspaceSummaryVersion(actor);
+  if (!version) return null;
+  return crypto.createHash("sha256")
+    .update(`${actor.id}:${actor.role}:${version}`)
+    .digest("hex");
 }
 
 async function getTaskDetail(id, actorInput) {
@@ -698,6 +712,7 @@ module.exports = {
   getTaskById,
   getTaskDetail,
   listTaskWorkspaceSummaries,
+  getTaskWorkspaceSummaryVersion: taskWorkspaceSummaryVersion,
   listTasks,
   removeTaskFromSidebar
 };

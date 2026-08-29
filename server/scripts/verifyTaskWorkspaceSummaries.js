@@ -161,10 +161,16 @@ async function main() {
     { id: "version_a", taskId: "task_a", status: "generated", createdAt: "2026-08-01T04:30:00.000Z" },
     { id: "version_b", taskId: "task_b", status: "deleted", createdAt: "2026-08-01T05:30:00.000Z" }
   ];
-  const restoreStorage = installStorageFixture(database);
+  const restoreStorage = installStorageFixture(database, { forbidFullSnapshotRead: true });
   try {
     delete require.cache[require.resolve("../services/taskService")];
     const taskService = require("../services/taskService");
+    const userAVersion = await taskService.getTaskWorkspaceSummaryVersion(actorFixtures.userA);
+    const userBVersion = await taskService.getTaskWorkspaceSummaryVersion(actorFixtures.userB);
+    assert.match(userAVersion, /^[0-9a-f]{64}$/,
+      "Task summary versions must expose an opaque actor-scoped digest");
+    assert.notEqual(userAVersion, userBVersion,
+      "Different authenticated users must never share a task summary cache identity");
     const userTasks = await taskService.listTaskWorkspaceSummaries(actorFixtures.userA);
     assert.deepEqual(userTasks.map((item) => item.id), ["task_a"]);
     assert.equal(userTasks[0].resultUpdatedAt, "2026-08-01T04:30:00.000Z",
@@ -177,6 +183,79 @@ async function main() {
     assert.deepEqual(adminTasks.find((item) => item.id === "task_a").owner, {
       id: "user_a", name: "A User", email: "a@example.com"
     });
+
+    const calls = [];
+    const originalVersion = taskService.getTaskWorkspaceSummaryVersion;
+    const originalSummaries = taskService.listTaskWorkspaceSummaries;
+    taskService.getTaskWorkspaceSummaryVersion = async (actor) => {
+      calls.push(`version:${actor?.id || "missing"}`);
+      return "summary-version-a";
+    };
+    taskService.listTaskWorkspaceSummaries = async () => {
+      calls.push("projection");
+      return [{ id: "task_projected" }];
+    };
+    delete require.cache[require.resolve("../routes/tasks")];
+    const taskRoutes = require("../routes/tasks");
+    function responseDouble() {
+      return {
+        headers: { Vary: "Origin" }, statusCode: 200, body: undefined, ended: false,
+        set(name, value) { this.headers[name] = value; return this; },
+        vary(value) {
+          const values = new Set(String(this.headers.Vary || "").split(/\s*,\s*/).filter(Boolean));
+          values.add(value);
+          this.headers.Vary = [...values].join(", ");
+          return this;
+        },
+        status(value) { this.statusCode = value; return this; },
+        json(value) { this.body = value; return this; },
+        end() { this.ended = true; return this; }
+      };
+    }
+    try {
+      const firstResponse = responseDouble();
+      await taskRoutes.sendTaskWorkspaceSummaries({
+        currentUser: actorFixtures.userA,
+        get: () => undefined
+      }, firstResponse);
+      assert.deepEqual(calls, ["version:user_a", "projection"],
+        "A cache miss must check the cheap version before reading the summary projection");
+      assert.equal(firstResponse.statusCode, 200);
+      assert.equal(firstResponse.headers.ETag, '"task-summaries-summary-version-a"');
+      assert.equal(firstResponse.headers["Cache-Control"], "private, no-cache");
+      assert.equal(firstResponse.headers.Vary, "Origin, Cookie",
+        "Authenticated summary caches must preserve origin and session-cookie partitioning");
+      assert.deepEqual(firstResponse.body?.data?.tasks, [{ id: "task_projected" }]);
+
+      calls.length = 0;
+      const cachedResponse = responseDouble();
+      await taskRoutes.sendTaskWorkspaceSummaries({
+        currentUser: actorFixtures.userA,
+        get: (name) => name === "If-None-Match" ? '"task-summaries-summary-version-a"' : undefined
+      }, cachedResponse);
+      assert.deepEqual(calls, ["version:user_a"],
+        "A matching ETag must return before the expensive summary projection");
+      assert.equal(cachedResponse.statusCode, 304);
+      assert.equal(cachedResponse.ended, true);
+      assert.equal(cachedResponse.body, undefined);
+
+      for (const requestEtag of ['W/"task-summaries-summary-version-a"', "*"]) {
+        calls.length = 0;
+        const validatorResponse = responseDouble();
+        await taskRoutes.sendTaskWorkspaceSummaries({
+          currentUser: actorFixtures.userA,
+          get: (name) => name === "If-None-Match" ? requestEtag : undefined
+        }, validatorResponse);
+        assert.deepEqual(calls, ["version:user_a"],
+          `${requestEtag} must return before the expensive summary projection`);
+        assert.equal(validatorResponse.statusCode, 304);
+        assert.equal(validatorResponse.ended, true);
+      }
+    } finally {
+      taskService.getTaskWorkspaceSummaryVersion = originalVersion;
+      taskService.listTaskWorkspaceSummaries = originalSummaries;
+      delete require.cache[require.resolve("../routes/tasks")];
+    }
   } finally {
     restoreStorage();
   }

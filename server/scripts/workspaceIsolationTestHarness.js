@@ -28,7 +28,7 @@ function baseWorkspaceDatabase() {
   };
 }
 
-function installStorageFixture(database) {
+function installStorageFixture(database, { forbidFullSnapshotRead = false } = {}) {
   const storagePath = require.resolve("../repositories/storageRepository");
   const storage = require(storagePath);
   const originalExports = require.cache[storagePath].exports;
@@ -36,7 +36,23 @@ function installStorageFixture(database) {
   const fixtureExports = {
     ...storage,
     ensureDatabase: async () => clone(database.current),
-    readDatabase: async () => clone(database.current),
+    readDatabase: async () => {
+      if (forbidFullSnapshotRead) throw new Error("Full snapshot reads are forbidden in this fixture");
+      return clone(database.current);
+    },
+    readTaskWorkspaceSummaryDatabase: async (actor = {}) => {
+      const isAdmin = actor.role === "admin";
+      const tasks = database.current.tasks.filter((task) => isAdmin || task.ownerUserId === actor.id);
+      const taskIds = new Set(tasks.map((task) => task.id));
+      const ownerIds = new Set(tasks.map((task) => task.ownerUserId).filter(Boolean));
+      return clone({
+        users: isAdmin ? database.current.users.filter((user) => ownerIds.has(user.id)) : [],
+        tasks,
+        generationJobs: database.current.generationJobs.filter((job) => taskIds.has(job.taskId)),
+        generatedVersions: database.current.generatedVersions.filter((version) => taskIds.has(version.taskId))
+      });
+    },
+    getTaskWorkspaceSummaryVersion: async () => "fixture-summary-version",
     writeDatabase: async (next) => {
       database.current = clone(next);
       return clone(database.current);

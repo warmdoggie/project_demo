@@ -89,6 +89,130 @@ async function readDatabase() {
   return readDatabaseWithClient(getPool());
 }
 
+function taskWorkspaceSummaryActor(actor = {}) {
+  return {
+    id: String(actor.id || "").trim(),
+    isAdmin: String(actor.role || "").trim() === "admin"
+  };
+}
+
+async function readTaskWorkspaceSummaryDatabase(actor) {
+  await ensureDatabase();
+  const { id: actorId, isAdmin } = taskWorkspaceSummaryActor(actor);
+  const result = await getPool().query(`
+    WITH visible_tasks AS (
+      SELECT id, data
+      FROM records
+      WHERE collection = 'tasks'
+        AND ($2::boolean OR data->>'ownerUserId' = $1)
+    ), visible_records AS (
+      SELECT records.collection, records.data
+      FROM records
+      JOIN visible_tasks ON visible_tasks.id = records.id
+      WHERE records.collection = 'tasks'
+      UNION ALL
+      SELECT records.collection, records.data
+      FROM records
+      JOIN visible_tasks ON visible_tasks.id = records.data->>'taskId'
+      WHERE records.collection = ANY(ARRAY['generationJobs', 'generatedVersions']::text[])
+      UNION ALL
+      SELECT records.collection, records.data
+      FROM records
+      JOIN (
+        SELECT DISTINCT data->>'ownerUserId' AS owner_user_id
+        FROM visible_tasks
+        WHERE NULLIF(data->>'ownerUserId', '') IS NOT NULL
+      ) visible_owners ON visible_owners.owner_user_id = records.id
+      WHERE $2::boolean AND records.collection = 'users'
+    )
+    SELECT collection,
+      CASE collection
+        WHEN 'users' THEN jsonb_strip_nulls(jsonb_build_object(
+          'id', data->'id',
+          'name', data->'name',
+          'email', data->'email'
+        ))
+        WHEN 'tasks' THEN jsonb_strip_nulls(jsonb_build_object(
+          'id', data->'id',
+          'title', data->'title',
+          'ownerUserId', data->'ownerUserId',
+          'workflowType', data->'workflowType',
+          'status', data->'status',
+          'submissionStatus', data->'submissionStatus',
+          'sidebarHiddenAt', data->'sidebarHiddenAt',
+          'updatedAt', data->'updatedAt'
+        ))
+        WHEN 'generationJobs' THEN jsonb_strip_nulls(jsonb_build_object(
+          'id', data->'id',
+          'taskId', data->'taskId',
+          'status', data->'status',
+          'progress', data->'progress',
+          'completedCount', data->'completedCount',
+          'requestedCount', data->'requestedCount',
+          'failedCount', data->'failedCount',
+          'createdAt', data->'createdAt',
+          'updatedAt', data->'updatedAt',
+          'completedAt', data->'completedAt',
+          'slots', COALESCE((
+            SELECT jsonb_agg(
+              jsonb_strip_nulls(jsonb_build_object('status', slot->'status'))
+              ORDER BY ordinality
+            )
+            FROM jsonb_array_elements(
+              CASE WHEN jsonb_typeof(data->'slots') = 'array' THEN data->'slots' ELSE '[]'::jsonb END
+            ) WITH ORDINALITY AS slots(slot, ordinality)
+          ), '[]'::jsonb)
+        ))
+        WHEN 'generatedVersions' THEN jsonb_strip_nulls(jsonb_build_object(
+          'id', data->'id',
+          'taskId', data->'taskId',
+          'status', data->'status',
+          'createdAt', data->'createdAt'
+        ))
+      END AS data
+    FROM visible_records
+  `, [actorId, isAdmin]);
+  const database = { users: [], tasks: [], generationJobs: [], generatedVersions: [] };
+  for (const row of result.rows) database[row.collection].push(row.data);
+  return database;
+}
+
+async function getTaskWorkspaceSummaryVersion(actor) {
+  await ensureDatabase();
+  const { id: actorId, isAdmin } = taskWorkspaceSummaryActor(actor);
+  const result = await getPool().query(
+    `WITH visible_tasks AS (
+       SELECT id, data, xmin
+       FROM records
+       WHERE collection = 'tasks'
+         AND ($2::boolean OR data->>'ownerUserId' = $1)
+     ), visible_records AS (
+       SELECT 'tasks'::text AS collection, id, xmin FROM visible_tasks
+       UNION ALL
+       SELECT records.collection, records.id, records.xmin
+       FROM records
+       JOIN visible_tasks ON visible_tasks.id = records.data->>'taskId'
+       WHERE records.collection = ANY(ARRAY['generationJobs', 'generatedVersions']::text[])
+       UNION ALL
+       SELECT records.collection, records.id, records.xmin
+       FROM records
+       JOIN (
+         SELECT DISTINCT data->>'ownerUserId' AS owner_user_id
+         FROM visible_tasks
+         WHERE NULLIF(data->>'ownerUserId', '') IS NOT NULL
+       ) visible_owners ON visible_owners.owner_user_id = records.id
+       WHERE $2::boolean AND records.collection = 'users'
+     )
+     SELECT md5(COALESCE(
+         string_agg(collection || ':' || id || ':' || xmin::text, ',' ORDER BY collection, id),
+         ''
+       )) AS version
+       FROM visible_records`,
+    [actorId, isAdmin]
+  );
+  return String(result.rows[0]?.version || "");
+}
+
 async function replaceAllRecords(client, normalized) {
   const now = new Date().toISOString();
   for (const collection of collections) {
@@ -381,9 +505,11 @@ module.exports = {
   claimImageProcessingJob,
   claimVisualAnnotationProject,
   finalizeVisualAnnotationProject,
+  getTaskWorkspaceSummaryVersion,
   getPool,
   listErrorEventRecords,
   readDatabase,
+  readTaskWorkspaceSummaryDatabase,
   releaseGenerationSlotClaim,
   releaseVisualAnnotationProject,
   renewGenerationSlotClaim,

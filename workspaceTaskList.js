@@ -12,6 +12,7 @@
     partial_cancelled: "部分完成后暂停", cancelled: "已暂停", completed: "已完成"
   };
   const GROUPED_WORKFLOWS = Object.freeze(["suite", "single", "sku_image", "precision"]);
+  const SUMMARY_ACTIVE_STATES = new Set(["submitting", "queued", "generating", "partial_completed"]);
   const DEFAULT_TITLES = { suite: "未命名套图", single: "未命名单图", sku_image: "未命名 SKU 图", precision: "未命名精修" };
   const SINGLE_STAGE_LABELS = {
     running: "生成中",
@@ -117,13 +118,16 @@
   }
 
   function mountWorkspaceTaskList({
-    root: rootElement, fetchSummaries, draftStore, coordinator, userId, intervalMs = 3000,
+    root: rootElement, fetchSummaries, draftStore, coordinator, userId, intervalMs = 3000, idleIntervalMs = 30000,
     resultReadStore = resultReadStoreApi?.create({ indexedDB: browserIndexedDB }),
     getActiveWorkspaceRef = () => null, getActiveWorkflowType = () => null,
     createWorkflow = () => {}, removeServerTaskFromSidebar = async () => {}, canDeleteServerTask = () => true,
     onDeleted = () => {},
     onActivationError = (error) => console.error("Generation workspace activation failed", error),
-    onResultReadError = (error) => console.error("Generation result read storage failed", error)
+    onResultReadError = (error) => console.error("Generation result read storage failed", error),
+    setTimer = setTimeout,
+    clearTimer = clearTimeout,
+    documentRef = typeof document === "undefined" ? null : document
   }) {
     const groupElements = new Map(GROUPED_WORKFLOWS.map((workflowType) => [
       workflowType, rootElement.querySelector(`[data-generation-task-group="${workflowType}"]`)
@@ -131,7 +135,7 @@
     const hasGroupMarkup = [...groupElements.values()].every((element) => element?.classList && element?.querySelector);
     const legacyListElement = hasGroupMarkup
       ? null : (rootElement.querySelector("[data-generation-task-list]") || rootElement);
-    const dialog = document.querySelector?.("#generationTaskDeleteDialog") || rootElement.querySelector?.("#generationTaskDeleteDialog");
+    const dialog = documentRef?.querySelector?.("#generationTaskDeleteDialog") || rootElement.querySelector?.("#generationTaskDeleteDialog");
     const expanded = new Map();
     const showAll = new Map();
     let initializedExpansion = false;
@@ -141,10 +145,12 @@
     const pendingServerRemovals = new Set();
     let activatingKey = null;
     let timer = null;
+    let started = false;
     let disposed = false;
+    let hasActiveServerTasks = true;
 
     function renderEntry(entry) {
-      const article = document.createElement("article");
+      const article = documentRef.createElement("article");
       const entryKey = `${entry.source}:${entry.id}`;
       const activeRef = getActiveWorkspaceRef();
       const isActivating = activatingKey === entryKey;
@@ -155,26 +161,26 @@
       article.dataset.workflowType = entry.workflowType;
       article.dataset.state = entry.state;
       if (entry.resultUpdatedAt) article.dataset.resultUpdatedAt = entry.resultUpdatedAt;
-      const open = document.createElement("button");
+      const open = documentRef.createElement("button");
       open.type = "button";
       open.className = "generation-task-entry-copy";
       open.dataset.openWorkspace = "";
       if (isActive) open.setAttribute("aria-current", "true");
       if (isActivating) open.setAttribute("aria-busy", "true");
-      const title = document.createElement("strong");
+      const title = documentRef.createElement("strong");
       title.textContent = entry.title;
-      const status = document.createElement("small");
+      const status = documentRef.createElement("small");
       status.textContent = taskStatusCopy(entry);
       open.append(title, status);
       if (entry.unread) {
-        const unread = document.createElement("i");
+        const unread = documentRef.createElement("i");
         unread.className = "generation-task-unread";
         unread.setAttribute("aria-label", "有新结果");
         open.append(unread);
       }
       article.append(open);
       if (entry.source === "local-draft" || canDeleteServerTask(entry)) {
-        const remove = document.createElement("button");
+        const remove = documentRef.createElement("button");
         remove.type = "button";
         remove.className = "generation-task-delete";
         remove.dataset.deleteWorkspace = "";
@@ -226,6 +232,7 @@
         if (disposed) return;
         if (readResult.error) onResultReadError(readResult.error);
         const tasks = response?.tasks || [];
+        hasActiveServerTasks = tasks.some((task) => SUMMARY_ACTIVE_STATES.has(task?.state));
         const active = getActiveWorkspaceRef();
         const seenMarkers = new Map(readResult.records.map((record) => [record.taskId, record.resultUpdatedAt]));
         const unreadTaskIds = new Set(tasks
@@ -239,6 +246,7 @@
         const entries = mergeWorkspaceEntries({ drafts, tasks, unreadTaskIds })
           .filter((entry) => !pendingServerRemovals.has(`${entry.source}:${entry.id}`));
         render(groupWorkspaceEntries(entries));
+        if (started) scheduleRefresh();
       }
     });
 
@@ -439,19 +447,46 @@
       if (event.target.closest?.("[data-task-workflow]")) setExpanded(workflowType, !expanded.get(workflowType));
     }
 
+    function clearScheduledRefresh() {
+      if (timer === null) return;
+      clearTimer(timer);
+      timer = null;
+    }
+
+    function scheduleRefresh() {
+      clearScheduledRefresh();
+      if (disposed || !started || documentRef?.visibilityState === "hidden") return;
+      timer = setTimer(() => {
+        timer = null;
+        return refresh().catch(() => undefined).finally(scheduleRefresh);
+      }, hasActiveServerTasks ? intervalMs : idleIntervalMs);
+    }
+
+    function onVisibilityChange() {
+      if (documentRef?.visibilityState === "hidden") {
+        clearScheduledRefresh();
+        return;
+      }
+      void refresh().catch(() => undefined).finally(scheduleRefresh);
+    }
+
     function start() {
-      if (disposed || timer) return;
+      if (disposed || started) return;
+      started = true;
       rootElement.addEventListener("click", onClick);
       dialog?.addEventListener?.("click", onClick);
-      refresh();
-      timer = setInterval(refresh, intervalMs);
+      documentRef?.addEventListener?.("visibilitychange", onVisibilityChange);
+      if (documentRef?.visibilityState !== "hidden") {
+        void refresh().catch(() => undefined).finally(scheduleRefresh);
+      }
     }
     function dispose() {
       disposed = true;
-      if (timer) clearInterval(timer);
-      timer = null;
+      started = false;
+      clearScheduledRefresh();
       rootElement.removeEventListener("click", onClick);
       dialog?.removeEventListener?.("click", onClick);
+      documentRef?.removeEventListener?.("visibilitychange", onVisibilityChange);
       render(groupWorkspaceEntries());
     }
     return { dispose, refresh, setExpanded, setShowAll, start };

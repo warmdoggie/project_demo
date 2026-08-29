@@ -1611,6 +1611,82 @@ async function verifyActiveTaskDoesNotPersistUnrenderedMarker() {
   }
 }
 
+async function verifyAdaptiveSummaryPollingLifecycle() {
+  const originalDocument = global.document;
+  const dom = fakeTaskListDom();
+  const visibilityListeners = new Set();
+  dom.document.visibilityState = "visible";
+  dom.document.addEventListener = (type, listener) => {
+    if (type === "visibilitychange") visibilityListeners.add(listener);
+  };
+  dom.document.removeEventListener = (type, listener) => {
+    if (type === "visibilitychange") visibilityListeners.delete(listener);
+  };
+  global.document = dom.document;
+  const timers = new Map();
+  let nextTimerId = 0;
+  let fetchCount = 0;
+  let tasks = [{
+    id: "task_polling",
+    title: "Polling task",
+    workflowType: "single",
+    state: "generating",
+    updatedAt: "2026-08-29T00:00:00.000Z"
+  }];
+  const controller = mountWorkspaceTaskList({
+    root: dom.root,
+    userId: "user_a",
+    draftStore: { list: async () => [] },
+    resultReadStore: { list: async () => [], markSeen: async () => {} },
+    fetchSummaries: async () => { fetchCount += 1; return { tasks }; },
+    coordinator: { activate: async () => ({}) },
+    intervalMs: 3000,
+    idleIntervalMs: 30000,
+    setTimer(callback, delay) {
+      const id = ++nextTimerId;
+      timers.set(id, { callback, delay });
+      return id;
+    },
+    clearTimer: (id) => timers.delete(id),
+    documentRef: dom.document
+  });
+  async function runOnlyTimer() {
+    assert.equal(timers.size, 1);
+    const [id, timer] = [...timers.entries()][0];
+    timers.delete(id);
+    await timer.callback();
+  }
+  try {
+    controller.start();
+    await controller.refresh();
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.deepEqual([...timers.values()].map((timer) => timer.delay), [3000],
+      "A running task keeps the compact summary poll interval");
+
+    tasks = [{ ...tasks[0], state: "completed" }];
+    await runOnlyTimer();
+    assert.deepEqual([...timers.values()].map((timer) => timer.delay), [30000],
+      "When no task is running, summary polling must downshift instead of staying at three seconds");
+
+    const fetchesBeforeHide = fetchCount;
+    dom.document.visibilityState = "hidden";
+    for (const listener of visibilityListeners) listener();
+    assert.equal(timers.size, 0, "A hidden page must cancel its scheduled summary poll");
+    assert.equal(fetchCount, fetchesBeforeHide, "Hiding the page must not trigger another summary request");
+
+    dom.document.visibilityState = "visible";
+    for (const listener of visibilityListeners) listener();
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.equal(fetchCount, fetchesBeforeHide + 1, "Returning to the page refreshes summaries once");
+    assert.deepEqual([...timers.values()].map((timer) => timer.delay), [30000]);
+  } finally {
+    controller.dispose();
+    assert.equal(visibilityListeners.size, 0, "Disposal removes the visibility listener");
+    assert.equal(timers.size, 0, "Disposal cancels adaptive polling");
+    global.document = originalDocument;
+  }
+}
+
 async function verifyClickedMarkerWriteFailureIsNotAnActivationError() {
   const originalDocument = global.document;
   const dom = fakeTaskListDom();
@@ -1964,6 +2040,7 @@ function verifyLatestSessionEpochRejectsStaleInitializer() {
 (async () => {
   await verifyClickedMarkerWriteFailureIsNotAnActivationError();
   await verifyActiveTaskDoesNotPersistUnrenderedMarker();
+  await verifyAdaptiveSummaryPollingLifecycle();
   await verifyReadMarkerListFailureStillRendersTasks();
   await verifyNewSkuWaitsForWorkspaceDeactivation();
   await verifyHomepageEntryCreatesIsolatedSuiteAndSingleDrafts();
@@ -1997,7 +2074,7 @@ function verifyLatestSessionEpochRejectsStaleInitializer() {
   await verifyCapturedDraftHandleNeverMutatesNewSession();
   verifyLatestSessionEpochRejectsStaleInitializer();
 })()
-  .then(() => process.stdout.write(`${JSON.stringify({ ok: true, cases: 158 })}\n`))
+  .then(() => process.stdout.write(`${JSON.stringify({ ok: true, cases: 159 })}\n`))
   .catch((error) => {
     process.stderr.write(`${error.stack || error.message}\n`);
     process.exitCode = 1;

@@ -33,9 +33,24 @@ router.get("/", requireAuth, async (req, res, next) => {
   }
 });
 
+async function sendTaskWorkspaceSummaries(req, res) {
+  const version = await taskService.getTaskWorkspaceSummaryVersion(req.currentUser);
+  if (version) {
+    const etag = `"task-summaries-${version}"`;
+    res.set("Cache-Control", "private, no-cache");
+    res.vary("Cookie");
+    res.set("ETag", etag);
+    const requestEtags = String(req.get?.("If-None-Match") || "")
+      .split(/\s*,\s*/)
+      .map((value) => value.replace(/^W\//, ""));
+    if (requestEtags.includes("*") || requestEtags.includes(etag)) return res.status(304).end();
+  }
+  return sendSuccess(res, { tasks: await taskService.listTaskWorkspaceSummaries(req.currentUser) });
+}
+
 router.get("/summaries", requireAuth, async (req, res, next) => {
   try {
-    sendSuccess(res, { tasks: await taskService.listTaskWorkspaceSummaries(req.currentUser) });
+    await sendTaskWorkspaceSummaries(req, res);
   } catch (error) { next(error); }
 });
 
@@ -78,3 +93,4 @@ router.get("/:id", requireAuth, async (req, res, next) => {
 });
 
 module.exports = router;
+module.exports.sendTaskWorkspaceSummaries = sendTaskWorkspaceSummaries;

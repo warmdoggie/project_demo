@@ -14,6 +14,22 @@ Search by the visible message first, then by module, workflow, status code, or s
 - Confirmed: `2026-08-23`
 - Supersedes: None
 
+**Performance**
+
+## ECS CPU 周期性升高，两个用户打开任务侧栏后 FRAME 与 PostgreSQL 持续突发
+
+- Module: `workspaceTaskList.js`, `server/routes/tasks.js`, `server/services/taskService.js`, `server/repositories/storageRepository.js`, `server/repositories/postgresRepository.js`
+- Trigger: 一个或多个已登录用户保持 FRAME 页面打开，任务侧栏每三秒请求一次 `GET /api/tasks/summaries`；即使没有运行中的任务或页面已隐藏，旧客户端仍持续请求。
+- Error signature: 2 vCPU ECS 在无图片构建时的十秒平均 CPU 仍约为 42.3%；`node` 与 PostgreSQL 进程分别约占 31% 和 30% 单核，任务切换及双人并发操作出现卡顿风险。
+- Misleading wrapper: 发布期间 Docker 构建也会产生 90%–100% 峰值，但发布结束后的周期性 Node/PostgreSQL 突发来自任务摘要读取，不能全部归因于发布。
+- Root cause: `workspaceTaskList` 无条件以三秒固定间隔轮询；`listTaskWorkspaceSummaries` 每次调用通用 `readDatabase()`，让 PostgreSQL 返回并由 Node 还原所有普通集合后才筛选任务。默认 Express ETag 只能在完整响应生成后计算，无法阻止昂贵读取。
+- Fix: PostgreSQL 使用 actor-scoped 专用字段级投影：普通用户只读取自己可见的任务及关联生成任务、版本和 slot 状态，管理员读取全局任务及可见 owner 的最小用户字段；相同可见记录集合的轻量行版本指纹先于投影查询执行，命中强 ETag、弱 ETag 或 `If-None-Match: *` 时直接返回 304，并以保留 `Origin` 的 `Vary: Origin, Cookie` 隔离会话缓存；前端仅在运行任务存在时维持三秒轮询，无运行任务时降为三十秒，页面隐藏时取消轮询并在恢复可见时刷新一次。
+- Regression test: `server/scripts/verifyPostgresStorage.js` 证明投影排除密码、Prompt 请求、Provider task ID、对象 key 和错误档案，普通用户互不读取或失效对方的摘要版本，管理员仍保留全局视图，且 slot 顺序稳定；`server/scripts/verifyTaskWorkspaceSummaries.js` 禁止摘要服务使用整库读取，验证 actor-scoped ETag、缓存 `Vary` 合并及各种合法验证器在投影前 304 短路；`server/scripts/verifyMultiTaskWorkspaceUi.js` 验证运行、空闲、隐藏、恢复可见和 dispose 的定时器生命周期。上述检查均在修复前观察到预期 RED、修复后转为 GREEN。
+- Verification: `npm.cmd run verify:task-workspace-summaries`; `npm.cmd run verify:postgres`; `npm.cmd run verify:multi-task-workspace-ui`; `npm.cmd run verify:multi-task-workspace-http`; `npm.cmd run verify:task-sidebar-removal`; `npm.cmd run verify:workspace-isolation`; `npm.cmd run verify:http`; `npm.cmd run encoding:check`; `npm.cmd run verify`（加载本地 `.env` 且为离线测试临时设置 `PROMPT_PIPELINE_IDENTITY_CREATIVE_ENABLED=false`）; `git diff --check`
+- Evidence: 生产只读采样与 `codex/fix-task-summary-cpu` 工作树内观察到的 RED/GREEN 证据，日期 `2026-08-29`；全量验证未调用付费 Provider。
+- Confirmed: `2026-08-29`
+- Supersedes: None
+
 **Git and workspace safety**
 
 ## 未合并 WIP 被误判为旧代码并在有效行为迁移前删除

@@ -187,6 +187,25 @@ async function readDatabase() {
   return readDatabaseFile();
 }
 
+async function readTaskWorkspaceSummaryDatabase(actor = {}) {
+  const database = await readDatabase();
+  const isAdmin = String(actor.role || "").trim() === "admin";
+  const actorId = String(actor.id || "").trim();
+  const tasks = database.tasks.filter((task) => isAdmin || task.ownerUserId === actorId);
+  const taskIds = new Set(tasks.map((task) => task.id));
+  const ownerIds = new Set(tasks.map((task) => task.ownerUserId).filter(Boolean));
+  return {
+    users: isAdmin ? database.users.filter((user) => ownerIds.has(user.id)) : [],
+    tasks,
+    generationJobs: database.generationJobs.filter((job) => taskIds.has(job.taskId)),
+    generatedVersions: database.generatedVersions.filter((version) => taskIds.has(version.taskId))
+  };
+}
+
+async function getTaskWorkspaceSummaryVersion() {
+  return null;
+}
+
 async function writeDatabase(data) {
   await fs.mkdir(uploadsDir, { recursive: true });
   return withDatabaseLock(() => writeDatabaseFile(data));
@@ -343,8 +362,10 @@ module.exports = {
   claimImageProcessingJob,
   claimVisualAnnotationProject,
   finalizeVisualAnnotationProject,
+  getTaskWorkspaceSummaryVersion,
   listErrorEventRecords,
   readDatabase,
+  readTaskWorkspaceSummaryDatabase,
   releaseGenerationSlotClaim,
   releaseVisualAnnotationProject,
   renewGenerationSlotClaim,
