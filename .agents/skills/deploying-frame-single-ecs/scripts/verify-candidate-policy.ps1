@@ -131,16 +131,22 @@ try {
     $checkerCandidateRoot = Join-Path $checkerHarnessRoot 'candidate'
     $checkerShimRoot = Join-Path $checkerHarnessRoot 'shims'
     New-Item -ItemType Directory -Path $checkerShimRoot -Force | Out-Null
-    $candidateAdded = $false
     $previousPath = $env:PATH
     try {
-        $candidateTree = Invoke-Git $checkerRepositoryRoot @('rev-parse', 'HEAD^{tree}')
-        $candidateSha = ("sensitive candidate" | git -C $checkerRepositoryRoot commit-tree $candidateTree -p $currentProductionSha).Trim()
+        & git clone --no-local --no-checkout --quiet $checkerRepositoryRoot $checkerCandidateRoot
+        if ($LASTEXITCODE -ne 0) {
+            throw 'checker_clone_fixture_failed'
+        }
+        Invoke-Git $checkerCandidateRoot @('config', 'user.name', 'FRAME Candidate Checker Test') | Out-Null
+        Invoke-Git $checkerCandidateRoot @('config', 'user.email', 'frame-candidate-checker@example.invalid') | Out-Null
+        $sourceMainSha = Invoke-Git $checkerRepositoryRoot @('rev-parse', 'main^{commit}')
+        Invoke-Git $checkerCandidateRoot @('update-ref', 'refs/heads/main', $sourceMainSha) | Out-Null
+        $candidateTree = Invoke-Git $checkerCandidateRoot @('rev-parse', 'HEAD^{tree}')
+        $candidateSha = ("sensitive candidate" | git -C $checkerCandidateRoot commit-tree $candidateTree -p $currentProductionSha).Trim()
         if ($LASTEXITCODE -ne 0 -or $candidateSha -cnotmatch '^[0-9a-f]{40}$') {
             throw 'checker_candidate_fixture_failed'
         }
-        Invoke-Git $checkerRepositoryRoot @('worktree', 'add', '--detach', '--quiet', $checkerCandidateRoot, $candidateSha) | Out-Null
-        $candidateAdded = $true
+        Invoke-Git $checkerCandidateRoot @('checkout', '--detach', '--quiet', $candidateSha) | Out-Null
         Set-Content -LiteralPath (Join-Path $checkerShimRoot 'npm.cmd') -Encoding Ascii -Value @(
             '@echo off',
             'exit /b 0'
@@ -166,10 +172,12 @@ try {
         Write-Output 'case: sensitive-path-checker: ok'
     } finally {
         $env:PATH = $previousPath
-        if ($candidateAdded) {
-            Invoke-Git $checkerRepositoryRoot @('worktree', 'remove', $checkerCandidateRoot) | Out-Null
-        }
         if (Test-Path -LiteralPath $checkerHarnessRoot) {
+            $resolvedHarnessRoot = [IO.Path]::GetFullPath($checkerHarnessRoot)
+            $resolvedTempRoot = [IO.Path]::GetFullPath([IO.Path]::GetTempPath())
+            if (-not $resolvedHarnessRoot.StartsWith($resolvedTempRoot, [StringComparison]::OrdinalIgnoreCase)) {
+                throw 'checker_harness_cleanup_scope_invalid'
+            }
             Remove-Item -LiteralPath $checkerHarnessRoot -Recurse -Force
         }
     }
