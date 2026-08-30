@@ -16,6 +16,20 @@ Search by the visible message first, then by module, workflow, status code, or s
 
 **Performance**
 
+## 套图启动超时后，历史六图 Job 被误认为本次启动成功
+
+- Module: `tools/suite-load-test/index.js`, `server/scripts/verifySuiteLoadTest.js`, `docs/operations/frame-suite-load-test.zh-CN.md`
+- Trigger: 复用一个以前已经生成过六图 Job 的已确认方案；新的付费 `generate-suite` POST 超时或断开，随后压测工具进入只读启动对账。
+- Error signature: 对账返回六个历史 Job 后，工具把超时启动记为 `succeeded`，继续下一轮并再次发送付费 POST；同一组六个旧 Job ID 可以被多次计入成功套图。
+- Misleading wrapper: 任务详情确实包含六个与 Plan item 匹配的 Job，且这些 Job 已成功，但它们只能证明历史启动成功，不能证明当前结果不明确的 POST 已被服务端受理。
+- Root cause: `reconcileSuiteLaunch` 只按 `promptOptimizationItemId` 选择每个图位最新的 Job，没有在付费 POST 前记录已有 Job ID，因此无法区分历史 Job 与本次启动产生的新 Job。
+- Fix: 在每次付费启动前只读记录 task、六个 item 及全部已有 Job ID；结果不明确时仅接受基线中不存在、task/item 映射未变化且每个图位恰好一个的新 Job。基线无法建立或新 Job 无法唯一归属时保持 `ambiguous_launch_outcome` 并停止新增请求。
+- Regression test: `server/scripts/verifySuiteLoadTest.js` 预置六个成功的历史 Job，让连续启动请求超时；修复前观察到两次付费启动和两次虚假成功，修复后仅启动一次、成功数为零且结果为 unfinished。
+- Verification: `node server/scripts/verifySuiteLoadTest.js`; `npm.cmd run encoding:check`; `git diff --check`
+- Evidence: `codex/fix-suite-reliability` 工作树内观察到的 RED/GREEN 证据，日期 `2026-08-30`；未调用任何付费 Provider。
+- Confirmed: `2026-08-30`
+- Supersedes: None
+
 ## 压测存在 unfinished 套图时，完整套图成功率仍显示 `100%`
 
 - Module: `tools/suite-load-test/index.js`, `server/scripts/verifySuiteLoadTest.js`

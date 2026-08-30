@@ -6,6 +6,7 @@
   "pollIntervalMs": 5000,
   "maxSuiteStarts": 200,
   "maxConsecutiveLaunchFailures": 3,
+  "includePromptGeneration": false,
   "planIds": [
     "REPLACE_WITH_CONFIRMED_PLAN_ID_1",
     "REPLACE_WITH_CONFIRMED_PLAN_ID_2"

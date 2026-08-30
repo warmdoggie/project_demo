@@ -43,6 +43,7 @@ async function main() {
       concurrency: config.concurrency,
       durationMinutes: config.durationMinutes,
       drainMinutes: config.drainMinutes,
+      includePromptGeneration: config.includePromptGeneration,
       plannedSuiteStarts: config.maxSuiteStarts,
       planCount: config.planIds.length,
       message: "No network requests were sent. Add --execute only after reviewing the config."

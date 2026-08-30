@@ -32,7 +32,63 @@ function suiteJobs(planId, prefix = planId) {
   }));
 }
 
+function legacySourcePlan(planId) {
+  const detail = confirmedPlan(planId);
+  return {
+    ...detail,
+    plan: {
+      ...detail.plan,
+      taskId: `task-${planId}`,
+      pipelineVersion: "legacy_v5",
+      creativeInputMode: "freeform",
+      factsSnapshot: {
+        productName: "Heart Highlighter",
+        dimensions: "6*6cm",
+        claims: ["Waterproof and long-lasting"],
+        modelProfile: "adult model",
+        sourceAssetIds: [`asset-${planId}`]
+      },
+      suiteSlots: detail.items.map((item, index) => ({
+        slotInstanceId: item.slotInstanceId,
+        slotIndex: index + 1,
+        slotType: index === 0 ? "hero" : "core_selling_point"
+      })),
+      styleReferenceAssetIds: [],
+      visualStyle: "crystal highlighter",
+      claimRegistry: [{
+        claimId: "claim-source",
+        value: "Waterproof and long-lasting",
+        status: "approved",
+        copyCandidates: [{ copyId: "copy-source", text: "WATERPROOF GLOW", status: "approved" }]
+      }],
+      reviewedObservations: { product: ["square lid with a heart-shaped center"], style: [] }
+    }
+  };
+}
+
 async function main() {
+  const diagnosticRequests = [];
+  const diagnosticClient = new FrameApiClient("https://frame.example.test", {
+    fetch: async (url, options) => {
+      diagnosticRequests.push({ url, options });
+      return {
+        ok: true,
+        json: async () => ({ data: { errorEvents: [{ id: "error-validation-1" }] } })
+      };
+    }
+  });
+  const diagnosticEvents = await diagnosticClient.getErrorEvents({
+    errorCode: "VALIDATION_ERROR",
+    limit: 100
+  });
+  assert.deepEqual(diagnosticEvents, [{ id: "error-validation-1" }]);
+  assert.equal(diagnosticRequests.length, 1);
+  assert.equal(diagnosticRequests[0].options.method, "GET");
+  assert.equal(
+    diagnosticRequests[0].url,
+    "https://frame.example.test/api/error-events?errorCode=VALIDATION_ERROR&limit=100"
+  );
+
   const baseConfig = {
     baseUrl: "https://frame.example.test",
     durationMinutes: 300,
@@ -136,6 +192,112 @@ async function main() {
     "Unattended runs must expose launch, completion, and stop progress events"
   );
 
+  const fullWorkflowCalls = [];
+  const fullWorkflowReport = await runSuiteLoadTest({
+    ...baseConfig,
+    includePromptGeneration: true,
+    concurrency: 1,
+    planIds: ["plan-source"],
+    maxSuiteStarts: 1
+  }, {
+    api: {
+      async getPlan() { return legacySourcePlan("plan-source"); },
+      async createPromptPlan(input) {
+        fullWorkflowCalls.push(["create", input]);
+        return { plan: { id: "plan-generated", status: "draft", pipelineVersion: "legacy_v5" } };
+      },
+      async analyzePromptPlan() {
+        fullWorkflowCalls.push(["analyze"]);
+        return { plan: { id: "plan-generated", status: "analyzed", pipelineVersion: "legacy_v5", claimRegistry: [{ claimId: "claim-new", value: "Waterproof and long-lasting" }] } };
+      },
+      async reviewPromptPlan(_planId, input) {
+        fullWorkflowCalls.push(["review", input]);
+        return { plan: { id: "plan-generated", status: "reviewed", pipelineVersion: "identity_creative_v1" } };
+      },
+      async generatePromptItems() {
+        fullWorkflowCalls.push(["generate"]);
+        return { plan: { id: "plan-generated", status: "planned" }, items: confirmedPlan("plan-generated").items };
+      },
+      async confirmPromptPlan() {
+        fullWorkflowCalls.push(["confirm"]);
+        return { plan: { id: "plan-generated", status: "confirmed" } };
+      },
+      async startSuite(planId) {
+        fullWorkflowCalls.push(["suite", planId]);
+        return { jobs: suiteJobs("plan-generated", "full-workflow") };
+      },
+      async getJob(jobId) {
+        return { job: { id: jobId, status: "succeeded", slots: [{ id: `${jobId}-slot`, status: "succeeded" }] } };
+      }
+    },
+    now: () => clockMs,
+    sleep: async (delayMs) => { clockMs += delayMs; }
+  });
+  assert.deepEqual(
+    fullWorkflowCalls.map(([stage]) => stage),
+    ["create", "analyze", "review", "generate", "confirm", "suite"],
+    "Full-workflow load must generate and confirm fresh prompts before starting each suite"
+  );
+  assert.equal(fullWorkflowCalls[0][1].preparationKey, undefined, "Every load iteration must create a fresh Prompt plan");
+  assert.equal(fullWorkflowCalls[0][1].productFacts.productName, "Heart Highlighter", "The full workflow must carry the reviewed base-information table into each new plan");
+  assert.deepEqual(
+    fullWorkflowCalls[2][1],
+    {
+      verifiedClaimIds: ["claim-new"],
+      approvedCopies: [{ claimId: "claim-new", copyId: "copy-source", text: "WATERPROOF GLOW" }],
+      reviewedObservations: { product: ["square lid with a heart-shaped center"], style: [] }
+    },
+    "The full workflow must map reviewed claims and observations onto the new analysis"
+  );
+  assert.equal(fullWorkflowReport.summary.promptPlansSucceeded, 1);
+  assert.equal(fullWorkflowReport.summary.promptPlanSuccessRate, 1);
+  assert.match(
+    renderMarkdownReport(fullWorkflowReport),
+    /Prompt 方案成功率：100\.00%/,
+    "Full-workflow reports must expose Prompt success separately from suite and image success"
+  );
+
+  let ambiguousPromptCalls = 0;
+  let suitesAfterAmbiguousPrompt = 0;
+  const ambiguousPromptReport = await runSuiteLoadTest({
+    ...baseConfig,
+    includePromptGeneration: true,
+    concurrency: 1,
+    planIds: ["plan-prompt-ambiguous"],
+    maxSuiteStarts: 5
+  }, {
+    api: {
+      async getPlan() { return legacySourcePlan("plan-prompt-ambiguous"); },
+      async createPromptPlan() {
+        return { plan: { id: "plan-prompt-new", status: "draft", pipelineVersion: "legacy_v5" } };
+      },
+      async analyzePromptPlan() {
+        return { plan: { id: "plan-prompt-new", status: "analyzed", pipelineVersion: "legacy_v5", claimRegistry: [] } };
+      },
+      async reviewPromptPlan() {
+        return { plan: { id: "plan-prompt-new", status: "reviewed", pipelineVersion: "legacy_v5" } };
+      },
+      async generatePromptItems() {
+        ambiguousPromptCalls += 1;
+        throw Object.assign(new Error("provider response unknown"), { code: "FRAME_REQUEST_TIMEOUT" });
+      },
+      async startSuite() { suitesAfterAmbiguousPrompt += 1; }
+    },
+    now: () => clockMs,
+    sleep: async (delayMs) => { clockMs += delayMs; }
+  });
+  assert.equal(ambiguousPromptCalls, 1, "An ambiguous Prompt POST must never be repeated automatically");
+  assert.equal(suitesAfterAmbiguousPrompt, 0, "Image generation must not start after an ambiguous Prompt result");
+  assert.equal(ambiguousPromptReport.run.stopReason, "ambiguous_prompt_outcome");
+  assert.equal(ambiguousPromptReport.summary.promptPlansUnfinished, 1);
+  assert.equal(ambiguousPromptReport.summary.promptFailureStages.generate_prompts, 1);
+  assert.equal(ambiguousPromptReport.summary.suitesStarted, 0, "A Prompt failure must not inflate started-suite metrics");
+  assert.match(
+    renderMarkdownReport(ambiguousPromptReport),
+    /generate_prompts: 1/,
+    "The Markdown report must identify which Prompt stage failed"
+  );
+
   const markdown = renderMarkdownReport(report);
   assert.match(markdown, /完整套图确认成功率[^\n]*50\.00%/);
   assert.match(markdown, /已结束套图成功率[^\n]*50\.00%/);
@@ -153,11 +315,42 @@ async function main() {
       res.end(JSON.stringify({ data: { user: { id: "user-load" } } }));
       return;
     }
+    if (req.url === "/api/prompt-optimizations" && req.method === "POST") {
+      res.statusCode = 201;
+      res.end(JSON.stringify({ data: { plan: { id: "plan-client", status: "draft" } } }));
+      return;
+    }
+    if (req.url === "/api/prompt-optimizations/plan-client/analyze" && req.method === "POST") {
+      res.end(JSON.stringify({ data: { plan: { id: "plan-client", status: "analyzed" } } }));
+      return;
+    }
+    if (req.url === "/api/prompt-optimizations/plan-client/review" && req.method === "PATCH") {
+      res.end(JSON.stringify({ data: { plan: { id: "plan-client", status: "reviewed" } } }));
+      return;
+    }
+    if (req.url === "/api/prompt-optimizations/plan-client/generate" && req.method === "POST") {
+      res.end(JSON.stringify({ data: { plan: { id: "plan-client", status: "planned" }, items: [] } }));
+      return;
+    }
+    if (req.url === "/api/prompt-optimizations/plan-client/confirm" && req.method === "POST") {
+      res.end(JSON.stringify({ data: { plan: { id: "plan-client", status: "confirmed" } } }));
+      return;
+    }
     if (req.url === "/api/prompt-optimizations/plan-http" && req.method === "GET") {
       res.end(JSON.stringify({ data: confirmedPlan("plan-http") }));
       return;
     }
+    if (req.url === "/api/tasks/task-http" && req.method === "GET") {
+      res.end(JSON.stringify({ data: { task: { id: "task-http" }, jobs: [] } }));
+      return;
+    }
     if (req.url === "/api/prompt-optimizations/plan-http/generate-suite") {
+      res.statusCode = 202;
+      res.end(JSON.stringify({ data: { jobs: [] } }));
+      return;
+    }
+    if (req.url === "/api/prompt-optimizations/plan-http-slow/generate-suite") {
+      await new Promise((resolve) => setTimeout(resolve, 40));
       res.statusCode = 202;
       res.end(JSON.stringify({ data: { jobs: [] } }));
       return;
@@ -176,10 +369,28 @@ async function main() {
     await client.login("load@example.test", "top-secret-password");
     const plan = await client.getPlan("plan-http");
     assert.equal(plan.items.length, 6, "The real client must unwrap FRAME's data envelope");
+    const taskDetail = await client.getTask("task-http");
+    assert.equal(taskDetail.task.id, "task-http", "Read-only launch reconciliation must use the authenticated task-detail route");
     await client.startSuite("plan-http", {
       regenerateSlotIds: plan.items.map((item) => item.slotInstanceId),
       modelConfig: baseConfig.modelConfig
     });
+    await client.createPromptPlan({ taskId: "task-client", suiteSlots: [] });
+    await client.analyzePromptPlan("plan-client");
+    await client.reviewPromptPlan("plan-client", { verifiedClaimIds: [], approvedCopies: [] });
+    await client.generatePromptItems("plan-client");
+    await client.confirmPromptPlan("plan-client");
+    assert.deepEqual(
+      received.slice(-5).map((entry) => [entry.method, entry.url]),
+      [
+        ["POST", "/api/prompt-optimizations"],
+        ["POST", "/api/prompt-optimizations/plan-client/analyze"],
+        ["PATCH", "/api/prompt-optimizations/plan-client/review"],
+        ["POST", "/api/prompt-optimizations/plan-client/generate"],
+        ["POST", "/api/prompt-optimizations/plan-client/confirm"]
+      ],
+      "The HTTP client must use the production Prompt workflow routes in order"
+    );
     assert.ok(
       received.slice(1).every((entry) => entry.cookie === "connect.sid=test-session"),
       "Authenticated API calls must reuse the login session cookie"
@@ -200,6 +411,15 @@ async function main() {
       (error) => error?.code === "FRAME_REQUEST_TIMEOUT",
       "A stalled FRAME request must time out instead of hanging the unattended run"
     );
+    const slowLaunchClient = new FrameApiClient(`http://127.0.0.1:${address.port}`, {
+      requestTimeoutMs: 20,
+      suiteLaunchTimeoutMs: 80
+    });
+    await slowLaunchClient.login("load@example.test", "launch-secret-password");
+    await slowLaunchClient.startSuite("plan-http-slow", {
+      regenerateSlotIds: [],
+      modelConfig: baseConfig.modelConfig
+    });
   } finally {
     await new Promise((resolve) => server.close(resolve));
   }
@@ -274,6 +494,159 @@ async function main() {
   assert.equal(ambiguousReport.run.stopReason, "ambiguous_launch_outcome");
   assert.equal(ambiguousReport.summary.suitesUnfinished, 1);
   assert.equal(ambiguousReport.summary.suitesFailed, 0);
+
+  let reconciledLaunchCalls = 0;
+  let reconciliationReads = 0;
+  const reconciledPlan = {
+    ...confirmedPlan("plan-reconciled"),
+    plan: { ...confirmedPlan("plan-reconciled").plan, taskId: "task-reconciled" }
+  };
+  const reconciledReport = await runSuiteLoadTest({
+    ...baseConfig,
+    concurrency: 1,
+    planIds: ["plan-reconciled"],
+    maxSuiteStarts: 1
+  }, {
+    api: {
+      async getPlan() { return reconciledPlan; },
+      async startSuite() {
+        reconciledLaunchCalls += 1;
+        throw Object.assign(new Error("request timed out after the server accepted it"), { code: "FRAME_REQUEST_TIMEOUT" });
+      },
+      async getTask() {
+        reconciliationReads += 1;
+        const count = reconciliationReads === 1 ? 0 : reconciliationReads === 2 ? 3 : 6;
+        return {
+          jobs: reconciledPlan.items.slice(0, count).map((item, index) => ({
+            id: `reconciled-job-${index + 1}`,
+            promptOptimizationItemId: item.id,
+            canvasSlotId: item.slotInstanceId,
+            createdAt: `2026-08-29T00:00:0${index + 1}.000Z`
+          }))
+        };
+      },
+      async getJob(jobId) {
+        return { job: { id: jobId, status: "succeeded", slots: [{ id: `${jobId}-slot`, status: "succeeded" }] } };
+      }
+    },
+    now: () => clockMs,
+    sleep: async (delayMs) => { clockMs += delayMs; }
+  });
+  assert.equal(reconciledLaunchCalls, 1, "Read-only reconciliation must never repeat the paid launch POST");
+  assert.ok(reconciliationReads >= 2, "Reconciliation must wait for all six accepted jobs to become visible");
+  assert.equal(reconciledReport.run.stopReason, "max_suite_starts");
+  assert.equal(reconciledReport.summary.suitesSucceeded, 1, "A timed-out POST with six persisted jobs must continue through normal polling");
+  assert.equal(reconciledReport.summary.slotsSucceeded, 6);
+
+  let staleJobClockMs = Date.parse("2026-08-30T01:00:00.000Z");
+  let staleJobLaunchCalls = 0;
+  const staleJobPlan = {
+    ...confirmedPlan("plan-stale-jobs"),
+    plan: { ...confirmedPlan("plan-stale-jobs").plan, taskId: "task-stale-jobs" }
+  };
+  const staleJobs = staleJobPlan.items.map((item, index) => ({
+    id: `stale-job-${index + 1}`,
+    promptOptimizationItemId: item.id,
+    createdAt: `2026-08-29T00:00:0${index + 1}.000Z`
+  }));
+  const staleJobReport = await runSuiteLoadTest({
+    ...baseConfig,
+    durationMinutes: 1,
+    drainMinutes: 0.001,
+    concurrency: 1,
+    planIds: ["plan-stale-jobs"],
+    maxSuiteStarts: 2
+  }, {
+    api: {
+      async getPlan() { return staleJobPlan; },
+      async startSuite() {
+        staleJobLaunchCalls += 1;
+        throw Object.assign(new Error("ambiguous paid launch"), { code: "FRAME_REQUEST_TIMEOUT" });
+      },
+      async getTask() { return { jobs: staleJobs }; },
+      async getJob(jobId) {
+        return { job: { id: jobId, status: "succeeded", slots: [{ id: `${jobId}-slot`, status: "succeeded" }] } };
+      }
+    },
+    now: () => staleJobClockMs,
+    sleep: async (delayMs) => { staleJobClockMs += delayMs; }
+  });
+  assert.equal(staleJobLaunchCalls, 1,
+    "Jobs that existed before an ambiguous paid POST must not reconcile that launch or permit another paid launch");
+  assert.equal(staleJobReport.run.stopReason, "ambiguous_launch_outcome");
+  assert.equal(staleJobReport.summary.suitesSucceeded, 0);
+  assert.equal(staleJobReport.summary.suitesUnfinished, 1);
+
+  const concurrentPlans = new Map(["plan-reconcile-a", "plan-reconcile-b"].map((planId) => {
+    const detail = confirmedPlan(planId);
+    return [planId, { ...detail, plan: { ...detail.plan, taskId: `task-${planId}` } }];
+  }));
+  let concurrentStartCalls = 0;
+  let reconciliationComplete = false;
+  let thirdStartedBeforeReconciliation = false;
+  let releaseReconciliation;
+  const reconciliationBarrier = new Promise((resolve) => { releaseReconciliation = resolve; });
+  let finishSecondSuite;
+  const secondSuiteFinishedPolling = new Promise((resolve) => { finishSecondSuite = resolve; });
+  let secondSuitePolls = 0;
+  let concurrentReconciliationReads = 0;
+  const concurrentTaskReads = new Map();
+  const concurrentRun = runSuiteLoadTest({
+    ...baseConfig,
+    concurrency: 2,
+    planIds: ["plan-reconcile-a", "plan-reconcile-b"],
+    maxSuiteStarts: 3
+  }, {
+    api: {
+      async getPlan(planId) { return concurrentPlans.get(planId); },
+      async startSuite(planId) {
+        concurrentStartCalls += 1;
+        if (concurrentStartCalls > 2 && !reconciliationComplete) thirdStartedBeforeReconciliation = true;
+        if (planId === "plan-reconcile-a" && concurrentStartCalls === 1) {
+          throw Object.assign(new Error("accepted request timed out"), { code: "FRAME_REQUEST_TIMEOUT" });
+        }
+        return { jobs: suiteJobs(planId, `concurrent-${concurrentStartCalls}`) };
+      },
+      async getTask(taskId) {
+        concurrentReconciliationReads += 1;
+        const readCount = (concurrentTaskReads.get(taskId) || 0) + 1;
+        concurrentTaskReads.set(taskId, readCount);
+        if (readCount === 1) return { jobs: [] };
+        const detail = concurrentPlans.get("plan-reconcile-a");
+        if (readCount === 2) {
+          return { jobs: detail.items.slice(0, 3).map((item, index) => ({
+            id: `concurrent-reconciled-job-${index + 1}`,
+            promptOptimizationItemId: item.id,
+            createdAt: `2026-08-29T00:00:0${index + 1}.000Z`
+          })) };
+        }
+        reconciliationComplete = true;
+        return { jobs: detail.items.map((item, index) => ({
+          id: `concurrent-reconciled-job-${index + 1}`,
+          promptOptimizationItemId: item.id,
+          createdAt: `2026-08-29T00:00:0${index + 1}.000Z`
+        })) };
+      },
+      async getJob(jobId) {
+        if (jobId.startsWith("concurrent-2-job-")) {
+          secondSuitePolls += 1;
+          if (secondSuitePolls === 6) finishSecondSuite();
+        }
+        return { job: { id: jobId, status: "succeeded", slots: [{ id: `${jobId}-slot`, status: "succeeded" }] } };
+      }
+    },
+    now: () => clockMs,
+    sleep: async (delayMs) => {
+      if (!reconciliationComplete) await reconciliationBarrier;
+      clockMs += delayMs;
+    }
+  });
+  await secondSuiteFinishedPolling;
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(thirdStartedBeforeReconciliation, false, "No new paid suite may start while an ambiguous launch is reconciling");
+  releaseReconciliation();
+  const concurrentReconciledReport = await concurrentRun;
+  assert.equal(concurrentReconciledReport.summary.suitesSucceeded, 3);
 
   const invalidCardinalityReport = await runSuiteLoadTest({
     ...baseConfig,
@@ -477,7 +850,7 @@ async function main() {
   );
 
   const cliConfigPath = path.join(cliDirectory, "config.json");
-  fs.writeFileSync(cliConfigPath, JSON.stringify({ ...baseConfig, executionConfirmed: false }));
+  fs.writeFileSync(cliConfigPath, JSON.stringify({ ...baseConfig, includePromptGeneration: true, executionConfirmed: false }));
   const cliPath = path.resolve(__dirname, "../../tools/suite-load-test/run.js");
   const dryRun = spawnSync(process.execPath, [cliPath, "--config", cliConfigPath], {
     cwd: path.resolve(__dirname, "../.."),
@@ -486,6 +859,7 @@ async function main() {
   assert.equal(dryRun.status, 0, dryRun.stderr);
   assert.match(dryRun.stdout, /"mode":\s*"dry-run"/);
   assert.match(dryRun.stdout, /"plannedSuiteStarts":\s*2/);
+  assert.match(dryRun.stdout, /"includePromptGeneration":\s*true/);
   const blockedExecution = spawnSync(process.execPath, [cliPath, "--config", cliConfigPath, "--execute"], {
     cwd: path.resolve(__dirname, "../.."),
     encoding: "utf8",
