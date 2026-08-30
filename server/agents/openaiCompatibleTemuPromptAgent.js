@@ -166,6 +166,9 @@ function bindServerOwnedAssetReferences(items, assetManifest) {
 function bindServerOwnedFactReferences(items, slots, factRegistry, claimRegistry) {
   if (!Array.isArray(items)) return items;
   const claimsById = new Map((claimRegistry || []).map((claim) => [claim.claimId, claim]));
+  const claimsByCopyId = new Map((claimRegistry || []).flatMap((claim) => (claim.copyCandidates || [])
+    .filter((copy) => copy.status === "approved")
+    .map((copy) => [copy.copyId, claim])));
   return items.map((item, index) => {
     const slot = slots[index];
     if (!item || typeof item !== "object" || Array.isArray(item) || !slot || !item.copy) return item;
@@ -174,7 +177,11 @@ function bindServerOwnedFactReferences(items, slots, factRegistry, claimRegistry
     const requiredFacts = (factRegistry?.facts || [])
       .filter((fact) => skill.requiredFactTypes.includes(fact.type));
     const factsByValue = new Map(requiredFacts.map((fact) => [String(fact.value).trim(), fact]));
-    const selectedFactIds = [...new Set((item.copy.claimRefs || [])
+    const approvedCopyClaim = item.copy.approvedCopyId
+      ? claimsByCopyId.get(item.copy.approvedCopyId)
+      : null;
+    const claimRefs = approvedCopyClaim ? [approvedCopyClaim.claimId] : item.copy.claimRefs;
+    const selectedFactIds = [...new Set((claimRefs || [])
       .map((claimId) => factsByValue.get(String(claimsById.get(claimId)?.value || "").trim())?.factId)
       .filter(Boolean))];
     const factRefs = selectedFactIds.length
@@ -184,6 +191,7 @@ function bindServerOwnedFactReferences(items, slots, factRegistry, claimRegistry
       ...item,
       copy: {
         ...item.copy,
+        claimRefs,
         factRefs
       }
     };

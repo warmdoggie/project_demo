@@ -915,6 +915,35 @@ async function main() {
   assert.equal(serverOwnedFactReferenceCalls, 1,
     "Server-owned fact reference binding does not spend a Provider repair call");
 
+  const approvedCopyProvenanceInput = {
+    ...serverOwnedFactReferenceInput,
+    approvedCopy: { copy_first: "LASTING COVERAGE" },
+    claimRegistry: serverOwnedFactReferenceInput.claimRegistry.map((claim) => claim.claimId === "claim_first"
+      ? { ...claim, status: "approved", copyCandidates: [{ copyId: "copy_first", text: "LASTING COVERAGE", status: "approved" }] }
+      : claim)
+  };
+  let approvedCopyProvenanceCalls = 0;
+  const approvedCopyProvenanceResult = await planSlotsWithConfig(approvedCopyProvenanceInput, {
+    baseUrl: "https://example.com/v1", apiKey: "secret", model: "qwen3.7-plus",
+    fetchImpl: async (_url, options) => {
+      approvedCopyProvenanceCalls += 1;
+      const payload = JSON.parse(JSON.parse(options.body).messages.at(-1).content);
+      const item = creativeItemFromPlannerPayload(payload.selectedSlots[0], payload);
+      item.copy.approvedCopyId = "copy_first";
+      item.copy.claimRefs = ["claim_second"];
+      return response({
+        model: "qwen-resolved",
+        choices: [{ message: { content: JSON.stringify({ items: [item] }) }, finish_reason: "stop" }]
+      });
+    }
+  });
+  assert.deepEqual(approvedCopyProvenanceResult.items[0].copy.claimRefs, ["claim_first"],
+    "Approved copy binds its server-owned source claim instead of a conflicting model claim");
+  assert.deepEqual(approvedCopyProvenanceResult.items[0].copy.factRefs, ["claim_001"],
+    "Approved copy binds the fact that contains its server-owned source claim");
+  assert.equal(approvedCopyProvenanceCalls, 1,
+    "Approved-copy provenance binding does not spend a Provider repair call");
+
   const conflictingAssetRoleInput = input();
   conflictingAssetRoleInput.styleReferenceAssets = [{ id: "asset_standard" }];
   let conflictingAssetRoleCalls = 0;
@@ -1780,7 +1809,7 @@ async function main() {
   expect(liveFailure.report.requestedModel === "qwen-live-test", "Failed live preflight retains the requested model");
   expect(!JSON.stringify(liveFailure.report).includes("live-test-secret"), "Failed live preflight does not expose the API key");
 
-  console.log(JSON.stringify({ ok: true, cases: 75 }, null, 2));
+  console.log(JSON.stringify({ ok: true, cases: 76 }, null, 2));
 }
 
 main().catch((error) => {
