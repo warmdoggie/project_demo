@@ -8,7 +8,11 @@ const GEMINI = "gemini-3-pro-image-preview-official";
 const GPT = "gpt-image-2";
 const catalog = [
   { id: GEMINI, label: "Nano Banana Pro", provider: "apimart" },
-  { id: GPT, label: "GPT Image 2", provider: "apimart" }
+  { id: GPT, label: "GPT Image 2", provider: "apimart" },
+  { id: "tos:gpt-image-2", label: "GPT Image 2 · tos.run", provider: "tos" },
+  { id: "tos:gemini-3.1-flash-image", label: "Nano Banana 2 · tos.run", provider: "tos" },
+  { id: "tos:gemini-3-pro-image", label: "Nano Banana Pro · tos.run", provider: "tos" },
+  { id: "tos:gemini-3.1-flash-lite-image", label: "Nano Banana 2 Lite · tos.run", provider: "tos" }
 ];
 
 function createSelect() {
@@ -142,7 +146,7 @@ async function main() {
   });
   await assert.rejects(() => degraded.load(), /catalog unavailable/);
   assert.equal(Array.from(degraded.listModels(), (model) => model.id).join(","), `${GEMINI},${GPT}`,
-    "catalog failure preserves both reviewed model choices");
+    "catalog failure preserves only the previously guaranteed APIMart choices");
   assert.equal(degraded.resolveModelId(""), GPT,
     "catalog failure keeps GPT Image 2 as the default submission");
 

@@ -2,6 +2,7 @@ const mockProvider = require("./mockProvider");
 const openaiProvider = require("./openaiProvider");
 const geminiProvider = require("./geminiProvider");
 const apimartProvider = require("./apimartProvider");
+const tosProvider = require("./tosProvider");
 const { createHttpError } = require("../utils/errors");
 const { assertPrecisionCapabilities } = require("./precisionProviderCapabilities");
 
@@ -9,7 +10,8 @@ const providers = {
   mock: mockProvider,
   openai: openaiProvider,
   gemini: geminiProvider,
-  apimart: apimartProvider
+  apimart: apimartProvider,
+  tos: tosProvider
 };
 
 function resolveProviderName(input = {}) {

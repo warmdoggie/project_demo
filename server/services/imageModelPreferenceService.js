@@ -26,7 +26,7 @@ async function getImageModelPreferences(actor) {
   let defaultModelId = DEFAULT_IMAGE_MODEL_ID;
   if (selected) {
     try {
-      defaultModelId = assertSelectableImageModel({ provider: "apimart", model: selected }).id;
+      defaultModelId = assertSelectableImageModel({ model: selected }).id;
     } catch (_error) {
       defaultModelId = DEFAULT_IMAGE_MODEL_ID;
     }
@@ -38,7 +38,7 @@ async function getImageModelPreferences(actor) {
 
 async function updateImageModelPreferences(actor, input = {}) {
   const normalizedActor = requireAuthenticatedActor(actor);
-  const selected = assertSelectableImageModel({ provider: "apimart", model: requiredDefaultModelId(input) });
+  const selected = assertSelectableImageModel({ model: requiredDefaultModelId(input) });
   let updated = false;
   await updateDatabase((db) => ({
     ...db,
