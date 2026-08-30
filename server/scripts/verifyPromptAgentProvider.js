@@ -944,6 +944,36 @@ async function main() {
   assert.equal(approvedCopyProvenanceCalls, 1,
     "Approved-copy provenance binding does not spend a Provider repair call");
 
+  const missingRequiredFactInput = input();
+  missingRequiredFactInput.facts = { ...missingRequiredFactInput.facts, claims: [] };
+  missingRequiredFactInput.factRegistry = buildFactRegistry(missingRequiredFactInput.facts);
+  missingRequiredFactInput.slots = [{
+    id: "core_selling_point",
+    slotType: "core_selling_point",
+    slotInstanceId: "suite_slot_01",
+    slotIndex: 1,
+    title: "Core benefit",
+    description: "Show a verified selling point"
+  }];
+  const missingRequiredFactError = await expectReject(() => planSlotsWithConfig(missingRequiredFactInput, {
+    baseUrl: "https://example.com/v1", apiKey: "secret", model: "qwen3.7-plus",
+    fetchImpl: async (_url, options) => {
+      const payload = JSON.parse(JSON.parse(options.body).messages.at(-1).content);
+      const item = creativeItemFromPlannerPayload(payload.selectedSlots[0], payload);
+      item.copy.factRefs = [];
+      return response({
+        model: "qwen-resolved",
+        choices: [{ message: { content: JSON.stringify({ items: [item] }) }, finish_reason: "stop" }]
+      });
+    }
+  }), "VALIDATION_ERROR", "A slot with no verified fact of its required type remains rejected");
+  assert.deepEqual(missingRequiredFactError.promptAttempts[0].validationIssues, [{
+    field: "suite_slot_01.copy.factRefs",
+    issueType: "missing_required_fact",
+    expected: '["selling_point"]',
+    actual: "[]"
+  }], "A missing required fact exposes the exact slot field and required fact type to diagnostics");
+
   const conflictingAssetRoleInput = input();
   conflictingAssetRoleInput.styleReferenceAssets = [{ id: "asset_standard" }];
   let conflictingAssetRoleCalls = 0;
@@ -1809,7 +1839,7 @@ async function main() {
   expect(liveFailure.report.requestedModel === "qwen-live-test", "Failed live preflight retains the requested model");
   expect(!JSON.stringify(liveFailure.report).includes("live-test-secret"), "Failed live preflight does not expose the API key");
 
-  console.log(JSON.stringify({ ok: true, cases: 76 }, null, 2));
+  console.log(JSON.stringify({ ok: true, cases: 77 }, null, 2));
 }
 
 main().catch((error) => {

@@ -380,7 +380,19 @@ function validateCreativeItem(item, slot, factRegistry, context = {}) {
   const registry = factRegistry?.byId || {};
   const unknownFactRefs = factRefs.filter((factId) => !registry[factId]);
   if (unknownFactRefs.length) fail("Creative IR references unknown product facts", { slotId: slot.id, unknownFactRefs });
-  if (skill.copyRules.requireFactRefs && !factRefs.length) fail("This slot requires traceable fact references", { slotId: slot.id });
+  if (skill.copyRules.requireFactRefs && !factRefs.length) {
+    const field = `${slot.slotInstanceId || slot.id}.copy.factRefs`;
+    fail("This slot requires traceable fact references", {
+      slotId: slot.id,
+      requiredFactTypes: skill.requiredFactTypes,
+      issues: [{
+        field,
+        issueType: "missing_required_fact",
+        expected: JSON.stringify(skill.requiredFactTypes),
+        actual: "[]"
+      }]
+    });
+  }
   const claimRefs = stringList(copy.claimRefs, `${slot.id}.copy.claimRefs`, { max: 12 });
   const claimRegistry = Object.fromEntries((context.claimRegistry || []).map((claim) => [claim.claimId, claim]));
   if (claimRefs.length) {
