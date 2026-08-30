@@ -149,6 +149,15 @@
                 <span class="method-action">进入单张画布 <i>→</i></span>
               </button>
 
+              <button type="button" class="method-card conversation-method" data-method="singleConversation">
+                <span class="method-number">NEW</span>
+                <span class="method-icon">◌</span>
+                <strong>对话式单图</strong>
+                <p>把商品信息、产品图和参考图固定在对话顶部，用连续提示词逐轮生成和修改。</p>
+                <span class="method-meta"><b>可选新界面 · 原单图不变</b></span>
+                <span class="method-action">进入对话式单图 <i>→</i></span>
+              </button>
+
               <button type="button" class="method-card" data-method="precision">
                 <span class="method-number">03</span>
                 <span class="method-icon">⌖</span>
@@ -757,6 +766,50 @@
               <div class="suite-feedback" id="singleFeedback" aria-live="polite"></div>
             </div>
           </aside>
+        </div>
+      </section>
+
+      <section class="view single-conversation-view" id="singleConversationView">
+        <div class="suite-page-head single-conversation-page-head">
+          <button type="button" class="back-link" data-back="request">← 返回制作方式</button>
+          <div><strong>对话式单图</strong><small>独立入口 · 原单图不变</small></div>
+        </div>
+
+        <div class="single-conversation-shell">
+          <main class="single-conversation-main">
+            <section id="singleConversationThread" class="single-conversation-thread" aria-live="polite"></section>
+
+            <form id="singleConversationForm" class="single-conversation-composer">
+              <div id="singleConversationContextList" class="single-conversation-context-list" aria-label="本次对话固定参考"></div>
+              <textarea id="singleConversationPrompt" required placeholder="描述你想生成的图片；有结果后，直接输入哪里不满意以及新的要求……"></textarea>
+              <div class="single-conversation-composer-actions">
+                <div class="single-conversation-attachment-tools">
+                  <details class="single-conversation-attachment-panel">
+                    <summary aria-label="添加商品信息和参考图">＋</summary>
+                    <div class="single-conversation-attachment-popover">
+                      <header><strong>添加固定参考</strong><small>默认用于后续每一轮，可从缩略卡删除</small></header>
+                      <div class="single-conversation-fields">
+                        <label><span>产品名称 *</span><input id="singleConversationProduct" value="雾感丝绒唇釉 · LIP-024"></label>
+                        <div class="single-conversation-field-row">
+                          <label><span>品牌</span><input id="singleConversationBrand" placeholder="包装品牌名"></label>
+                          <label><span>SKU / 色号</span><input id="singleConversationSku" placeholder="例如：03 Rose"></label>
+                        </div>
+                        <details><summary>更多商品信息</summary><label><span>包装与标签原文</span><textarea id="singleConversationPackageText" placeholder="必须保持不变的包装文字"></textarea></label><label><span>已确认卖点</span><textarea id="singleConversationSellingPoint" placeholder="例如：持久不脱妆、轻盈丝绒雾感"></textarea></label></details>
+                        <label><span>图片类型</span><select id="singleConversationImageType"><option value="main">主图</option><option value="selling_point">卖点图</option><option value="scene">场景图</option><option value="model">模特图</option><option value="detail">详情页图</option></select></label>
+                      </div>
+                      <div class="single-conversation-adders">
+                        <label><input id="singleConversationProductFiles" type="file" accept="image/*" multiple><span>＋</span><strong>产品图</strong><small>至少一张白底图</small></label>
+                        <label><input id="singleConversationReferenceFiles" type="file" accept="image/*" multiple><span>＋</span><strong>参考图</strong><small>构图、背景或风格</small></label>
+                      </div>
+                    </div>
+                  </details>
+                  <span id="singleConversationContextCount">商品卡</span>
+                </div>
+                <small id="singleConversationStatus">⌘ / Ctrl + Enter 发送</small>
+                <button type="submit" class="primary-button" id="singleConversationSubmit">生成第一张</button>
+              </div>
+            </form>
+          </main>
         </div>
       </section>
 
@@ -1574,6 +1627,8 @@
   <script src="assetLibrarySelection.js"></script>
   <script src="generationLifecycle.js"></script>
   <script src="singleOutputState.js"></script>
+  <script src="singleConversationContext.js"></script>
+  <script src="singleConversationWorkspace.js"></script>
   <script src="workspaceDraftModel.js"></script>
   <script src="workspaceDraftStore.js"></script>
   <script src="workspaceResultReadStore.js"></script>

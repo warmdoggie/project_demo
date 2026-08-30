@@ -109,6 +109,15 @@ async function main() {
   );
   expect(followUp.jobs[0].idempotencyKey !== batch.jobs[0].idempotencyKey,
     "A follow-up suite revision should not reuse the V1 revision key");
+  const selectiveFollowUp = await revisionBatchService.createRevisionBatch({
+    versionIds: [newVersions[1].id],
+    instruction: "Keep only the product identity reference",
+    referenceAssetIds: [productAsset.id]
+  }, actor);
+  expect(selectiveFollowUp.jobs[0].inputAssetIds.includes(productAsset.id),
+    "An explicitly retained fixed reference remains in a conversation revision");
+  expect(!selectiveFollowUp.jobs[0].inputAssetIds.includes(referenceAsset.id),
+    "An explicitly removed fixed reference is omitted from a conversation revision");
   generationRunner.enqueueGenerationJob(followUp.jobs[0].id);
   const [followUpDetail] = await waitForJobs(generationService, [followUp.jobs[0].id], actor);
   expect(followUpDetail.versions[0].versionNumber === 3,
@@ -210,7 +219,7 @@ async function main() {
     editRegion: { x: 0.2, y: 0.2, width: 0.3, height: 0.3 }
   }, operator), "FORBIDDEN", "Operator access must not broaden into strict precision editing");
 
-  console.log(JSON.stringify({ ok: true, cases: 22 }, null, 2));
+  console.log(JSON.stringify({ ok: true, cases: 23 }, null, 2));
 }
 
 main().catch((error) => {
