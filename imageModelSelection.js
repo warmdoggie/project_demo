@@ -5,20 +5,30 @@
 }(typeof window !== "undefined" ? window : globalThis, () => {
   const NANO_MODEL_ID = "gemini-3-pro-image-preview-official";
   const GPT_MODEL_ID = "gpt-image-2";
+  const TOS_GPT_MODEL_ID = "tos:gpt-image-2";
+  const TOS_NANO_MODEL_IDS = Object.freeze([
+    "tos:gemini-3.1-flash-image",
+    "tos:gemini-3-pro-image",
+    "tos:gemini-3.1-flash-lite-image"
+  ]);
   const DEFAULT_MODEL_ID = GPT_MODEL_ID;
   const PIPELINE_MODEL_IDS = Object.freeze({
     legacy_v5: GPT_MODEL_ID,
     identity_creative_v1: NANO_MODEL_ID
   });
-  const FALLBACK_MODELS = Object.freeze([
+  const REVIEWED_MODELS = Object.freeze([
     Object.freeze({ id: NANO_MODEL_ID, label: "Nano Banana Pro", provider: "apimart" }),
-    Object.freeze({ id: GPT_MODEL_ID, label: "GPT Image 2", provider: "apimart" })
+    Object.freeze({ id: GPT_MODEL_ID, label: "GPT Image 2", provider: "apimart" }),
+    Object.freeze({ id: TOS_GPT_MODEL_ID, label: "GPT Image 2 · tos.run", provider: "tos" }),
+    Object.freeze({ id: TOS_NANO_MODEL_IDS[0], label: "Nano Banana 2 · tos.run", provider: "tos" }),
+    Object.freeze({ id: TOS_NANO_MODEL_IDS[1], label: "Nano Banana Pro · tos.run", provider: "tos" }),
+    Object.freeze({ id: TOS_NANO_MODEL_IDS[2], label: "Nano Banana 2 Lite · tos.run", provider: "tos" })
   ]);
-  const DEGRADED_MODELS = FALLBACK_MODELS;
+  const DEGRADED_MODELS = Object.freeze(REVIEWED_MODELS.slice(0, 2));
 
   function create({ request, getCurrentUser = () => null, storage } = {}) {
     if (typeof request !== "function") throw new Error("Image model request client is required");
-    let models = FALLBACK_MODELS.map((model) => ({ ...model }));
+    let models = DEGRADED_MODELS.map((model) => ({ ...model }));
     let defaultModelId = DEFAULT_MODEL_ID;
     let loadEpoch = 0;
     const listeners = new Set();
@@ -37,7 +47,7 @@
 
     function modelsFromCatalog(catalog) {
       const ids = new Set(Array.isArray(catalog) ? catalog.map((model) => model?.id) : []);
-      const allowed = FALLBACK_MODELS.filter((model) => ids.has(model.id));
+      const allowed = REVIEWED_MODELS.filter((model) => ids.has(model.id));
       return (allowed.length ? allowed : DEGRADED_MODELS).map((model) => ({ ...model }));
     }
 
@@ -124,7 +134,8 @@
       mountSelector,
       resolveModelId,
       resolveModelConfig: (select, pipelineVersion) => ({
-        provider: "apimart", model: resolveModelId(select, pipelineVersion)
+        provider: models.find((item) => item.id === resolveModelId(select, pipelineVersion))?.provider || "apimart",
+        model: resolveModelId(select, pipelineVersion)
       }),
       setDefaultModelId,
       subscribe(listener) { listeners.add(listener); return () => listeners.delete(listener); }

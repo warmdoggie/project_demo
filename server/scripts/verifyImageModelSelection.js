@@ -30,10 +30,15 @@ function verifyCatalog() {
   assert.equal(DEFAULT_IMAGE_MODEL_ID, gpt, "GPT Image 2 is the system default");
   assert.deepEqual(listPublicImageModels(), [
     { id: gemini, label: "Nano Banana Pro", provider: "apimart" },
-    { id: gpt, label: "GPT Image 2", provider: "apimart" }
-  ], "the public catalog is the two selectable APIMart models only");
+    { id: gpt, label: "GPT Image 2", provider: "apimart" },
+    { id: "tos:gpt-image-2", label: "GPT Image 2 · tos.run", provider: "tos" },
+    { id: "tos:gemini-3.1-flash-image", label: "Nano Banana 2 · tos.run", provider: "tos" },
+    { id: "tos:gemini-3-pro-image", label: "Nano Banana Pro · tos.run", provider: "tos" },
+    { id: "tos:gemini-3.1-flash-lite-image", label: "Nano Banana 2 Lite · tos.run", provider: "tos" }
+  ], "the public catalog adds tos.run without changing the existing APIMart choices");
   assert.deepEqual(Object.keys(listPublicImageModels()[0]).sort(), ["id", "label", "provider"]);
   assert.equal(assertSelectableImageModel({ provider: "apimart", model: gpt }).id, gpt);
+  assert.equal(assertSelectableImageModel({ provider: "tos", model: "tos:gpt-image-2" }).provider, "tos");
   assert.throws(
     () => assertSelectableImageModel({ provider: "openai", model: gpt }),
     (error) => error.status === 400 && error.code === "VALIDATION_ERROR",
@@ -61,6 +66,7 @@ async function verifyPreferences() {
   const { publicUser } = require("../services/authService");
   const actor = { id: "designer-image-model", role: "designer" };
   const gpt = "gpt-image-2";
+  const tosGpt = "tos:gpt-image-2";
   await writeDatabase({
     users: [{
       ...actor,
@@ -78,6 +84,9 @@ async function verifyPreferences() {
   );
   assert.deepEqual(await preferenceService.updateImageModelPreferences(actor, { defaultModelId: gpt }), { defaultModelId: gpt });
   assert.deepEqual(await preferenceService.getImageModelPreferences(actor), { defaultModelId: gpt });
+  assert.deepEqual(await preferenceService.updateImageModelPreferences(actor, { defaultModelId: tosGpt }), { defaultModelId: tosGpt });
+  assert.deepEqual(await preferenceService.getImageModelPreferences(actor), { defaultModelId: tosGpt });
+  await preferenceService.updateImageModelPreferences(actor, { defaultModelId: gpt });
   for (const defaultModelId of [undefined, "", null, false, 0]) {
     await assert.rejects(
       () => preferenceService.updateImageModelPreferences(actor, { defaultModelId }),
@@ -124,7 +133,11 @@ async function verifyHttp() {
     assert.deepEqual(catalog.payload.data, {
       models: [
         { id: "gemini-3-pro-image-preview-official", label: "Nano Banana Pro", provider: "apimart" },
-        { id: "gpt-image-2", label: "GPT Image 2", provider: "apimart" }
+        { id: "gpt-image-2", label: "GPT Image 2", provider: "apimart" },
+        { id: "tos:gpt-image-2", label: "GPT Image 2 · tos.run", provider: "tos" },
+        { id: "tos:gemini-3.1-flash-image", label: "Nano Banana 2 · tos.run", provider: "tos" },
+        { id: "tos:gemini-3-pro-image", label: "Nano Banana Pro · tos.run", provider: "tos" },
+        { id: "tos:gemini-3.1-flash-lite-image", label: "Nano Banana 2 Lite · tos.run", provider: "tos" }
       ],
       defaultModelId: "gpt-image-2"
     });
@@ -203,6 +216,7 @@ async function verifyServerPreflight() {
 async function main() {
   process.env.STORAGE_DIR = await fs.mkdtemp(path.join(os.tmpdir(), "frame-image-model-selection-"));
   process.env.STORAGE_DRIVER = "json";
+  process.env.TOS_API_KEY = "image-model-selection-contract-key";
   verifyCatalog();
   await verifyPreferences();
   await verifyHttp();
