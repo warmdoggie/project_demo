@@ -134,6 +134,7 @@ function input() {
     brand: "FRAME",
     lockedText: ["FRAME", "03"],
     sourceAssetIds: ["asset_standard"],
+    claims: ["Long-lasting coverage"],
     skus: [{ id: "03", label: "03 Rose" }]
   };
   return {
@@ -876,6 +877,39 @@ async function main() {
   }, "Server-owned asset references replace a model-corrupted asset ID");
   assert.equal(assetReferenceCalls, 1, "Asset reference restoration does not spend a Provider repair call");
 
+  const serverOwnedFactReferenceInput = input();
+  serverOwnedFactReferenceInput.facts = {
+    ...serverOwnedFactReferenceInput.facts,
+    claims: ["Long-lasting coverage"]
+  };
+  serverOwnedFactReferenceInput.factRegistry = buildFactRegistry(serverOwnedFactReferenceInput.facts);
+  serverOwnedFactReferenceInput.slots = [{
+    id: "core_selling_point",
+    slotType: "core_selling_point",
+    slotInstanceId: "suite_slot_01",
+    slotIndex: 1,
+    title: "Core benefit",
+    description: "Show the verified selling point"
+  }];
+  let serverOwnedFactReferenceCalls = 0;
+  const serverOwnedFactReferenceResult = await planSlotsWithConfig(serverOwnedFactReferenceInput, {
+    baseUrl: "https://example.com/v1", apiKey: "secret", model: "qwen3.7-plus",
+    fetchImpl: async (_url, options) => {
+      serverOwnedFactReferenceCalls += 1;
+      const payload = JSON.parse(JSON.parse(options.body).messages.at(-1).content);
+      const item = creativeItemFromPlannerPayload(payload.selectedSlots[0], payload);
+      item.copy.factRefs = [];
+      return response({
+        model: "qwen-resolved",
+        choices: [{ message: { content: JSON.stringify({ items: [item] }) }, finish_reason: "stop" }]
+      });
+    }
+  });
+  assert.deepEqual(serverOwnedFactReferenceResult.items[0].copy.factRefs, ["claim_001"],
+    "Server-owned fact references bind the required selling-point fact when the model omits it");
+  assert.equal(serverOwnedFactReferenceCalls, 1,
+    "Server-owned fact reference binding does not spend a Provider repair call");
+
   const conflictingAssetRoleInput = input();
   conflictingAssetRoleInput.styleReferenceAssets = [{ id: "asset_standard" }];
   let conflictingAssetRoleCalls = 0;
@@ -1060,7 +1094,7 @@ async function main() {
   expect(captured.body.messages[0].content.includes("must never unlock or override verified product identity locks"), "Captured planner system policy must keep verified product identity locks binding");
   expect(captured.body.messages[0].content.includes("Product-owned logos and packaging text must be preserved"), "Captured planner system policy must preserve product-owned logos and packaging text");
   expect(captured.body.messages[0].content.includes("Style references must not contribute product identity"), "Captured planner system policy must prevent style references from contributing product identity");
-  expect(captured.body.messages[0].content.includes("must exactly copy an ID from allowedFactIds"), "Planner policy forbids invented fact id prefixes");
+  expect(!captured.body.messages[0].content.includes('"factRefs"'), "Planner output contract omits server-owned fact references");
   expect(captured.body.messages[0].content.includes("creativeDirection must be at most 500 characters"), "Planner policy states the Creative IR text limit explicitly");
   expect(captured.body.messages[0].content.includes("Convert manual visualStyle and user_text Style IR intent into Simplified Chinese creativeDirection"), "Planner policy preserves manual style intent through Chinese Creative IR instead of raw review text");
   expect(captured.body.messages[0].content.includes("creative_ir.v2"), "Planner request sends the current Creative IR contract");
@@ -1071,7 +1105,7 @@ async function main() {
   expect(captured.body.messages[1].content.includes("productVisualIr"), "Planner input names Product Visual IR separately");
   expect(captured.body.messages[1].content.includes("styleIr"), "Planner input names Style IR separately");
   const capturedPlannerInput = JSON.parse(captured.body.messages[1].content);
-  expect(capturedPlannerInput.allowedFactIds.join(",") === "product_name,brand_name,sku_001_id,sku_001_label", "Planner input publishes the exact allowed fact ids");
+  expect(!Object.hasOwn(capturedPlannerInput, "allowedFactIds"), "Planner input does not ask the model to reproduce server-owned fact ids");
   expect(capturedPlannerInput.strategies.suite_slot_01.strategyId === "temu.hero.cosmetics.safe_commercial.apimart-gemini.v1", "Planner context retains the resolved strategy for creative guidance");
   expect(capturedPlannerInput.assetManifest[0].assetId === "asset_standard", "Planner context retains the trusted asset manifest for creative guidance");
   expect(!captured.options.headers.Authorization.includes("undefined"), "Authorization header should be configured");
@@ -1741,7 +1775,7 @@ async function main() {
   expect(liveFailure.report.requestedModel === "qwen-live-test", "Failed live preflight retains the requested model");
   expect(!JSON.stringify(liveFailure.report).includes("live-test-secret"), "Failed live preflight does not expose the API key");
 
-  console.log(JSON.stringify({ ok: true, cases: 74 }, null, 2));
+  console.log(JSON.stringify({ ok: true, cases: 75 }, null, 2));
 }
 
 main().catch((error) => {

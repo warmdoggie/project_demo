@@ -163,6 +163,25 @@ function bindServerOwnedAssetReferences(items, assetManifest) {
   ));
 }
 
+function bindServerOwnedFactReferences(items, slots, factRegistry) {
+  if (!Array.isArray(items)) return items;
+  return items.map((item, index) => {
+    const slot = slots[index];
+    if (!item || typeof item !== "object" || Array.isArray(item) || !slot || !item.copy) return item;
+    const skill = getSlotSkill(slot.slotType || slot.id);
+    if (!skill.copyRules.requireFactRefs) return item;
+    const factId = (factRegistry?.facts || [])
+      .find((fact) => skill.requiredFactTypes.includes(fact.type))?.factId;
+    return {
+      ...item,
+      copy: {
+        ...item.copy,
+        factRefs: factId ? [factId] : []
+      }
+    };
+  });
+}
+
 function applyClaimReferenceRepair(baselineItems, repairedItems, allowedClaimIds) {
   if (!Array.isArray(baselineItems) || !Array.isArray(repairedItems) || baselineItems.length !== repairedItems.length) {
     return repairedItems;
@@ -327,7 +346,6 @@ function plannerInput(input, factRegistry) {
   return {
     productData: input.facts,
     factRegistry: factRegistry.facts,
-    allowedFactIds: factRegistry.facts.map((item) => item.factId),
     selectedSlots: input.slots.map((slot) => ({
       id: slot.slotType || slot.id,
       slotType: slot.slotType || slot.id,
@@ -359,7 +377,6 @@ function plannerInput(input, factRegistry) {
         const slotInstanceId = slot.slotInstanceId || slot.id;
         const skill = getSlotSkill(slotType);
         const diversityDirective = slot.diversityDirective || input.diversityBlueprint?.[slotInstanceId] || null;
-        const factRefs = skill.copyRules.requireFactRefs && factRegistry.facts[0]?.factId ? [factRegistry.facts[0].factId] : [];
         return {
         objective: "简短创意意图",
         creativeDirection: "简短视觉方向",
@@ -369,7 +386,7 @@ function plannerInput(input, factRegistry) {
         background: { type: diversityDirective?.backgroundType || "studio_gradient", palette: ["brand_primary", "soft_white"], texture: "clean", environment: diversityDirective?.backgroundEnvironment ?? null },
         productPresentation: { grouping: "single", occlusion: "none", contactSurface: "acrylic pedestal" },
         artDirection: { visualDensity: "low", styleStrength: "medium", graphicMotifs: [] },
-        copy: { approvedCopyId: null, zone: skill.copyRules.safeZones[0], alignment: "left", factRefs, claimRefs: [] },
+        copy: { approvedCopyId: null, zone: skill.copyRules.safeZones[0], alignment: "left", claimRefs: [] },
         props: skill.propRules.maxCount > 0 ? [{ type: skill.propRules.allowedTypes[0], name: "acrylic pedestal", position: "bottom_center" }] : []
       }; })
     }
@@ -553,7 +570,7 @@ async function planSlotsWithConfig(input, config = {}) {
     "Keep enum tokens exact only in structured enum fields. Translate any copied enum token in objective, creativeDirection, or graphicMotifs into Simplified Chinese; keep IDs, brand names, SKU values, color numbers, and package text exactly as supplied.",
     "Never place renderable advertising copy, headline, callout, slogan, visible wording, or wordmark instructions in objective, creativeDirection, graphicMotifs, or props. Authorized advertising copy may be selected only through copy.approvedCopyId and copy.claimRefs.",
     "Use only the supplied facts and each slot skill allowlists. Never invent claims, SKUs, copy, packaging text, dimensions, or accessories.",
-    "Every copy.factRefs entry must exactly copy an ID from allowedFactIds; never add prefixes or construct fact IDs.",
+    "Do not return copy.factRefs; the server binds fact references from the trusted Fact Registry after planning.",
     "Every copy.claimRefs entry must exactly copy an ID from allowedClaimIds. Fact Registry IDs are not Claim Registry IDs and must never appear in claimRefs unless the exact ID is also present in allowedClaimIds.",
     "Treat each non-empty userDirection as a binding visual requirement unless it conflicts with verified facts.",
     "Each diversityDirective is binding. Follow its layout, anchor, product count, camera and background assignments unless they conflict with verified product facts or the user's explicit direction.",
@@ -678,11 +695,15 @@ async function planSlotsWithConfig(input, config = {}) {
       contractName,
       rawContent: first.rawContent,
       validate: (value) => {
-        latestNormalizedItems = normalizeCreativeIrFactReferences(
-          bindServerOwnedAssetReferences(
-            bindServerOwnedCreativeIdentity(normalizeCreativeItems(value, input.slots), input.slots, contract.strategies),
-            contract.assetManifest
+        latestNormalizedItems = bindServerOwnedFactReferences(
+          normalizeCreativeIrFactReferences(
+            bindServerOwnedAssetReferences(
+              bindServerOwnedCreativeIdentity(normalizeCreativeItems(value, input.slots), input.slots, contract.strategies),
+              contract.assetManifest
+            ),
+            factRegistry
           ),
+          input.slots,
           factRegistry
         );
         const candidateItems = claimReferenceRepairActive

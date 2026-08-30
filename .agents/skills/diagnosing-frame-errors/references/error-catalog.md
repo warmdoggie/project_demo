@@ -247,6 +247,20 @@ Search by the visible message first, then by module, workflow, status code, or s
 - Confirmed: `2026-08-26`
 - Supersedes: None
 
+## `VALIDATION_ERROR: This slot requires traceable fact references` after Creative IR planning
+
+- Module: `server/agents/openaiCompatibleTemuPromptAgent.js`, `server/agents/creativeIrValidator.js`, `server/scripts/verifyPromptAgentProvider.js`
+- Trigger: Generate a suite Prompt containing a slot whose skill requires traceable facts, such as `core_selling_point`, when the creative-planning model returns an empty or omitted `copy.factRefs` array even though the verified Fact Registry contains a matching selling point.
+- Error signature: Creative planning returns HTTP `400`, code `VALIDATION_ERROR`, and message `This slot requires traceable fact references`; the failed stage is `creative_planning` and records no validation issues.
+- Misleading wrapper: The message suggests that the user omitted a required selling point, but the same verified input can succeed on another attempt because the missing value was an opaque Fact Registry ID that the model was asked to reproduce.
+- Root cause: The planner output contract assigned a server-owned Fact Registry identifier to a probabilistic model. `validateCreativeIr()` then rejected the model's empty reference before any deterministic server binding or repair could occur.
+- Fix: Remove `allowedFactIds` and `copy.factRefs` from the model-owned planner contract, ignore any model-supplied fact reference for slots that require tracing, and bind the first fact whose server-owned type matches the slot skill's `requiredFactTypes` before strict Creative IR validation. If the verified registry truly has no matching fact, validation remains fail-closed.
+- Regression test: `server/scripts/verifyPromptAgentProvider.js` returns a `core_selling_point` Creative IR item with empty `factRefs`, requires the resulting item to contain the literal server-owned `claim_001`, asserts that no Provider repair call is spent, and verifies that the Provider request no longer asks the model to reproduce `allowedFactIds` or output `factRefs`. The verifier failed with the production error and contract assertion before the repairs and passed afterward.
+- Verification: `node server/scripts/verifyPromptAgentProvider.js`; `node server/scripts/verifyPromptContractRunner.js`; `node server/scripts/verifyPromptCompiler.js`; `node server/scripts/verifyPromptOptimization.js`; `node server/scripts/verifyPromptSuiteGeneration.js`; `node server/scripts/verifyPromptGoldenSet.js`; `npm.cmd run encoding:check`; `git diff --check`
+- Evidence: Production plan `prompt_plan_1788019745449_3eaf50d75f41`, observed `creative_planning` failure, and observed RED/GREEN verifier evidence in the working tree on `2026-08-30`.
+- Confirmed: `2026-08-30`
+- Supersedes: None
+
 ## `VALIDATION_ERROR: comparison.composition.negativeSpaceZone is not allowed`
 
 - Module: `server/agents/creativeIrValidator.js`, `server/agents/openaiCompatibleTemuPromptAgent.js`, `server/scripts/verifyPromptAgentProvider.js`
