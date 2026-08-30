@@ -750,3 +750,17 @@ Search by the visible message first, then by module, workflow, status code, or s
 - Evidence: Observed startup RED plus the discarded single-child Provider-precedence RED; observed 49-case two-phase GREEN on `2026-08-19`.
 - Confirmed: `2026-08-19`
 - Supersedes: None
+
+## 单图生成提示参考图无效，素材库缩略图同时返回 `Private object is temporarily unavailable`
+
+- Module: `server/services/referenceAssetAvailability.js`, `server/services/referenceAssetService.js`, `server/services/assetService.js`, reference-asset records and local private object storage
+- Trigger: 从素材库选择一条数据库记录仍存在、但 `server/storage/objects` 中对应本地对象已经缺失的产品图或参考图，再提交单图生成。
+- Error signature: 私有对象读取返回 `Private object is temporarily unavailable`；单图任务可能停在 `draft` 且没有任务素材或 Generation Job；旧流程后续也可能包装为参考图无效。
+- Misleading wrapper: 图片记录、文件名和缩略图 URL 仍能出现在素材库，令用户以为图片内容有效；供应商侧的参考图错误隐藏了实际缺失发生在本地私有对象边界。
+- Root cause: 素材库列表和 `createAssetsFromReferenceLibrary()` 只验证数据库记录与工作区归属，没有验证 `storageType=local` 的 `objectKey` 或旧 `/uploads/...` 文件仍实际存在，导致失效记录继续被选择并向生成链路传播。
+- Fix: 在素材库读取边界过滤缺失的本地对象和旧上传文件，并在任务复用写入前再次校验；绕过前端缓存的旧选择返回 `IMAGE_ASSET_UNAVAILABLE` 和“参考图文件已失效，请重新上传后再生成”。不删除失效记录或历史任务数据。
+- Regression test: `server/scripts/verifyReferenceLibrary.js` 创建一个只有记录、没有本地对象的参考素材，证明其不再出现在列表且不能被复用；该断言在修复前失败、修复后通过。
+- Verification: `node server/scripts/verifyReferenceLibrary.js`; `node server/scripts/verifyStoredImageUpload.js`; `node server/scripts/verifyProviderContracts.js`; `node server/scripts/verifyPrivateObjectHttp.js`; `node server/scripts/verifyGenerationUi.js`; `git diff --check`
+- Evidence: Inspected PostgreSQL task/error-event records and observed working-tree RED/GREEN evidence on `2026-08-30`.
+- Confirmed: `2026-08-30`
+- Supersedes: None

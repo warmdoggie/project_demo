@@ -6,6 +6,7 @@ const { createId } = require("../utils/ids");
 const { createHttpError } = require("../utils/errors");
 const { uploadsDir } = require("../config/storagePaths");
 const { createObjectStorage } = require("../storage/objectStorage");
+const { isReferenceAssetAvailable } = require("./referenceAssetAvailability");
 const {
   filterReferencesForRead,
   findReferenceForAccess,
@@ -85,9 +86,15 @@ async function listReferenceAssets(filters = {}, actorInput) {
   const db = await readDatabase();
   const limit = Math.min(Math.max(Number(filters.limit) || 100, 1), 200);
 
-  return filterReferencesForRead(db.referenceAssets, actor)
+  const visible = filterReferencesForRead(db.referenceAssets, actor)
     .filter((asset) => asset.deletionPending !== true)
-    .sort((a, b) => String(b.createdAt).localeCompare(String(a.createdAt)))
+    .sort((a, b) => String(b.createdAt).localeCompare(String(a.createdAt)));
+  const available = (await Promise.all(visible.map(async (asset) => ({
+    asset,
+    available: await isReferenceAssetAvailable(asset)
+  })))).filter((entry) => entry.available).map((entry) => entry.asset);
+
+  return available
     .slice(0, limit)
     .map((asset) => {
       const owner = ownerSummary(db, asset.ownerUserId, actor);

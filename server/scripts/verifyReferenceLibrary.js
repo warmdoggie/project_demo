@@ -52,6 +52,21 @@ async function main() {
   if (listed.length !== 2 || listed[0].id !== second.id) {
     throw new Error("Expected reference assets to be listed newest first");
   }
+  const unavailable = await referenceAssetService.createReferenceAsset({
+    fileName: "missing-object.png",
+    mimeType: "image/png",
+    size: 12,
+    url: "/api/stored-objects/reference-assets/missing-object",
+    thumbnailUrl: "/api/stored-objects/reference-assets/missing-object",
+    storageType: "local",
+    bucket: "local",
+    objectKey: "frame/reference-assets/missing-object/source.png"
+  }, { actor });
+  assert.equal(
+    (await referenceAssetService.listReferenceAssets({}, actor)).some((asset) => asset.id === unavailable.id),
+    false,
+    "reference assets whose local object is missing must not remain selectable"
+  );
   assert.equal((await referenceAssetService.getReferenceAsset(first.id, actor)).id, first.id, "authorized lookup resolves a reference directly by id");
   await expectRejects(
     () => referenceAssetService.getReferenceAsset(first.id, { id: "user-b", role: "designer" }),
@@ -69,6 +84,11 @@ async function main() {
     workflowType: "single",
     createdBy: "user-a"
   }, actor);
+  await expectRejects(() => assetService.createAssetsFromReferenceLibrary(task.id, {
+    referenceAssetIds: [unavailable.id],
+    type: "reference_layout",
+    selectionMode: "single"
+  }, actor), "IMAGE_ASSET_UNAVAILABLE");
   const third = await referenceAssetService.createReferenceAsset({
     fileName: "reference-c.png",
     mimeType: "image/png",
@@ -132,7 +152,7 @@ async function main() {
     "REFERENCE_ASSET_VISUAL_ANNOTATION_RETAINED"
   );
 
-  console.log(JSON.stringify({ ok: true, storageDir: process.env.STORAGE_DIR, cases: 11 }, null, 2));
+  console.log(JSON.stringify({ ok: true, storageDir: process.env.STORAGE_DIR, cases: 13 }, null, 2));
 }
 
 main().catch((error) => {

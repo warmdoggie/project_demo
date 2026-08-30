@@ -4,6 +4,7 @@ const { createId } = require("../utils/ids");
 const { createHttpError } = require("../utils/errors");
 const { findReferenceForAccess, findTaskForAccess, normalizeActor } = require("./workspaceAccessService");
 const { storedAssetUrl } = require("../storage/storedObjectUrls");
+const { isReferenceAssetAvailable } = require("./referenceAssetAvailability");
 
 const ALLOWED_STORAGE_TYPES = new Set(["local", "s3", "oss", "supabase", "external"]);
 const ALLOWED_ASSET_TYPES = new Set([
@@ -156,6 +157,21 @@ async function createAssetsFromReferenceLibrary(taskId, input, actorInput) {
   }
   if (selectionMode === "single" && referenceAssetIds.length > 1) {
     throw createHttpError(400, "VALIDATION_ERROR", "Single selection accepts only one reference asset");
+  }
+
+  const initialDb = await readDatabase();
+  const initialReferences = referenceAssetIds.map((id) => {
+    const reference = (initialDb.referenceAssets || []).find((asset) => asset.id === id && asset.deletionPending !== true);
+    if (!reference) throw createHttpError(404, "NOT_FOUND", "Reference asset was not found");
+    findReferenceForAccess(initialDb, id, actor, "read");
+    return reference;
+  });
+  const availability = await Promise.all(initialReferences.map((reference) => isReferenceAssetAvailable(reference)));
+  const unavailable = initialReferences.filter((_, index) => !availability[index]);
+  if (unavailable.length) {
+    throw createHttpError(404, "IMAGE_ASSET_UNAVAILABLE", "参考图文件已失效，请重新上传后再生成", {
+      assetIds: unavailable.map((asset) => asset.id)
+    });
   }
 
   let createdAssets = [];

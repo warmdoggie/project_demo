@@ -49,7 +49,7 @@ controller.showSection("workbench");
 assert.equal(controller.getActiveSection(), "workbench", "the controller should switch inner sections");
 assert.equal(fakeSections.find((section) => !section.hidden).dataset.visualAnnotationSection, "workbench", "the requested section should be visible");
 
-assert.match(html, /<button[^>]+class="nav-item"[^>]+data-view="visualAnnotation"[^>]*>[\s\S]*?视觉标注[\s\S]*?<\/button>/, "the sidebar should expose the visual annotation view");
+assert.doesNotMatch(html, /<button[^>]+class="nav-item"[^>]+data-view="visualAnnotation"/, "the sidebar should not expose the visual annotation view");
 assert.match(html, /<section[^>]+id="visualAnnotationView"[^>]+class="[^"]*visual-annotation-view[^"]*"/, "the visual annotation top-level view should exist");
 for (const section of ["project", "import", "prefill", "workbench", "adjudication"]) {
   assert.match(html, new RegExp(`<section[^>]+data-visual-annotation-section="${section}"[^>]+hidden`), `${section} should be a controller-selected hidden section`);

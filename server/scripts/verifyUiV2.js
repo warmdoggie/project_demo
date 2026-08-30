@@ -56,7 +56,6 @@ const navigationLabels = [
   "精确需求制作",
   "商品库",
   "AI 视觉研究",
-  "严格标注模式",
   "保存历史",
   "美工工作台"
 ];
@@ -73,6 +72,10 @@ expect(!/<span>[＋✦◇⌖▦▣◷✓]<\/span>/.test(navigationSection), "Sid
 for (const label of navigationLabels) {
   expect(navigationSection.includes(`<span class="nav-label">${label}</span>`), `Sidebar should expose the ${label} label`);
 }
+expect(!navigationSection.includes("严格标注模式"), "Sidebar should remove the strict annotation entry");
+expect(!html.includes('data-method="singleConversation"'), "The method picker should hide conversational single-image creation");
+expect(html.includes('id="singleConversationView"'), "Conversational single-image implementation should remain available for later tuning");
+expect(html.includes('id="visualAnnotationView"'), "Strict annotation implementation should remain available without a navigation entry");
 expect(/@media\s*\(max-width:\s*1050px\)\s*\{\s*\.app-shell\.sidebar-collapsed\s*\{/.test(css), "Responsive sidebar styles should preserve the collapsed base state");
 expect(/@media\s*\(min-width:\s*761px\)\s*and\s*\(hover:\s*hover\)[\s\S]*?\.app-shell\.sidebar-collapsed:has\(\.sidebar:hover\)/.test(css), "Collapsed sidebar should preview-expand on hover-capable desktop devices");
 expect(/\.app-shell\.sidebar-collapsed:has\(\.sidebar :focus-visible\)/.test(css), "Collapsed sidebar should preview-expand for keyboard focus");

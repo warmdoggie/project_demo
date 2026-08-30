@@ -79,6 +79,10 @@ async function main() {
     const itemId = createdItem.body.data.item.id;
 
     const referenceAssetService = require("../services/referenceAssetService");
+    const pngFixture = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=", "base64");
+    const uploadsDir = path.join(process.env.STORAGE_DIR, "uploads");
+    await fs.mkdir(uploadsDir, { recursive: true });
+    await fs.writeFile(path.join(uploadsDir, "library-source.png"), pngFixture);
     const librarySource = await referenceAssetService.createReferenceAsset({
       fileName: "library-source.png",
       mimeType: "image/png",
@@ -98,7 +102,6 @@ async function main() {
     assert.equal(reusedSource.body.data.assets[0].metadata.role, "source_image");
 
     const sourceForm = new FormData();
-    const pngFixture = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=", "base64");
     sourceForm.append("files", new Blob([pngFixture], { type: "image/png" }), "source.png");
     sourceForm.append("type", "source_image");
     sourceForm.append("metadata", JSON.stringify({ precisionItemId: itemId }));
