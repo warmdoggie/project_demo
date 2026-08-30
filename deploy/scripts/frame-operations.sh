@@ -16,6 +16,7 @@ CERTBOT_DEPLOY_DIRECTORY="/etc/letsencrypt/renewal-hooks/deploy"
 LOCK_DIRECTORY="/run/lock/frame-operations-install.lock.d"
 MIHOMO_AUTHORIZATION_ROOT="$OPERATIONS_ROOT/authorizations/mihomo-stage-a"
 MIHOMO_STAGE_B_AUTHORIZATION_ROOT="$OPERATIONS_ROOT/authorizations/mihomo-stage-b"
+MIHOMO_STAGE_B_UPDATE_AUTHORIZATION_ROOT="$OPERATIONS_ROOT/authorizations/mihomo-stage-b-update"
 
 ASSETS=(
   "deploy/docker-compose.production.yml"
@@ -37,6 +38,7 @@ ASSETS=(
   "deploy/scripts/frame-mihomo-rollback.sh"
   "deploy/scripts/mihomo-stage-a.sh"
   "deploy/scripts/mihomo-stage-b.sh"
+  "deploy/scripts/mihomo-stage-b-update.sh"
   "deploy/scripts/mihomo-subscription-rotate.sh"
   "deploy/scripts/release.sh"
   "deploy/scripts/restore-postgres.sh"
@@ -227,6 +229,29 @@ authorize_mihomo_stage_b() {
   atomic_install "$MIHOMO_AUTHORIZATION_ROOT/manifest.sha256" "$MIHOMO_STAGE_B_AUTHORIZATION_ROOT/manifest.sha256" 0444 0700 || die "cannot publish Mihomo Stage B authorized manifest"
 }
 
+authorize_mihomo_stage_b_update() {
+  local candidate manifest_digest
+  candidate="${OPERATIONS_SNAPSHOT_ROOT##*/}"
+  is_full_sha "$candidate" || die "Mihomo Stage B update snapshot name is invalid"
+  validate_snapshot "$OPERATIONS_SNAPSHOT_ROOT" "$candidate" || die "Mihomo Stage B update snapshot validation failed"
+  ensure_root_directory_mode "$OPERATIONS_ROOT/authorizations" 755 || die "cannot protect Mihomo authorization ancestry"
+  ensure_root_directory_mode "$MIHOMO_STAGE_B_UPDATE_AUTHORIZATION_ROOT" 700 || die "cannot protect Mihomo Stage B update authorization envelope"
+  manifest_digest="$(sha256sum "$OPERATIONS_SNAPSHOT_ROOT/manifest.sha256" | awk '{print $1}')" || die "cannot hash Mihomo Stage B update manifest"
+  [[ "$manifest_digest" =~ ^[a-f0-9]{64}$ ]] || die "Mihomo Stage B update manifest digest is invalid"
+
+  MIHOMO_AUTHORIZED_SHA_TEMPORARY="$(mktemp "$OPERATIONS_ROOT/.mihomo-stage-b-update-sha.$candidate.XXXXXX")" || die "cannot stage Mihomo Stage B update SHA"
+  printf '%s\n' "$candidate" > "$MIHOMO_AUTHORIZED_SHA_TEMPORARY" || die "cannot record Mihomo Stage B update SHA"
+  chown root:root "$MIHOMO_AUTHORIZED_SHA_TEMPORARY" && chmod 0444 "$MIHOMO_AUTHORIZED_SHA_TEMPORARY" || die "cannot protect Mihomo Stage B update SHA"
+  MIHOMO_AUTHORIZED_MANIFEST_TEMPORARY="$(mktemp "$OPERATIONS_ROOT/.mihomo-stage-b-update-manifest.$candidate.XXXXXX")" || die "cannot stage Mihomo Stage B update manifest"
+  printf '%s  %s/manifest.sha256\n' "$manifest_digest" "$candidate" > "$MIHOMO_AUTHORIZED_MANIFEST_TEMPORARY" || die "cannot record Mihomo Stage B update manifest"
+  chown root:root "$MIHOMO_AUTHORIZED_MANIFEST_TEMPORARY" && chmod 0444 "$MIHOMO_AUTHORIZED_MANIFEST_TEMPORARY" || die "cannot protect Mihomo Stage B update manifest"
+  atomic_install "$MIHOMO_AUTHORIZED_SHA_TEMPORARY" "$MIHOMO_STAGE_B_UPDATE_AUTHORIZATION_ROOT/snapshot-sha" 0444 0700 || die "cannot publish Mihomo Stage B update SHA"
+  atomic_install "$MIHOMO_AUTHORIZED_MANIFEST_TEMPORARY" "$MIHOMO_STAGE_B_UPDATE_AUTHORIZATION_ROOT/manifest.sha256" 0444 0700 || die "cannot publish Mihomo Stage B update manifest"
+  rm -f -- "$MIHOMO_AUTHORIZED_SHA_TEMPORARY" "$MIHOMO_AUTHORIZED_MANIFEST_TEMPORARY" || die "cannot remove Mihomo Stage B update authorization staging"
+  MIHOMO_AUTHORIZED_SHA_TEMPORARY=""
+  MIHOMO_AUTHORIZED_MANIFEST_TEMPORARY=""
+}
+
 install_snapshot() {
   local candidate="$1" resolved asset target mode digest release_directory current_temporary
   is_full_sha "$candidate" || die "install requires one approved full lowercase 40-character Git SHA"
@@ -360,6 +385,12 @@ dispatch() {
       authorize_mihomo_stage_b
       exec /usr/bin/env -i PATH=/usr/sbin:/usr/bin:/sbin:/bin /usr/bin/bash "$OPERATIONS_SNAPSHOT_ROOT/deploy/scripts/mihomo-stage-b.sh" --snapshot-sha "$candidate"
       ;;
+    mihomo-stage-b-update)
+      [[ "$#" -eq 0 ]] || die "mihomo-stage-b-update accepts no arguments"
+      local candidate="${OPERATIONS_SNAPSHOT_ROOT##*/}"
+      authorize_mihomo_stage_b_update
+      exec /usr/bin/env -i PATH=/usr/sbin:/usr/bin:/sbin:/bin /usr/bin/bash "$OPERATIONS_SNAPSHOT_ROOT/deploy/scripts/mihomo-stage-b-update.sh" --snapshot-sha "$candidate"
+      ;;
     mihomo-subscription-rotate)
       [[ "$#" -eq 0 ]] || die "mihomo-subscription-rotate accepts no arguments"
       local candidate="${OPERATIONS_SNAPSHOT_ROOT##*/}"
@@ -387,7 +418,7 @@ dispatch_from_published_snapshot() {
 
 main() {
   [[ "$(id -u)" == 0 ]] || die "frame-operations must run as root"
-  [[ "$#" -ge 1 ]] || die "usage: frame-operations install <full-sha> | bootstrap <full-sha> | release|backup|restore|check|switch|mihomo-stage-a|mihomo-stage-b|mihomo-subscription-rotate [arguments]"
+  [[ "$#" -ge 1 ]] || die "usage: frame-operations install <full-sha> | bootstrap <full-sha> | release|backup|restore|check|switch|mihomo-stage-a|mihomo-stage-b|mihomo-stage-b-update|mihomo-subscription-rotate [arguments]"
   case "$1" in
     install)
       [[ "$#" -eq 2 ]] || die "install requires one approved full lowercase 40-character Git SHA"
@@ -415,7 +446,7 @@ main() {
         dispatch_current "$@"
       fi
       ;;
-    release|backup|restore|check|switch|mihomo-stage-a|mihomo-stage-b)
+    release|backup|restore|check|switch|mihomo-stage-a|mihomo-stage-b|mihomo-stage-b-update)
       if running_from_published_snapshot; then dispatch_from_published_snapshot "$@"; else dispatch_current "$@"; fi
       ;;
     *)

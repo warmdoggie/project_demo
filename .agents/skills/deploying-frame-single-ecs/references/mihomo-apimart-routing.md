@@ -19,6 +19,7 @@ Stage A and Stage B are separate operations with separate approvals:
 
 - **Stage A installation** approval names the target and authorizes installing the pinned binary, root-owned unit, protected provider configuration, and local-only non-billed connectivity checks. It does not authorize TUN, automatic routing, or starting Mihomo at boot.
 - **Stage B TUN routing** approval names the target and explicitly accepts the host network impact. It is required before enabling TUN, automatic routes, or the routing unit. Stage A approval does not imply Stage B approval.
+- **Stage B configuration update** approval names the target, immutable operations snapshot SHA, `mihomo-stage-b-update` action, and accepted brief Mihomo/TUN/DNS restart. It applies only when a manifest-validated historical Stage B config is already active; it does not authorize first-time TUN enablement. The same operation also requires the timer/service gate to name `frame-mihomo-rollback.timer` and its temporary transaction-scoped `enable` then `disable` lifecycle.
 - A **paid provider request** separately names APIMart, the exact smoke request, the cost-bearing action, and the cost owner. Neither Stage A nor Stage B authorizes a billed request.
 
 Absent the applicable gate, stop after read-only evidence. Do not infer approval from the earlier failed smoke, urgency, or successful non-billed TLS.
@@ -96,6 +97,12 @@ Any uncertainty stops Stage A. Preserve sanitized evidence; do not change Docker
 The watchdog stops Mihomo when its deadline expires or any Stage B acceptance check fails. After stop, verify that Mihomo-owned TUN devices, policy rules, routes, and firewall entries are gone and rerun the full pre-change baseline.
 
 Remove only objects proven to have been created by this Mihomo start. Never restore an entire nftables snapshot over current Docker rules, restart unrelated services, or guess ownership. If cleanup ownership or the restored baseline cannot be proven, leave the watchdog result in place, report a sanitized failure category, and request manual review.
+
+## Updating an active Stage B configuration
+
+After the separately approved exact snapshot is installed as the current root operations snapshot, consume the Stage B configuration-update gate and run only `sudo /usr/local/sbin/frame-operations mihomo-stage-b-update`. The updater accepts no operator-supplied SHA or path. It requires the live config to byte-match a manifest-validated historical Stage B snapshot, validates the current candidate and its dedicated authorization envelope, pauses subscription refresh under the shared mutation lock, and validates the candidate before publication.
+
+The updater saves the previous config and snapshot identity under the root-only Stage B update evidence directory, arms the existing persistent Stage B rollback watchdog, atomically installs the candidate, and restarts only `mihomo.service`. It then proves the active candidate, TUN, exact loopback listener set, host and `frame-app` non-billed APIMart TLS, real-address Qwen TLS, FRAME/PostgreSQL health, GitLab health, and Nginx health. If publication, restart, or acceptance fails, it restores the saved config, restarts Mihomo, applies the same full acceptance contract to the prior manifest-bound Stage B runtime, restores the refresh timer state, and emits fixed sanitized recovery fields. The watchdog is disarmed only after acceptance; if the updater is killed or the host restarts, it remains enabled and invokes the established safe Stage A rollback, and it also remains armed when synchronous old-Stage-B recovery cannot be proven. Never hand-copy `config.stage-b.yaml` into `/etc/mihomo`, and never use this command to repair an unrecognized or manually edited active config.
 
 ## Paid-smoke gate
 

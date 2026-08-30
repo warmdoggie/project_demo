@@ -605,6 +605,7 @@ const rootOperationAssets = [
   "deploy/scripts/frame-mihomo-rollback.sh",
   "deploy/scripts/mihomo-stage-a.sh",
   "deploy/scripts/mihomo-stage-b.sh",
+  "deploy/scripts/mihomo-stage-b-update.sh",
   "deploy/scripts/mihomo-subscription-rotate.sh",
   "deploy/scripts/release.sh",
   "deploy/scripts/restore-postgres.sh",
@@ -648,13 +649,14 @@ function verifyRootOperationsArtifact() {
   requireStatement(statements, ["install", "-d", "-o", "root", "-g", "root", "-m", "0755", "$CERTBOT_DEPLOY_DIRECTORY"], "The installer must create trusted Certbot deploy-hook ancestry without installing checkout bytes");
   requireStatement(statements, ["/usr/bin/env", "-i", "PATH=/usr/sbin:/usr/bin:/sbin:/bin", "/usr/bin/bash", "$OPERATIONS_SNAPSHOT_ROOT/deploy/scripts/mihomo-stage-a.sh", "--snapshot-sha", "$candidate", "$@"], "Mihomo Stage A must execute only the snapshot-owned script with a clean fixed environment and exact snapshot SHA");
   requireStatement(statements, ["/usr/bin/env", "-i", "PATH=/usr/sbin:/usr/bin:/sbin:/bin", "/usr/bin/bash", "$OPERATIONS_SNAPSHOT_ROOT/deploy/scripts/mihomo-stage-b.sh", "--snapshot-sha", "$candidate"], "Mihomo Stage B must execute only the snapshot-owned script with a clean fixed environment and exact snapshot SHA");
+  requireStatement(statements, ["/usr/bin/env", "-i", "PATH=/usr/sbin:/usr/bin:/sbin:/bin", "/usr/bin/bash", "$OPERATIONS_SNAPSHOT_ROOT/deploy/scripts/mihomo-stage-b-update.sh", "--snapshot-sha", "$candidate"], "Mihomo Stage B update must execute only the snapshot-owned script with a clean fixed environment and exact snapshot SHA");
   requireStatement(statements, ["atomic_install", "$MIHOMO_AUTHORIZED_SHA_TEMPORARY", "$MIHOMO_AUTHORIZATION_ROOT/snapshot-sha", "0444"], "Mihomo Stage A authorization must publish the exact validated snapshot SHA outside the candidate snapshot");
   requireStatement(statements, ["atomic_install", "$MIHOMO_AUTHORIZED_MANIFEST_TEMPORARY", "$MIHOMO_AUTHORIZATION_ROOT/manifest.sha256", "0444"], "Mihomo Stage A authorization must publish the validated snapshot-manifest digest outside the candidate snapshot");
   assert.doesNotMatch(source, /git\s+(?:archive|checkout-index)|find\s+"?\$REPO_DIR|exec\s+[^\n]*\$REPO_DIR/, "The fixed installer must not discover or execute arbitrary checkout paths");
   assert.doesNotMatch(source, /\/srv\/frame\/app\/deploy\/scripts\/mihomo-stage-a\.sh/, "Mihomo Stage A must never execute the mutable checkout script");
   for (const asset of rootOperationAssets) assert(source.includes(`"${asset}"`), `Root operations manifest must include ${asset}`);
   assert.match(source, /^\s*install\)$/m, "Root operations launcher must expose the fixed install dispatch");
-  for (const verb of ["bootstrap", "release", "backup", "restore", "check", "switch", "mihomo-stage-a", "mihomo-stage-b"]) {
+  for (const verb of ["bootstrap", "release", "backup", "restore", "check", "switch", "mihomo-stage-a", "mihomo-stage-b", "mihomo-stage-b-update"]) {
     assert.match(source, new RegExp(`^\\s*${verb}\\)` , "m"), `Root operations launcher must explicitly dispatch ${verb}`);
   }
 }
