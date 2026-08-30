@@ -951,7 +951,8 @@ async function main() {
 
   assert.equal(annotationWorkspace.isStrictModeAllowed({ role: "admin" }), true);
   assert.equal(annotationWorkspace.isStrictModeAllowed({ role: "operator" }), false);
-  assert.doesNotMatch(navigationHtml, /data-view="visualAnnotation"|严格标注模式/);
+  assert.match(navigationHtml, /data-view="visualAnnotation"[^>]*data-admin-visual-annotation[^>]*hidden/,
+    "strict visual annotation navigation must remain hidden until the administrator role gate opens it");
   assert.match(app, /DirectVisualAnalysisWorkspace\.createController\(/, "the default visual research view must use the direct one-call controller");
   assert.doesNotMatch(app, /FrameVisualResearchWorkspace\.createVisualResearchWorkspace\(/, "the legacy research controller must not own the default view");
   assert.match(app, /directVisualAnalysisWorkspace\?\.hide\(\)/);
