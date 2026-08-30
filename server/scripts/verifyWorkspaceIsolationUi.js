@@ -143,6 +143,9 @@ function loadScripts() {
   context.FrameProductImageStandardization = {
     createStandardizationController: () => ({ subscribe() {}, start: async () => undefined })
   };
+  context.FrameErrorEventConsoleUi = {
+    mountErrorEventConsole: () => ({ setUser() {} })
+  };
   context.window = context;
   context.window.addEventListener = (type, listener) => {
     if (!windowListeners.has(type)) windowListeners.set(type, []);
