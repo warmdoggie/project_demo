@@ -327,8 +327,7 @@ expect(workspace.includes('state.plan?.status === "confirmed" && !generating'), 
 expect(workspace.includes('quality: "high"'), "Prompt suite generation requests high quality output");
 expect(app.includes('className = "generated-delete-action"'), "Generated suite images expose a delete action");
 const renderSuiteJobSection = app.slice(app.indexOf("function renderSuiteJob(detail)"), app.indexOf("function renderPromptSuite"));
-expect(renderSuiteJobSection.includes('suiteRevisionSelectionState({ readOnly, slotStatus: slot.status, fidelityAccepted })'), "Suite slots require write access, success, and the current fidelity policy");
-expect(renderSuiteJobSection.includes('GenerationLifecycle.fidelityAcceptedForVersion(version, detail.fidelityVerificationEnabled)'), "Suite selection receives the current backend fidelity policy");
+expect(renderSuiteJobSection.includes('suiteRevisionSelectionState({ readOnly, slotStatus: slot.status })'), "Suite revision selection requires write access and a succeeded image");
 expect(renderSuiteJobSection.includes('if (slot.status === "manual_review_required")'), "Manual-review controls are limited to the manual-review status");
 expect(html.includes('id="temuAgentRun"'), "Planner provenance region exists");
 expect(html.includes('id="temuPromptRunLog"'), "Workspace contains prompt run log");
