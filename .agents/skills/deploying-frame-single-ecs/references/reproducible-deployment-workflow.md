@@ -20,6 +20,7 @@ The [architecture and authorization gates](architecture-and-authorization-gates.
 | Paid provider request | Provider, request, cost-bearing action, and cost owner. |
 | Mihomo Stage A installation | Install the Stage A components on the named target. |
 | Mihomo Stage B TUN routing | Enable Stage B TUN routing on the named target and accept its network impact. |
+| Mihomo Stage B configuration update | Name the target ECS, immutable operations snapshot SHA, `mihomo-stage-b-update` action, and accepted brief Mihomo/TUN/DNS restart. Also consume the timer/service gate for the transaction's temporary `enable` then `disable` lifecycle of `frame-mihomo-rollback.timer`. |
 | Mihomo Stage B route refresh | Restart `mihomo.service` after FRAME app recreation on the named target and accept the brief TUN/DNS rebuild; approve each affected release, rollback, or first-release resume separately. |
 
 ## Linear gates
@@ -81,4 +82,4 @@ An isolated PASS narrows the failure boundary; it is not release authorization. 
 - Never use a production database restore as part of application rollback. A restore is an isolated, separately authorized drill or change.
 - Do not manually edit `/srv/frame/releases/state`, the root operations snapshot, Nginx ingress backup, or certificate lineage.
 - Record only exact SHA, digest, health, timer, certificate, checksum, and root-only evidence-location markers.
-- Mihomo authorization is not a generic routing gate: Stage A installation, Stage B TUN routing, and each post-recreation Stage B route refresh are distinct approvals with their own named target and accepted network impact.
+- Mihomo authorization is not a generic routing gate: Stage A installation, first-time Stage B TUN routing, an in-place Stage B configuration update, and each post-recreation Stage B route refresh are distinct approvals with their own named target and accepted network impact.

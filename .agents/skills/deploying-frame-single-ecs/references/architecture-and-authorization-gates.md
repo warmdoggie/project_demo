@@ -18,6 +18,7 @@ The repository copy is authoritative. Treat GitLab ingress as shared. Never disc
 | Paid provider request | Explicit approval for the provider, request, cost-bearing action, and cost owner. |
 | Mihomo Stage A installation | Explicit approval to install the Stage A components on the named target. |
 | Mihomo Stage B TUN routing | Explicit approval to enable Stage B TUN routing on the named target and accept its network impact. |
+| Mihomo Stage B configuration update | Explicit approval naming the target ECS, immutable operations snapshot SHA, `mihomo-stage-b-update` action, and accepted brief Mihomo/TUN/DNS restart. Because the transaction persistently arms and later disarms `frame-mihomo-rollback.timer`, it also consumes the timer/service gate naming that unit and its temporary `enable` then `disable` lifecycle. It does not authorize first-time TUN enablement, an application release, or a paid request. |
 | Mihomo Stage B route refresh | Explicit approval to restart `mihomo.service` on the named target after FRAME app recreation and accept the brief TUN/DNS route rebuild. This approval is required for each release, rollback, or first-release resume while Stage B is active. |
 | Root snapshot/bootstrap | Explicit approval naming the target ECS, immutable commit SHA, `install` or `bootstrap` action, and intended host scope. |
 | Protected-environment modification | Explicit approval naming the target ECS, protected configuration change, approved value-entry procedure, and intended scope; do not record values in the approval or evidence. |

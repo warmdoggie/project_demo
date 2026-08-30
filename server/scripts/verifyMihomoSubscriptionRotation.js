@@ -176,7 +176,8 @@ function verifyPackageScript() {
     "node server/scripts/verifyMihomoSubscriptionRotation.js");
   const chain = packageJson.scripts.verify.split(" && ");
   const stageB = chain.indexOf("npm run verify:mihomo-stage-b-artifacts");
-  assert.equal(chain[stageB + 1], "npm run verify:mihomo-subscription-rotation");
+  assert.equal(chain[stageB + 1], "npm run verify:mihomo-stage-b-update");
+  assert.equal(chain[stageB + 2], "npm run verify:mihomo-subscription-rotation");
 }
 
 verifyRotationScript();
