@@ -90,7 +90,35 @@ Search by the visible message first, then by module, workflow, status code, or s
 - Confirmed: `2026-08-26`
 - Supersedes: None
 
-## `PROMPT_PREPARATION_IDEMPOTENCY_CONFLICT` when resuming a restored suite task
+## 套图模板草稿为空，提交后显示 `Unexpected server error`
+
+- Module: `index.html`, `suiteBriefTemplates.js`, `server/index.js`, `server/scripts/verifyHttpApi.js`
+- Trigger: 打开 Prompt 优化工作台，选择 `套图模板规划`，填写市场、图片数、色号或可变细节后更新模板草稿并提交。
+- Error signature: 页面静态下拉框正常显示，但模板草稿仍为空；`GET /suiteBriefTemplates.js` 返回 HTTP 404，后续提交可能退回自由描述/视觉分析路径并最终显示 `Unexpected server error`。
+- Misleading wrapper: 静态 HTML 让模板功能看起来已经加载；最终 500 文案又隐藏了最早发生的前端运行时 404。
+- Root cause: `index.html` 引用了 `suiteBriefTemplates.js`，但服务端显式前端资源白名单没有注册该路径。浏览器因此没有 `FrameSuiteBriefTemplates`，可选调用静默跳过模板草稿生成、模板模式读取和 `creativeInputMode=curated_template` 传递。
+- Fix: 将现有 `suiteBriefTemplates.js` 加入服务端前端 JavaScript 白名单，不改变模板内容或其他静态资源策略。
+- Regression test: `server/scripts/verifyHttpApi.js` 通过真实 HTTP 请求要求模板运行时返回成功、JavaScript Content-Type 且包含浏览器导出；该检查修复前在 `Root entry should serve the curated suite template runtime` 失败，修复后随 49 个 HTTP 用例通过。
+- Verification: `npm.cmd run verify:http`; `npm.cmd run verify:suite-brief-templates`; `npm.cmd run verify:prompt-optimization-ui`; `npm.cmd run verify:product-card-ui`; `npm.cmd run verify:prompt-identity-planning`; `npm.cmd run encoding:check`; `git diff --check`
+- Evidence: Observed working-tree RED/GREEN HTTP evidence on `2026-08-27`.
+- Confirmed: `2026-08-27`
+- Supersedes: None
+
+## `styleIr.composition.layoutFamily must be a non-empty string` after submitting a curated suite template
+
+- Module: `suiteBriefTemplates.js`, `server/services/promptOptimizationService.js`, `server/agents/visualIrValidator.js`, `server/scripts/verifyPromptOptimization.js`
+- Trigger: 选择套图模板并提交超过 300 字的真实概括提示词，例如“马卡龙挂件透明唇油”在 3 张、2 色号时生成 388 字模板。
+- Error signature: 创建直达模板 Plan 时返回 HTTP 400 `VALIDATION_ERROR`，消息为 `styleIr.composition.layoutFamily must be a non-empty string`，详情包含 `maxLength: 300`。
+- Misleading wrapper: 文案声称字段为空，实际值非空但超过 300 字；模板编辑区允许 1000 字，因此用户无法从界面预判该结构字段上限。
+- Root cause: 直达模板路径将完整 `userDirection` 同时写入 Plan 的全局模板要求和 Style IR 的 `composition.layoutFamily`。前者允许 1000 字，后者只允许 300 字，真实模板跨越边界后在 Plan 创建阶段失败。
+- Fix: 完整模板继续原样保存在 `plan.userDirection` 并作为规划强约束；Style IR 的布局字段改用短结构标签 `模板驱动的差异化商业构图`，不再复制模板正文。
+- Regression test: `server/scripts/verifyPromptOptimization.js` 使用真实模板生成器构造 388 字输入，要求完整模板无损保留、Style IR 使用短布局标签并能继续完成规划；该用例修复前复现相同校验错误，修复后通过。
+- Verification: `npm.cmd run verify:prompt-optimization`; `npm.cmd run verify:suite-brief-templates`; `npm.cmd run verify:prompt-optimization-ui`; `npm.cmd run verify:prompt-identity-planning`; `npm.cmd run verify:http`; `npm.cmd run encoding:check`; `git diff --check`
+- Evidence: Observed working-tree RED/GREEN evidence on `2026-08-27`.
+- Confirmed: `2026-08-27`
+- Supersedes: None
+
+## `PROMPT_PREPARATION_IDEMPOTENCY_CONFLICT` when retrying a failed restored suite task
 
 - Module: `promptOptimizationWorkspace.js`, `suiteWorkspaceState.js`, `productCardUiAdapters.js`, `server/services/promptExecutionLease.js`, `server/services/promptOptimizationService.js`, `server/services/taskService.js`, `server/scripts/verifyPromptOptimizationUi.js`, `server/scripts/verifySuiteWorkspaceState.js`
 - Trigger: Reopen an owned server task with an existing Prompt Plan at any persisted checkpoint, return to the facts stage, then click `智能生成套图 Prompt` to continue.

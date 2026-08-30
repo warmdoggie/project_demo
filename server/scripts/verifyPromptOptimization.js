@@ -55,6 +55,7 @@ async function main() {
   const identityCreativePlanner = require("../agents/identityCreativePlanner");
   const identityCreativeLayoutPlanner = require("../agents/identityCreativeLayoutPlanner");
   const { assertPipelineCreationEnabled } = require("../services/promptPipelineRegistry");
+  const { createSuiteBriefDraft } = require("../../suiteBriefTemplates");
   const actor = { id: "designer_1", role: "designer" };
   const asActor = (method, arity) => (...input) => promptOptimizationService[method](...input.slice(0, arity), actor);
   const analyzePromptOptimization = asActor("analyzePromptOptimization", 1);
@@ -142,13 +143,20 @@ async function main() {
     promptOptimizationPlans: db.promptOptimizationPlans.filter((plan) => !acceptedProductCardPlanIds.includes(plan.id))
   }));
 
+  const directTemplateBrief = createSuiteBriefDraft({
+    templateId: "charm_lip_oil",
+    targetMarket: "欧美市场",
+    imageCount: 3,
+    shadeCount: 2
+  });
+  expect([...directTemplateBrief].length > 300, "The curated regression fixture crosses the Style IR description limit");
   const directTemplateCreated = await createPromptOptimization({
     taskId: "task_temugloss",
     pipelineVersion: "identity_creative_v1",
     creativeInputMode: "curated_template",
     productIdentityAssetIds: ["asset_standard"],
     creativeReferenceAssetIds: [],
-    userDirection: "直接构思不同图位文案",
+    userDirection: directTemplateBrief,
     suiteSlots: [{ slotType: "hero", slotInstanceId: "template_direct_hero", slotIndex: 1 }]
   }, "designer_1");
   expect(directTemplateCreated.plan.status === "analyzed"
@@ -158,8 +166,10 @@ async function main() {
     && directTemplateCreated.plan.productIdentityIr.visualObservations.length === 0,
   "Curated template creation retains the product reference without inventing visual observations");
   expect(directTemplateCreated.plan.styleIr?.sourceType === "user_text"
+    && directTemplateCreated.plan.styleIr.composition.layoutFamily === "模板驱动的差异化商业构图"
+    && directTemplateCreated.plan.userDirection === directTemplateBrief
     && directTemplateCreated.plan.promptExecutions.length === 0,
-  "Curated template creation derives text style directly and records no visual analyzer execution");
+  "Curated template creation keeps the full brief separately from the bounded Style IR layout label");
   await reviewPromptOptimization(directTemplateCreated.plan.id, {});
   const directTemplatePlanned = await generatePlanItems(directTemplateCreated.plan.id, "designer_1");
   expect(directTemplatePlanned.plan.status === "planned" && directTemplatePlanned.items.length === 1,

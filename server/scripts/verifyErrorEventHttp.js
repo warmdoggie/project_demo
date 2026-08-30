@@ -73,6 +73,8 @@ async function main() {
 
   try {
     await waitForHealth(baseUrl, child, () => stderr.trim());
+    const anonymousAdminPage = await fetch(`${baseUrl}/admin/errors`);
+    assert.equal(anonymousAdminPage.status, 401, "the error center never serves production details without login");
     const login = await fetch(`${baseUrl}/api/auth/login`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -81,6 +83,12 @@ async function main() {
     assert.equal(login.status, 200, "the HTTP verifier authenticates before using protected error-event routes");
     request.authCookie = login.headers.get("set-cookie")?.split(";")[0];
     assert.ok(request.authCookie, "authenticated error-event requests carry a session cookie");
+    const adminPage = await fetch(`${baseUrl}/admin/errors`, {
+      headers: { Cookie: request.authCookie }
+    });
+    assert.equal(adminPage.status, 200, "an authenticated administrator can open the error center");
+    assert.match(adminPage.headers.get("content-type") || "", /text\/html/);
+    assert.match(await adminPage.text(), /id="errorCenterRoot"/, "the error center page exposes its application root");
     const reporterResponse = await fetch(`${baseUrl}/errorEventReporter.js`);
     assert.equal(reporterResponse.status, 200, "the browser error reporter is served by FRAME");
     const reporterSource = await reporterResponse.text();
