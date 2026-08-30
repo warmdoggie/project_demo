@@ -232,6 +232,14 @@ async function main() {
       promptWorkspaceScript.ok && promptWorkspaceSource.includes("createPromptOptimizationPlan"),
       "Root entry should serve the prompt optimization workspace"
     );
+    const suiteBriefTemplateScript = await fetch(`${baseUrl}/suiteBriefTemplates.js`);
+    const suiteBriefTemplateSource = await suiteBriefTemplateScript.text();
+    expect(
+      suiteBriefTemplateScript.ok
+        && suiteBriefTemplateScript.headers.get("content-type")?.includes("text/javascript")
+        && suiteBriefTemplateSource.includes("FrameSuiteBriefTemplates"),
+      "Root entry should serve the curated suite template runtime"
+    );
     const inputHistoryScript = await fetch(`${baseUrl}/inputHistory.js`);
     const inputHistorySource = await inputHistoryScript.text();
     expect(

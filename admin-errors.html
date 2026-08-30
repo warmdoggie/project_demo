@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>线上错误中心 · FRAME</title>
+  <link rel="stylesheet" href="/adminErrorCenter.css">
+  <script src="/adminErrorCenter.js" defer></script>
+</head>
+<body>
+  <main id="errorCenterRoot" class="error-center-shell">
+    <header class="error-center-heading">
+      <div>
+        <a href="/">← 返回 FRAME</a>
+        <p>FRAME · ADMIN</p>
+        <h1>线上错误中心</h1>
+        <span data-error-status aria-live="polite">等待读取线上错误…</span>
+      </div>
+      <button type="button" data-error-refresh>刷新</button>
+    </header>
+
+    <section class="error-summary" aria-label="错误概况">
+      <article><span>记录总数</span><strong data-error-total>0</strong></article>
+      <article><span>错误类型</span><strong data-error-incidents>0</strong></article>
+      <article><span>未记录回归测试</span><strong data-error-missing>0</strong></article>
+    </section>
+
+    <section class="error-filters" aria-label="错误筛选">
+      <label><span>来源</span><select data-error-source><option value="">全部</option><option value="api">服务端 API</option><option value="browser">浏览器</option></select></label>
+      <label><span>搜索</span><input data-error-query type="search" placeholder="错误码、消息、任务 ID 或指纹"></label>
+    </section>
+
+    <section class="error-list" data-error-list aria-live="polite"></section>
+  </main>
+</body>
+</html>

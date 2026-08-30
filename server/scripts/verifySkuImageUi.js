@@ -233,7 +233,7 @@ function verifyProgressCopy() {
     }),
     {
       label: "结果 1",
-      status: "生成超过 3 分钟，请重试",
+      status: "生成超过 6 分钟，请重试",
       taskId: "",
       tone: "failed"
     }
@@ -248,7 +248,7 @@ function verifyProgressCopy() {
     }),
     {
       label: "结果 2",
-      status: "生成超过 3 分钟，请重试",
+      status: "生成超过 6 分钟，请重试",
       taskId: "task_timeout_accepted",
       tone: "failed"
     }
@@ -1213,11 +1213,11 @@ async function verifyTerminalTimeoutHeadlinesUseSafeSlotCopy() {
   const cases = [{
     name: "unaccepted timeout",
     upstreamTaskId: "",
-    expected: "生成超过 3 分钟，请重试"
+    expected: "生成超过 6 分钟，请重试"
   }, {
     name: "accepted timeout",
     upstreamTaskId: "task_timeout_accepted",
-    expected: "生成超过 3 分钟，请重试"
+    expected: "生成超过 6 分钟，请重试"
   }];
 
   for (const scenario of cases) {

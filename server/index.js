@@ -29,7 +29,7 @@ const visualResearchRoutes = require("./routes/visualResearch");
 const directVisualAnalysisRoutes = require("./routes/directVisualAnalysis");
 const errorEventRoutes = require("./routes/errorEvents");
 const { createCommerceRouter } = require("./routes/commerce");
-const { attachCurrentUser, requireAuth, requireAuthAlways } = require("./middleware/auth");
+const { attachCurrentUser, requireAuth, requireAuthAlways, requireRoleAlways } = require("./middleware/auth");
 const rejectWorkspaceIdentityOverride = require("./middleware/rejectWorkspaceIdentityOverride");
 const { uploadsDir } = require("./config/storagePaths");
 const { sendError } = require("./utils/response");
@@ -201,10 +201,16 @@ app.use("/api/commerce", createCommerceRouter({
 app.get(["/", "/index.html"], (req, res) => {
   res.sendFile(path.join(frontendRoot, "index.html"), { dotfiles: "allow" });
 });
+app.get("/admin/errors", requireRoleAlways(["admin"]), (_req, res) => {
+  res.sendFile(path.join(frontendRoot, "admin-errors.html"), { dotfiles: "allow" });
+});
+app.get(["/adminErrorCenter.js", "/adminErrorCenter.css"], requireRoleAlways(["admin"]), (req, res) => {
+  res.sendFile(path.join(frontendRoot, req.path.slice(1)), { dotfiles: "allow" });
+});
 app.get("/errorEventReporter.js", (_req, res) => {
   res.sendFile(path.join(frontendRoot, "errorEventReporter.js"), { dotfiles: "allow" });
 });
-app.get(["/app.js", "/styles.css", "/commerceDashboard.js", "/uploadFileCollection.js", "/fileUploadUi.js", "/assetLibrarySelection.js", "/generationLifecycle.js", "/imageModelSelection.js", "/singleOutputState.js", "/workspaceDraftModel.js", "/workspaceDraftStore.js", "/workspaceResultReadStore.js", "/workspaceCoordinator.js", "/workspaceRefreshCoordinator.js", "/workspaceTaskList.js", "/historyPagination.js", "/historySelection.js", "/inputHistory.js", "/productImageStandardization.js", "/suiteWorkspaceState.js", "/promptOptimizationWorkspace.js", "/precisionRegionSelection.js", "/precisionSourceMetadata.js", "/precisionWorkspace.js", "/productCardSelection.js", "/productCardUiAdapters.js", "/skuImageWorkspace.js", "/visualAnnotationState.js", "/visualAnnotationWorkspace.js", "/visualResearchWorkspace.js", "/directVisualAnalysisWorkspace.js"], (req, res) => {
+app.get(["/app.js", "/styles.css", "/commerceDashboard.js", "/uploadFileCollection.js", "/fileUploadUi.js", "/assetLibrarySelection.js", "/generationLifecycle.js", "/imageModelSelection.js", "/singleOutputState.js", "/workspaceDraftModel.js", "/workspaceDraftStore.js", "/workspaceResultReadStore.js", "/workspaceCoordinator.js", "/workspaceRefreshCoordinator.js", "/workspaceTaskList.js", "/historyPagination.js", "/historySelection.js", "/inputHistory.js", "/productImageStandardization.js", "/suiteBriefTemplates.js", "/suiteWorkspaceState.js", "/promptOptimizationWorkspace.js", "/precisionRegionSelection.js", "/precisionSourceMetadata.js", "/precisionWorkspace.js", "/productCardSelection.js", "/productCardUiAdapters.js", "/skuImageWorkspace.js", "/visualAnnotationState.js", "/visualAnnotationWorkspace.js", "/visualResearchWorkspace.js", "/directVisualAnalysisWorkspace.js"], (req, res) => {
   res.sendFile(path.join(frontendRoot, req.path.slice(1)), { dotfiles: "allow" });
 });
 

@@ -56,10 +56,8 @@ const navigationLabels = [
   "精确需求制作",
   "商品库",
   "AI 视觉研究",
-  "严格标注模式",
   "保存历史",
-  "美工工作台",
-  "审核返修"
+  "美工工作台"
 ];
 const navigationSection = html.slice(
   html.indexOf('<nav class="nav-list"'),

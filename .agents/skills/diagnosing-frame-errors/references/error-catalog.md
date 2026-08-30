@@ -46,6 +46,34 @@ Search by the visible message first, then by module, workflow, status code, or s
 - Confirmed: `2026-08-26`
 - Supersedes: None
 
+## 套图模板草稿为空，提交后显示 `Unexpected server error`
+
+- Module: `index.html`, `suiteBriefTemplates.js`, `server/index.js`, `server/scripts/verifyHttpApi.js`
+- Trigger: 打开 Prompt 优化工作台，选择 `套图模板规划`，填写市场、图片数、色号或可变细节后更新模板草稿并提交。
+- Error signature: 页面静态下拉框正常显示，但模板草稿仍为空；`GET /suiteBriefTemplates.js` 返回 HTTP 404，后续提交可能退回自由描述/视觉分析路径并最终显示 `Unexpected server error`。
+- Misleading wrapper: 静态 HTML 让模板功能看起来已经加载；最终 500 文案又隐藏了最早发生的前端运行时 404。
+- Root cause: `index.html` 引用了 `suiteBriefTemplates.js`，但服务端显式前端资源白名单没有注册该路径。浏览器因此没有 `FrameSuiteBriefTemplates`，可选调用静默跳过模板草稿生成、模板模式读取和 `creativeInputMode=curated_template` 传递。
+- Fix: 将现有 `suiteBriefTemplates.js` 加入服务端前端 JavaScript 白名单，不改变模板内容或其他静态资源策略。
+- Regression test: `server/scripts/verifyHttpApi.js` 通过真实 HTTP 请求要求模板运行时返回成功、JavaScript Content-Type 且包含浏览器导出；该检查修复前在 `Root entry should serve the curated suite template runtime` 失败，修复后随 49 个 HTTP 用例通过。
+- Verification: `npm.cmd run verify:http`; `npm.cmd run verify:suite-brief-templates`; `npm.cmd run verify:prompt-optimization-ui`; `npm.cmd run verify:product-card-ui`; `npm.cmd run verify:prompt-identity-planning`; `npm.cmd run encoding:check`; `git diff --check`
+- Evidence: Observed working-tree RED/GREEN HTTP evidence on `2026-08-27`.
+- Confirmed: `2026-08-27`
+- Supersedes: None
+
+## `styleIr.composition.layoutFamily must be a non-empty string` after submitting a curated suite template
+
+- Module: `suiteBriefTemplates.js`, `server/services/promptOptimizationService.js`, `server/agents/visualIrValidator.js`, `server/scripts/verifyPromptOptimization.js`
+- Trigger: 选择套图模板并提交超过 300 字的真实概括提示词，例如“马卡龙挂件透明唇油”在 3 张、2 色号时生成 388 字模板。
+- Error signature: 创建直达模板 Plan 时返回 HTTP 400 `VALIDATION_ERROR`，消息为 `styleIr.composition.layoutFamily must be a non-empty string`，详情包含 `maxLength: 300`。
+- Misleading wrapper: 文案声称字段为空，实际值非空但超过 300 字；模板编辑区允许 1000 字，因此用户无法从界面预判该结构字段上限。
+- Root cause: 直达模板路径将完整 `userDirection` 同时写入 Plan 的全局模板要求和 Style IR 的 `composition.layoutFamily`。前者允许 1000 字，后者只允许 300 字，真实模板跨越边界后在 Plan 创建阶段失败。
+- Fix: 完整模板继续原样保存在 `plan.userDirection` 并作为规划强约束；Style IR 的布局字段改用短结构标签 `模板驱动的差异化商业构图`，不再复制模板正文。
+- Regression test: `server/scripts/verifyPromptOptimization.js` 使用真实模板生成器构造 388 字输入，要求完整模板无损保留、Style IR 使用短布局标签并能继续完成规划；该用例修复前复现相同校验错误，修复后通过。
+- Verification: `npm.cmd run verify:prompt-optimization`; `npm.cmd run verify:suite-brief-templates`; `npm.cmd run verify:prompt-optimization-ui`; `npm.cmd run verify:prompt-identity-planning`; `npm.cmd run verify:http`; `npm.cmd run encoding:check`; `git diff --check`
+- Evidence: Observed working-tree RED/GREEN evidence on `2026-08-27`.
+- Confirmed: `2026-08-27`
+- Supersedes: None
+
 ## `PROMPT_PREPARATION_IDEMPOTENCY_CONFLICT` when retrying a failed restored suite task
 
 - Module: `promptOptimizationWorkspace.js`, `suiteWorkspaceState.js`, `productCardUiAdapters.js`, `server/services/promptOptimizationService.js`, `server/scripts/verifyPromptOptimizationUi.js`
@@ -493,6 +521,20 @@ Search by the visible message first, then by module, workflow, status code, or s
 - Evidence: `b8862fb`, `9798e15`
 - Confirmed: `2026-08-18`
 - Supersedes: None
+
+## 线上仍显示 `生成超过 3 分钟，请重试`，且 APIMart 默认请求先于新 deadline 终止
+
+- Module: `server/services/generationDeadline.js`, `server/providers/apimartProvider.js`, `generationLifecycle.js`, `server/scripts/verifyGenerationState.js`, `server/scripts/verifyProviderContracts.js`, `server/scripts/verifyGenerationUi.js`, `server/scripts/verifySkuImageUi.js`
+- Trigger: 图片生成进入 `timeout` 失败分类，或未配置 `APIMART_TIMEOUT_MS` 的 APIMart 提交请求持续等待。
+- Error signature: 页面仍显示 `生成超过 3 分钟，请重试`；服务端未接单槽位 deadline 为 300000 毫秒，APIMart 默认请求超时也为 300000 毫秒，均短于要求的 360000 毫秒。
+- Misleading wrapper: 固定的三分钟 UI 文案与服务端五分钟 deadline 不一致；若只把提示改成六分钟，Provider 仍可能在第五分钟抢先超时。
+- Root cause: 生成 deadline、APIMart 默认请求超时和前端安全提示分别硬编码，之前只调整了服务端 deadline，没有同步其余消费者，导致线上行为和文案发生漂移。
+- Fix: 将未接单生成 deadline 与 APIMart 默认请求超时统一为 360000 毫秒，并把所有 `timeout` 用户提示统一为 `生成超过 6 分钟，请重试`；已接单任务继续保留原任务 ID 并使用三十分钟恢复窗口。
+- Regression test: `server/scripts/verifyGenerationState.js` 证明 359999/360000 毫秒边界和服务端提示；`server/scripts/verifyProviderContracts.js` 通过真实 Provider 配置路径证明默认请求信号为 360000 毫秒；生成 UI 与 SKU UI 验证器证明终态提示统一且不泄漏原始错误。上述断言在修改前失败、修改后通过。
+- Verification: `npm.cmd run verify:generation-state`; `npm.cmd run verify:generation-ui`; `npm.cmd run verify:sku-image-ui`; `npm.cmd run verify:providers`; `npm.cmd run verify:async-generation`; `npm.cmd run encoding:check`; `git diff --check`
+- Evidence: Observed working-tree RED/GREEN evidence on `2026-08-27`.
+- Confirmed: `2026-08-27`
+- Supersedes: `生成超过 3 分钟，请重试`
 
 ## `verify:postgres` requires retired SQLite migration artifacts
 

@@ -1,4 +1,4 @@
-const GENERATION_TIMEOUT_MS = 300000;
+const GENERATION_TIMEOUT_MS = 360000;
 const ACCEPTED_GENERATION_TIMEOUT_MS = 30 * 60 * 1000;
 
 function acceptedGenerationTimeoutMs() {
@@ -27,7 +27,7 @@ function isGenerationExpired(slot, nowMs = Date.now()) {
 }
 
 function generationTimeoutError() {
-  return Object.assign(new Error("生成超过 5 分钟，请重试"), {
+  return Object.assign(new Error("生成超过 6 分钟，请重试"), {
     failureCategory: "timeout",
     providerStatus: "timeout"
   });

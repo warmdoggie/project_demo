@@ -48,6 +48,7 @@ const { getPromptExecutionLeaseMs } = require("./promptExecutionLease");
 const { validateConceptSet } = identityCreativePlanner;
 
 const IDENTITY_PLANNING_LEASE_MS = 15 * 60 * 1000;
+const CURATED_TEMPLATE_LAYOUT_FAMILY = "模板驱动的差异化商业构图";
 let identityPlanningClock = () => new Date();
 
 function text(value) {
@@ -453,7 +454,9 @@ async function createPromptOptimization(input = {}, actorInput) {
   const directProductIdentityIr = directTemplatePlanning
     ? referenceOnlyProductIdentityIr(factsSnapshot, standardAssetRecords, userDirection)
     : null;
-  const directStyleIr = directTemplatePlanning ? validateStyleIr(textStyleIr(userDirection), []) : null;
+  const directStyleIr = directTemplatePlanning
+    ? validateStyleIr(textStyleIr(CURATED_TEMPLATE_LAYOUT_FAMILY), [])
+    : null;
   const classicVisualStyle = pipelineVersion === "identity_creative_v1" ? "" : safeInput.visualStyle;
   const now = new Date().toISOString();
   const brief = normalizePromptBrief({

@@ -242,8 +242,8 @@ expect(
   "Content-policy failures should use stable localized copy"
 );
 expect(
-  lifecycle.slotStatusCopy({ status: "failed", failureCategory: "timeout", upstreamTaskId: "task_timeout" }) === "生成超过 3 分钟，请重试",
-  "Generation timeouts should use the exact three-minute retry copy"
+  lifecycle.slotStatusCopy({ status: "failed", failureCategory: "timeout", upstreamTaskId: "task_timeout" }) === "生成超过 6 分钟，请重试",
+  "Generation timeouts should use the exact six-minute retry copy"
 );
 expect(lifecycle.slotStatusCopy({ status: "cancelled" }) === "已暂停", "Cancelled slots should show paused copy");
 expect(lifecycle.isTaskSummaryTerminal("cancelled"), "Cancelled summaries should stop sidebar polling");

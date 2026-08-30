@@ -46,7 +46,7 @@
     if (slot.failureCategory === "content_policy") {
       return "输入图片或描述可能触发供应商内容审核，请调整后重试";
     }
-    if (slot.failureCategory === "timeout") return "生成超过 3 分钟，请重试";
+    if (slot.failureCategory === "timeout") return "生成超过 6 分钟，请重试";
     if (slot.failureCategory === "proxy_unavailable") {
       return "本地网络代理未启动，请启动代理后重试；本次未向 APIMart 提交任务";
     }
