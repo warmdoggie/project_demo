@@ -19,6 +19,19 @@
     };
   }
 
+  function apiBaseUrl() {
+    let storedBaseUrl = "";
+    try {
+      storedBaseUrl = global.localStorage?.getItem("frame-api-base-url") || "";
+    } catch {
+      storedBaseUrl = "";
+    }
+    const fallbackBaseUrl = global.location?.protocol?.startsWith("http")
+      ? global.location.origin
+      : "http://localhost:3000";
+    return text(global.FRAME_API_BASE_URL || storedBaseUrl || fallbackBaseUrl, 1000).replace(/\/+$/, "");
+  }
+
   global.FrameErrorReporter = Object.freeze({
     setContext(context = {}) {
       activeContext = {
@@ -53,9 +66,9 @@
         if (now - timestamp >= duplicateWindowMs) recentlyReported.delete(key);
       }
     }
-    void global.fetch("/api/error-events/client", {
+    void global.fetch(`${apiBaseUrl()}/api/error-events/client`, {
       method: "POST",
-      credentials: "same-origin",
+      credentials: "include",
       keepalive: true,
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(normalized)

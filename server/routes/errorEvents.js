@@ -1,6 +1,7 @@
 const express = require("express");
 const { requireRoleAlways } = require("../middleware/auth");
 const errorEventService = require("../services/errorEventService");
+const { subscribeErrorEvents } = require("../services/errorEventStream");
 const { createHttpError } = require("../utils/errors");
 const { sendSuccess } = require("../utils/response");
 
@@ -38,6 +39,49 @@ router.post("/client", requireRoleAlways(["admin", "operator", "designer"]), asy
   } catch (error) {
     next(error);
   }
+});
+
+router.get("/stream", requireRoleAlways(["admin"]), (req, res) => {
+  const configuredLifetime = Number(process.env.ERROR_EVENT_STREAM_MAX_MS);
+  const lifetimeMs = Number.isInteger(configuredLifetime) && configuredLifetime > 0
+    ? Math.min(configuredLifetime, 300000)
+    : 60000;
+  res.status(200);
+  res.set({
+    "Content-Type": "text/event-stream; charset=utf-8",
+    "Cache-Control": "no-cache, no-transform",
+    Connection: "keep-alive",
+    "X-Accel-Buffering": "no"
+  });
+  res.flushHeaders();
+  let closed = false;
+  let unsubscribe = () => {};
+  let heartbeat;
+  let expiry;
+  const cleanup = () => {
+    if (closed) return;
+    closed = true;
+    clearInterval(heartbeat);
+    clearTimeout(expiry);
+    unsubscribe();
+  };
+  const write = (frame) => {
+    if (closed) return;
+    if (!res.write(frame)) {
+      cleanup();
+      res.end();
+    }
+  };
+  unsubscribe = subscribeErrorEvents((event) => {
+    write(`id: ${event.id}\nevent: error-event\ndata: ${JSON.stringify(event)}\n\n`);
+  });
+  heartbeat = setInterval(() => write(": heartbeat\n\n"), 15000);
+  expiry = setTimeout(() => {
+    cleanup();
+    res.end();
+  }, lifetimeMs);
+  req.on("close", cleanup);
+  write("event: ready\ndata: {}\n\n");
 });
 
 router.get("/", requireRoleAlways(["admin"]), async (req, res, next) => {

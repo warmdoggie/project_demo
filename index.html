@@ -1454,6 +1454,21 @@
     </div>
   </div>
 
+  <button type="button" class="error-console-toggle" id="errorConsoleToggle" aria-expanded="false" aria-controls="errorEventConsole" hidden>错误日志</button>
+  <aside class="error-console" id="errorEventConsole" aria-labelledby="errorConsoleTitle" hidden>
+    <header class="error-console-header">
+      <div><p>LIVE DIAGNOSTICS</p><h2 id="errorConsoleTitle">实时错误日志</h2></div>
+      <button type="button" data-error-console-close aria-label="关闭错误日志">×</button>
+    </header>
+    <div class="error-console-toolbar">
+      <label><span>来源</span><select data-error-console-source><option value="all">全部</option><option value="browser">前端</option><option value="api">后端 API</option><option value="generation">生成服务</option></select></label>
+      <label class="error-console-search"><span>搜索</span><input type="search" data-error-console-search placeholder="消息、代码、Task ID"></label>
+      <button type="button" data-error-console-pause aria-pressed="false">暂停滚动</button>
+    </div>
+    <div class="error-console-summary"><span data-error-console-status data-state="pending">等待连接</span><b data-error-console-count>0 / 0</b></div>
+    <div class="error-console-list" data-error-console-list aria-live="polite"></div>
+  </aside>
+
   <div class="auth-modal" id="authModal" hidden>
     <div class="auth-dialog" role="dialog" aria-modal="true" aria-labelledby="authTitle">
       <button type="button" class="auth-close" id="authClose" aria-label="关闭登录面板">×</button>
@@ -1535,6 +1550,8 @@
   </dialog>
 
   <script src="errorEventReporter.js"></script>
+  <script src="errorEventConsole.js"></script>
+  <script src="errorEventConsoleUi.js"></script>
   <script src="uploadFileCollection.js"></script>
   <script src="fileUploadUi.js"></script>
   <script src="assetLibrarySelection.js"></script>

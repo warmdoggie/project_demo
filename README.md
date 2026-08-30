@@ -216,6 +216,7 @@ AI_PROVIDER=mock
 APIMART_EXACT_EDIT_ENABLED=false
 PRECISION_FIDELITY_PROVIDER=mock
 ALLOWED_ORIGINS=
+BROWSER_CONNECT_ORIGINS=
 JSON_BODY_LIMIT=1mb
 ```
 
@@ -256,6 +257,12 @@ http://localhost:3000/api/...
 ```js
 localStorage.setItem("frame-api-base-url", "http://localhost:3000")
 location.reload()
+```
+
+如果 API 与页面不同源，还必须在提供页面的 FRAME 服务中配置目标 API origin；该白名单只用于浏览器 CSP 出站连接，不要与入站 CORS 的 `ALLOWED_ORIGINS` 混用：
+
+```text
+BROWSER_CONNECT_ORIGINS=https://frame-api.example.com
 ```
 
 清除配置：
