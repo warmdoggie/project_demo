@@ -2541,9 +2541,11 @@ function verifyFrameCandidatePolicyArtifacts() {
   const checkerSha = checker.match(/\$CURRENT_PRODUCTION_SHA\s*=\s*'([0-9a-f]{40})'/)?.[1];
   const ledgerSha = ledger.match(/Current deployment SHA\s*\|\s*`([0-9a-f]{40})`/)?.[1];
   const inventorySha = inventory.match(/Current production SHA\s*\|\s*`([0-9a-f]{40})`/)?.[1];
+  const workflowSha = workflow.match(/Current production is `([0-9a-f]{40})`/)?.[1];
   assert(checkerSha, "Local candidate checker must bind one current production SHA");
   assert.equal(checkerSha, ledgerSha, "Candidate checker and deployment evidence ledger must agree on current production SHA");
   assert.equal(checkerSha, inventorySha, "Candidate checker and production inventory must agree on current production SHA");
+  assert.equal(checkerSha, workflowSha, "Candidate checker and reproducible deployment workflow must agree on current production SHA");
 
   assert.match(checker, /\[string\]\s+\$HotfixBaseSha/, "Local candidate checker must require an explicit hotfix base parameter");
   assert.match(checker, /\[string\]\s+\$RepositoryRoot/, "Reviewed checker must accept an explicit isolated candidate worktree");

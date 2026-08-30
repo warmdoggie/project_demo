@@ -18,6 +18,7 @@ function Stop-Check([string] $Category) {
     exit 1
 }
 
+$checkerRepositoryRoot = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..\..\..\..'))
 $repositoryRoot = if ($RepositoryRoot) {
     [IO.Path]::GetFullPath($RepositoryRoot)
 } else {

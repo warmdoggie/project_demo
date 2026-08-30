@@ -232,7 +232,10 @@ async function verifyBoundedPersistence() {
     "HTTP verifier health probes must abort a stalled request");
   assert.match(httpVerifierSource, /startupDeadline/,
     "HTTP verifier startup must use one absolute bounded deadline");
-  console.log(JSON.stringify({ ok: true, cases: 39 }, null, 2));
+  const packageScripts = JSON.parse(fs.readFileSync(require.resolve("../../package.json"), "utf8")).scripts;
+  assert.match(packageScripts["verify:error-events"], /npm run verify:error-events:realtime/,
+    "the default error-event verification gate must include realtime reporting and console coverage");
+  console.log(JSON.stringify({ ok: true, cases: 40 }, null, 2));
 }
 
 verifyBoundedPersistence().catch((error) => {

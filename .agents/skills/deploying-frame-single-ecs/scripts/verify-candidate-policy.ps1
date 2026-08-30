@@ -117,6 +117,63 @@ try {
         Get-FrameCandidatePolicyEvidence -RepositoryRoot $fixtureRoot -CandidateSha $mainSha -MainSha $productionSha -ProductionSha $productionSha
     } 'candidate_tree_dirty'
 
+    $checkerRepositoryRoot = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..\..\..\..'))
+    $checkerScript = Join-Path $PSScriptRoot 'check-local-candidate.ps1'
+    $checkerSource = Get-Content -LiteralPath $checkerScript -Raw
+    $currentProductionSha = [regex]::Match(
+        $checkerSource,
+        "\`$CURRENT_PRODUCTION_SHA\s*=\s*'([0-9a-f]{40})'"
+    ).Groups[1].Value
+    if ($currentProductionSha -cnotmatch '^[0-9a-f]{40}$') {
+        throw 'checker_production_sha_unavailable'
+    }
+    $checkerHarnessRoot = Join-Path ([IO.Path]::GetTempPath()) ("frame-candidate-checker-{0}" -f [guid]::NewGuid().ToString('N'))
+    $checkerCandidateRoot = Join-Path $checkerHarnessRoot 'candidate'
+    $checkerShimRoot = Join-Path $checkerHarnessRoot 'shims'
+    New-Item -ItemType Directory -Path $checkerShimRoot -Force | Out-Null
+    $candidateAdded = $false
+    $previousPath = $env:PATH
+    try {
+        $candidateTree = Invoke-Git $checkerRepositoryRoot @('rev-parse', 'HEAD^{tree}')
+        $candidateSha = ("sensitive candidate" | git -C $checkerRepositoryRoot commit-tree $candidateTree -p $currentProductionSha).Trim()
+        if ($LASTEXITCODE -ne 0 -or $candidateSha -cnotmatch '^[0-9a-f]{40}$') {
+            throw 'checker_candidate_fixture_failed'
+        }
+        Invoke-Git $checkerRepositoryRoot @('worktree', 'add', '--detach', '--quiet', $checkerCandidateRoot, $candidateSha) | Out-Null
+        $candidateAdded = $true
+        Set-Content -LiteralPath (Join-Path $checkerShimRoot 'npm.cmd') -Encoding Ascii -Value @(
+            '@echo off',
+            'exit /b 0'
+        )
+        Set-Content -LiteralPath (Join-Path $checkerShimRoot 'node.cmd') -Encoding Ascii -Value @(
+            '@echo off',
+            'if not exist "%~1" exit /b 2',
+            'exit /b 0'
+        )
+        $env:PATH = "$checkerShimRoot;$previousPath"
+        $powerShellExecutable = (Get-Process -Id $PID).Path
+        $checkerOutput = & $powerShellExecutable -NoProfile -ExecutionPolicy Bypass -File $checkerScript `
+            -CandidateSha $candidateSha `
+            -HotfixBaseSha $currentProductionSha `
+            -RepositoryRoot $checkerCandidateRoot
+        if ($LASTEXITCODE -ne 0) {
+            throw "sensitive_checker_failed:$($checkerOutput -join '|')"
+        }
+        if (($checkerOutput -join "`n") -cnotmatch 'verification: cohost_ingress: ok') {
+            throw 'sensitive_checker_skipped_cohost_verification'
+        }
+        $script:caseCount += 1
+        Write-Output 'case: sensitive-path-checker: ok'
+    } finally {
+        $env:PATH = $previousPath
+        if ($candidateAdded) {
+            Invoke-Git $checkerRepositoryRoot @('worktree', 'remove', $checkerCandidateRoot) | Out-Null
+        }
+        if (Test-Path -LiteralPath $checkerHarnessRoot) {
+            Remove-Item -LiteralPath $checkerHarnessRoot -Recurse -Force
+        }
+    }
+
     Write-Output "candidate_policy_verification: ok:cases=$caseCount"
 } finally {
     if (Test-Path -LiteralPath $fixtureRoot) {
