@@ -2,6 +2,7 @@ const fs = require("fs");
 const path = require("path");
 const vm = require("vm");
 const {
+  bindSuiteRevisionSelector,
   captureSuiteRevisionTargets,
   suiteRevisionSelectionState,
   captureWorkspaceOperation,
@@ -510,12 +511,49 @@ function verifySuiteRevisionSelectionReasons() {
     "Suite revision selection exposes one tested availability decision");
   expect(suiteRevisionSelectionState({ readOnly: false, slotStatus: "succeeded", fidelityAccepted: true }).disabled === false,
     "An accepted generated image owned by the current user is selectable");
+  expect(suiteRevisionSelectionState({ readOnly: false, slotStatus: "succeeded", fidelityAccepted: false }).disabled === false,
+    "A succeeded historical image remains selectable for revision when its fidelity status was not required");
   expect(suiteRevisionSelectionState({ readOnly: true, slotStatus: "succeeded", fidelityAccepted: true }).title === "该任务为只读，只有创建者可以修改",
     "A foreign task explains its ownership restriction");
   expect(suiteRevisionSelectionState({ readOnly: false, slotStatus: "running", fidelityAccepted: true }).title === "图片生成完成后才能修改",
     "An unfinished image explains its generation restriction");
-  expect(suiteRevisionSelectionState({ readOnly: false, slotStatus: "succeeded", fidelityAccepted: false }).title === "产品保真通过后才能修改",
-    "A rejected fidelity result explains its verification restriction");
+  expect(suiteRevisionSelectionState({ readOnly: false, slotStatus: "manual_review_required", fidelityAccepted: false }).disabled === true,
+    "An image awaiting manual fidelity review cannot be revised before review completes");
+}
+
+function verifySuiteRevisionSelectorHandlesItsOwnClick() {
+  const selectedImages = new Set();
+  const classes = new Set();
+  const attributes = new Map();
+  const selector = {
+    disabled: false,
+    addEventListener(type, handler) { if (type === "click") this.click = handler; },
+    setAttribute(name, value) { attributes.set(name, value); }
+  };
+  const artboard = {
+    classList: {
+      add(name) { classes.add(name); },
+      remove(name) { classes.delete(name); }
+    }
+  };
+  const sizes = [];
+  bindSuiteRevisionSelector({
+    artboard,
+    selector,
+    selectedImages,
+    onChange: ({ selectedImages: nextSelection }) => sizes.push(nextSelection.size)
+  });
+  const event = { preventDefault() {}, stopPropagation() {} };
+
+  selector.click(event);
+  expect(selectedImages.has(artboard) && classes.has("selected") && attributes.get("aria-pressed") === "true",
+    "The revision checkmark directly selects its artboard without relying on the outer card click");
+
+  selector.click(event);
+  expect(!selectedImages.has(artboard) && !classes.has("selected") && attributes.get("aria-pressed") === "false",
+    "The revision checkmark directly deselects its artboard on a second click");
+  expect(JSON.stringify(sizes) === JSON.stringify([1, 0]),
+    "Each direct revision checkmark click projects the updated selection count");
 }
 
 function verifyCancelledTerminalClearsStaleSingleUi() {
@@ -755,7 +793,6 @@ expect(!app.includes("currentSingleGeneration") && !app.includes("selectedSingle
 expect(app.includes('singleWorkspaceRuntime.generation?.fidelityVerificationEnabled === false'), "Single save accepts not-required versions only while fidelity remains paused");
 expect(app.includes('version?.verificationStatus === "not_required" && fidelityVerificationPaused'), "Single result copy distinguishes currently paused fidelity");
 expect(app.includes('document.querySelector("#singleFidelityReport").hidden = !version?.verificationReportId'), "Single fidelity report is hidden when no report exists");
-expect(app.includes('GenerationLifecycle.fidelityAcceptedForVersion(version, detail.fidelityVerificationEnabled)'), "Suite selection uses the current backend fidelity policy");
 expect(app.includes('fidelityVerificationEnabled: detail.fidelityVerificationEnabled'), "Prompt-suite and task reopen adapters retain the backend fidelity policy");
 expect(html.includes('id="singleFidelityReport"'), "Single workflow exposes its fidelity report");
 expect(
@@ -788,8 +825,9 @@ expect(app.includes("所选参考素材已被删除，请重新选择后再试")
   await verifySuiteRevisionRefreshCannotBreakAcceptedSubmission();
   await verifyRejectedSuiteRevisionRestoresSubmittedArtboard();
   verifySuiteRevisionSelectionReasons();
+  verifySuiteRevisionSelectorHandlesItsOwnClick();
   verifySuiteResultResetClearsRealProjectionState();
-  console.log(JSON.stringify({ ok: true, cases: 127 }, null, 2));
+  console.log(JSON.stringify({ ok: true, cases: 129 }, null, 2));
 })().catch((error) => {
   console.error(error);
   process.exit(1);

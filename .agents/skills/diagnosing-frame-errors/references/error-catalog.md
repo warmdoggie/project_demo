@@ -390,6 +390,20 @@ Search by the visible message first, then by module, workflow, status code, or s
 - Confirmed: `2026-08-27`
 - Supersedes: None
 
+## 历史套图右上角勾选按钮点不动，始终显示“已选择 0 张保真通过图片”
+
+- Module: `app.js`, `index.html`, `generationLifecycle.js`
+- Trigger: Open an owned suite containing a succeeded historical generated version whose fidelity status is `not_required` from a period when automatic verification was paused, after automatic verification has been enabled again.
+- Error signature: The `.slot-select` button is disabled, clicks emit no event, the selected count remains `0`, and the revision prompt and submit button remain disabled.
+- Misleading wrapper: The generated image and checkmark are visible without an actionable explanation, so the control appears broken; a stale local dev server can additionally keep serving the previous selector rule after `main` changes.
+- Root cause: `renderSuiteJob` reused `fidelityAcceptedForVersion`, which is the current save/adoption policy, as the source-image eligibility policy for revision. A historical `not_required` version is intentionally not adoptable after fidelity is re-enabled, but it remains a valid succeeded source for a new revision that will follow the current verification pipeline.
+- Fix: Gate suite revision selection only by task ownership and succeeded slot status. Keep manual-review, running, failed, and foreign-task images disabled; keep the existing fidelity policy unchanged for saving and adoption. Update the selection summary to describe generated images rather than fidelity-passed images.
+- Regression test: `verifySuiteRevisionSelectionReasons` in `server/scripts/verifyGenerationUi.js` proves a succeeded historical image remains selectable when its former fidelity status was not required, while manual-review and foreign-task images remain blocked. The historical case failed before the repair and passed afterward.
+- Verification: `npm.cmd run verify:generation-ui`; `npm.cmd run verify:prompt-optimization-ui`; `npm.cmd run verify`; local `/api/health`, `/app.js`, and `/` reads confirmed the restarted development server served the repaired selector rule and copy.
+- Evidence: PostgreSQL task inspection found succeeded `EYEBROW STYLING GEL` versions including `version_1787298928137_9de61c6ca621` with `verificationStatus: not_required`; the pre-fix selector returned disabled for the equivalent state and the RED/GREEN verifier was observed on `2026-08-27`.
+- Confirmed: `2026-08-27`
+- Supersedes: None
+
 **Workspace metrics**
 
 ## Older or previous-identity adoption metrics overwrite the current workspace

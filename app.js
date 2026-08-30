@@ -317,11 +317,28 @@ function captureSuiteRevisionTargets(artboards = []) {
     .filter((target) => target.originalVersionId);
 }
 
-function suiteRevisionSelectionState({ readOnly = false, slotStatus = "", fidelityAccepted = false } = {}) {
+function suiteRevisionSelectionState({ readOnly = false, slotStatus = "" } = {}) {
   if (readOnly) return { disabled: true, title: "该任务为只读，只有创建者可以修改" };
   if (slotStatus !== "succeeded") return { disabled: true, title: "图片生成完成后才能修改" };
-  if (!fidelityAccepted) return { disabled: true, title: "产品保真通过后才能修改" };
   return { disabled: false, title: "选择此图" };
+}
+
+function bindSuiteRevisionSelector({ artboard, selector, selectedImages, onChange = () => {} } = {}) {
+  selector.addEventListener("click", (event) => {
+    event.preventDefault();
+    event.stopPropagation();
+    if (selector.disabled) return;
+    if (selectedImages.has(artboard)) {
+      selectedImages.delete(artboard);
+      artboard.classList.remove("selected");
+      selector.setAttribute("aria-pressed", "false");
+    } else {
+      selectedImages.add(artboard);
+      artboard.classList.add("selected");
+      selector.setAttribute("aria-pressed", "true");
+    }
+    onChange({ selectedImages, selectedArtboard: [...selectedImages].at(-1) || null });
+  });
 }
 
 function workspaceOperationOwnsProjection(operation, identity = {}) {
@@ -577,6 +594,7 @@ async function resumeSingleAcceptedGeneration({ target, retrySlot, pollJob, isCu
 
 if (typeof module !== "undefined" && module.exports) {
   module.exports = {
+    bindSuiteRevisionSelector,
     createGenerationActivationErrorReporter,
     createGenerationWorkspaceRuntime,
     detachGenerationWorkspaceRuntime,
@@ -3585,9 +3603,8 @@ function renderSuiteJob(detail) {
       artboard.append(retry);
     }
     if (!asset || !version) return;
-    const fidelityAccepted = GenerationLifecycle.fidelityAcceptedForVersion(version, detail.fidelityVerificationEnabled);
     if (selector) {
-      const selection = suiteRevisionSelectionState({ readOnly, slotStatus: slot.status, fidelityAccepted });
+      const selection = suiteRevisionSelectionState({ readOnly, slotStatus: slot.status });
       selector.disabled = selection.disabled;
       selector.title = selection.title;
     }
@@ -5149,36 +5166,29 @@ document.querySelectorAll(".suite-artboard").forEach((artboard) => {
   selector.textContent = "✓";
   artboard.append(selector);
 
+  bindSuiteRevisionSelector({
+    artboard,
+    selector,
+    selectedImages: selectedSuiteImages,
+    onChange: ({ selectedImages, selectedArtboard }) => {
+      selectedSuiteImage = selectedArtboard;
+      document.querySelector(suiteUi.selectedCount).textContent = String(selectedImages.size);
+      document.querySelector(suiteUi.revisionPrompt).disabled = selectedImages.size === 0;
+      document.querySelector(suiteUi.applyRevision).disabled = selectedImages.size === 0;
+      document.querySelector(suiteUi.feedback).classList.remove("show");
+    }
+  });
+
   artboard.addEventListener("click", (event) => {
     if (!suiteGenerated) return;
-    if (!event.target.closest(".slot-select")) {
-      const promptWorkspace = document.querySelector("#promptOptimizationView");
-      if (promptWorkspace?.dataset.temuStage === "prompts" && artboard.dataset.slotInstanceId) {
-        window.TemuPromptOptimization?.focusPromptItem?.(artboard.dataset.slotInstanceId);
-        return;
-      }
-      const url = artboard.dataset.imageUrl;
-      if (url) showImageLightbox(url, suiteArtboardTitle(artboard));
+    if (event.target.closest(".slot-select")) return;
+    const promptWorkspace = document.querySelector("#promptOptimizationView");
+    if (promptWorkspace?.dataset.temuStage === "prompts" && artboard.dataset.slotInstanceId) {
+      window.TemuPromptOptimization?.focusPromptItem?.(artboard.dataset.slotInstanceId);
       return;
     }
-    event.preventDefault();
-    if (selectedSuiteImages.has(artboard)) {
-      selectedSuiteImages.delete(artboard);
-      artboard.classList.remove("selected");
-      selector.setAttribute("aria-pressed", "false");
-    } else {
-      selectedSuiteImages.add(artboard);
-      artboard.classList.add("selected");
-      selectedSuiteImage = artboard;
-      selector.setAttribute("aria-pressed", "true");
-    }
-    selectedSuiteImage = [...selectedSuiteImages].at(-1) || null;
-
-    document.querySelector(suiteUi.selectedCount).textContent = String(selectedSuiteImages.size);
-    document.querySelector(suiteUi.revisionPrompt).disabled = selectedSuiteImages.size === 0;
-    document.querySelector(suiteUi.applyRevision).disabled = selectedSuiteImages.size === 0;
-    document.querySelector(suiteUi.feedback).classList.remove("show");
-
+    const url = artboard.dataset.imageUrl;
+    if (url) showImageLightbox(url, suiteArtboardTitle(artboard));
   });
 });
 
