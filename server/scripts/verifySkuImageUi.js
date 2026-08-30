@@ -233,7 +233,7 @@ function verifyProgressCopy() {
     }),
     {
       label: "结果 1",
-      status: "生成超过 6 分钟，请重试",
+      status: "连接 APIMart 超时，请重试",
       taskId: "",
       tone: "failed"
     }
@@ -243,6 +243,7 @@ function verifyProgressCopy() {
       index: 2,
       status: "failed",
       failureCategory: "timeout",
+      providerStatus: "timeout",
       upstreamTaskId: "task_timeout_accepted",
       errorMessage: "包含 secret-after-acceptance 的查询超时"
     }),
@@ -1213,10 +1214,12 @@ async function verifyTerminalTimeoutHeadlinesUseSafeSlotCopy() {
   const cases = [{
     name: "unaccepted timeout",
     upstreamTaskId: "",
-    expected: "生成超过 6 分钟，请重试"
+    providerStatus: null,
+    expected: "连接 APIMart 超时，请重试"
   }, {
     name: "accepted timeout",
     upstreamTaskId: "task_timeout_accepted",
+    providerStatus: "timeout",
     expected: "生成超过 6 分钟，请重试"
   }];
 
@@ -1235,6 +1238,7 @@ async function verifyTerminalTimeoutHeadlinesUseSafeSlotCopy() {
           index,
           status: "failed",
           failureCategory: "timeout",
+          providerStatus: scenario.providerStatus,
           upstreamTaskId: scenario.upstreamTaskId,
           errorMessage: rawError,
           lastErrorMessage: oldRawError,

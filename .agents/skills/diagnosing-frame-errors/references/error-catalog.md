@@ -289,6 +289,20 @@ Search by the visible message first, then by module, workflow, status code, or s
 - Confirmed: `2026-08-25`
 - Supersedes: None
 
+## `VALIDATION_ERROR · props.name` 被 Creative IR 或 Prompt 编译阶段要求中文
+
+- Module: `server/agents/creativeIrValidator.js`, `server/agents/openaiCompatibleTemuPromptAgent.js`, `server/services/promptCompiler.js`, `server/scripts/verifyPromptAgentProvider.js`, `server/scripts/verifyPromptCompiler.js`
+- Trigger: 分析后生成套图 Prompt 时，Qwen 返回结构正确的 Creative IR，但 `objective`、`creativeDirection`、`artDirection.graphicMotifs[]` 或 `props[].name` 使用英文、英文夹杂或未达到硬编码汉字数量；即使 Creative IR 校验通过，编译器仍可能再次处理自由文本 `props.name`。
+- Error signature: Creative planning 返回 `must include readable Simplified Chinese`、`issueType=language`；或 Prompt 编译返回 `Missing Chinese review label for props.name`、`issueType=missing_localization`。
+- Misleading wrapper: 字段可能包含可读中文，或本来就是允许的英文自由文本，但错误看起来像模型结构无效；第一层语言门槛移除后，第二层编译器门槛仍可能在同一次 Prompt Execution 中失败。
+- Root cause: Creative IR 结构校验器曾同时承担语言政策并触发语言修复；Prompt 编译器又把模型自由文本 `props.name` 当成受控枚举送入 `reviewLabel()`，并对最终 Prompt 执行总中文断言，导致相同语言政策跨两层重复存在。
+- Fix: 模型生成的 Creative IR 文本只做非空、长度和结构校验并原样保留；编译器直接渲染 `props.name`，移除最终 Prompt 的中文断言。`props.type`、`props.position` 等受控枚举，以及商品事实、Claim、素材引用和商业文案安全边界继续严格校验。
+- Regression test: `server/scripts/verifyPromptAgentProvider.js` 使用全英文 Creative IR 文本，要求原样保留且只调用一次模型；`server/scripts/verifyPromptCompiler.js` 使用未注册的 `outdoor natural ground`，修复前稳定抛出 `Missing Chinese review label for props.name`，修复后原样进入 Prompt，同时受控枚举仍本地化。
+- Verification: `npm.cmd run verify:prompt-compiler`; `npm.cmd run verify:prompt-identity-planning`; `npm.cmd run verify:prompt-pipeline`; `npm.cmd run encoding:check`; `git diff --check`
+- Evidence: 用户提供的两次生产失败及 Execution `prompt_execution_1788100922915_6c672dd80aa8`、Stage `prompt_stage_1788100922915_236230bba18d`；工作树 RED/GREEN 证据，日期 `2026-08-30`；未调用付费 Provider。
+- Confirmed: `2026-08-30`
+- Supersedes: `VALIDATION_ERROR: usage_scene.props[0].name is not allowed during suite Prompt generation` 的 Simplified Chinese 语言门槛
+
 ## `VALIDATION_ERROR: Creative IR references assets with unknown or incorrect roles` after a model-corrupted asset ID
 
 - Module: `server/agents/openaiCompatibleTemuPromptAgent.js`, `server/agents/creativeIrValidator.js`, `server/scripts/verifyPromptAgentProvider.js`
@@ -708,6 +722,20 @@ Search by the visible message first, then by module, workflow, status code, or s
 - Evidence: Observed working-tree RED/GREEN evidence on `2026-08-27`.
 - Confirmed: `2026-08-27`
 - Supersedes: `生成超过 3 分钟，请重试`
+
+## `生成超过 6 分钟，请重试` 在实际 19.8 秒的 APIMart 连接失败后出现
+
+- Module: `generationLifecycle.js`, `server/providers/providerTransport.js`, `server/services/generationDeadline.js`, `server/scripts/verifyGenerationUi.js`, `server/scripts/verifySkuImageUi.js`
+- Trigger: APIMart 图片请求在取得上游任务 ID 之前发生短时连接超时，生成槽被记录为 `failureCategory=timeout`，但没有 `providerStatus=timeout`。
+- Error signature: 槽位从 `startedAt` 到 `completedAt` 仅 19.8 秒，持久化错误为“连接 APIMart 超时，请检查代理或网络后重试”，页面却显示“生成超过 6 分钟，请重试”；人工重试后可正常接单并成功。
+- Misleading wrapper: `timeout` 同时表示传输层连接超时和生成期限到期，前端未检查 Provider 状态便把两者统一渲染为六分钟超时。
+- Root cause: `slotStatusCopy()` 对所有 `failureCategory=timeout` 无条件返回六分钟文案，覆盖了后端已经保存的短时 APIMart 连接失败语义。
+- Fix: 只有带有期限终态 `providerStatus=timeout` 的槽显示“生成超过 6 分钟”；未接单的传输层 `timeout` 使用固定且脱敏的“连接 APIMart 超时，请重试”，不渲染原始上游错误。
+- Regression test: `server/scripts/verifyGenerationUi.js` 和 `server/scripts/verifySkuImageUi.js` 分别覆盖未接单短时连接超时与期限终态；连接超时断言修复前得到六分钟文案并失败，修复后两类文案分别通过。
+- Verification: `npm.cmd run verify:generation-ui`; `npm.cmd run verify:sku-image-ui`; `npm.cmd run verify:apimart-failure-recovery`; `npm.cmd run encoding:check`; `git diff --check`
+- Evidence: 生产 Job `job_1788097504691_77e255611334` 的脱敏槽元数据与工作树 RED/GREEN 证据，日期 `2026-08-30`；未调用付费 Provider。
+- Confirmed: `2026-08-30`
+- Supersedes: `线上仍显示 生成超过 3 分钟，请重试，且 APIMart 默认请求先于新 deadline 终止` 中“所有 timeout 统一显示六分钟”的部分
 
 ## `verify:postgres` requires retired SQLite migration artifacts
 

@@ -244,7 +244,11 @@ expect(
   "Content-policy failures should use stable localized copy"
 );
 expect(
-  lifecycle.slotStatusCopy({ status: "failed", failureCategory: "timeout", upstreamTaskId: "task_timeout" }) === "生成超过 6 分钟，请重试",
+  lifecycle.slotStatusCopy({ status: "failed", failureCategory: "timeout", errorMessage: "连接 APIMart 超时，请检查代理或网络后重试。" }) === "连接 APIMart 超时，请重试",
+  "Short APIMart connection timeouts should not claim that generation exceeded six minutes"
+);
+expect(
+  lifecycle.slotStatusCopy({ status: "failed", failureCategory: "timeout", providerStatus: "timeout", upstreamTaskId: "task_timeout" }) === "生成超过 6 分钟，请重试",
   "Generation timeouts should use the exact six-minute retry copy"
 );
 expect(lifecycle.slotStatusCopy({ status: "cancelled" }) === "已暂停", "Cancelled slots should show paused copy");

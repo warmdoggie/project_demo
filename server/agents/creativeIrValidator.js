@@ -1,6 +1,5 @@
 const { createHttpError } = require("../utils/errors");
 const { getSlotSkill } = require("../services/temuSlotSkills");
-const { assertArtistFacingChinese, buildAuthorizedOriginals, canonicalizeAllowedOriginalFragments, localizeRegisteredReviewTokens } = require("../services/promptReviewLocalization");
 const { findCommercialCopySemantics } = require("../services/commercialCopySemantics");
 const { reusesVisualIdentityText } = require("../services/visualIdentityCopyAuthorization");
 
@@ -14,7 +13,6 @@ const ENUMS = Object.freeze({
   backgroundType: ["studio_gradient", "studio_solid", "lifestyle", "contextual", "split", "infographic", "transparent", "white", "texture"],
   alignment: ["left", "center", "right"]
 });
-const REGISTERED_PROP_NAMES = Object.freeze(["soft acrylic pedestal", "acrylic pedestal", "mirror pedestal", "stone surface", "fabric surface"]);
 const TOKEN_ENUMS = Object.freeze({
   depthLayer: ["foreground_product", "foreground_prop", "midground_product", "midground_prop", "background_graphics", "background_environment"],
   keyLight: ["softbox_left", "softbox_right", "soft_top", "window_left", "window_right", "frontal_soft"],
@@ -82,12 +80,7 @@ function enumValue(value, allowed, field) {
 }
 
 function propName(value, field) {
-  const normalized = text(value, field, 120);
-  return assertArtistFacingChinese(
-    localizeRegisteredReviewTokens(normalized, REGISTERED_PROP_NAMES),
-    field,
-    { minHanCharacters: 2 }
-  );
+  return text(value, field, 120);
 }
 
 function number(value, field, min, max, integer = false) {
@@ -238,33 +231,6 @@ function normalizeCreativeIrFactReferences(items, factRegistry) {
   });
 }
 
-function creativeLanguageContext(factRegistry, context = {}, slotInstanceId, approvedCopyId) {
-  const exactFacts = (factRegistry?.facts || []).filter((fact) => fact.lockLevel === "exact");
-  const types = new Set(exactFacts.map((fact) => fact.type));
-  const visualIdentityTypes = new Set(["logo", "brand_name", "product_name", "package_identity_text", "capacity_text", "size_text"]);
-  const visualIdentityOriginals = (context.productVisualIr?.identityAnchors || [])
-    .filter((anchor) => visualIdentityTypes.has(String(anchor?.type || "").trim().toLowerCase())
-      && Number(anchor?.confidence) >= 0.8)
-    .map((anchor) => anchor.value);
-  return {
-    allowedOriginals: buildAuthorizedOriginals({
-      factOriginals: exactFacts.map((fact) => fact.value),
-      approvedCopyOriginals: approvedCopyId ? context.approvedCopy?.[approvedCopyId] : null,
-      visualOriginals: visualIdentityOriginals
-    }),
-    originalSources: context.originalSourcesBySlot?.[slotInstanceId] || [],
-    canonicalOriginals: buildAuthorizedOriginals({
-      factOriginals: exactFacts.map((fact) => fact.value),
-      visualOriginals: visualIdentityOriginals
-    }),
-    allowedIdentifiers: [
-      ...([...types].some((type) => type === "brand" || type === "package_text") ? ["Logo"] : []),
-      ...([...types].some((type) => type === "registered_sku" || type.startsWith("sku_")) ? ["SKU"] : []),
-      ...(context.platform === "TEMU" ? ["TEMU"] : [])
-    ]
-  };
-}
-
 function validateCreativeItem(item, slot, factRegistry, context = {}) {
   object(item, "item");
   const slotType = String(slot.slotType || slot.id || "");
@@ -299,23 +265,8 @@ function validateCreativeItem(item, slot, factRegistry, context = {}) {
   exactKeys(referenceControl, ["productIdentityAssetIds", "styleAssetIds"], `${slot.id}.referenceControl`);
   exactKeys(copy, ["approvedCopyId", "zone", "alignment", "factRefs", "claimRefs"], `${slot.id}.copy`);
 
-  const languageContext = creativeLanguageContext(factRegistry, context, slotInstanceId, copy.approvedCopyId);
-  const artistFacingEnumTokens = [
-    ...Object.values(CREATIVE_IR_ENUMS).flat(),
-    ...skill.compositionRules.allowedLayoutTypes,
-    ...skill.compositionRules.allowedProductAnchors,
-    ...skill.copyRules.safeZones,
-    ...skill.propRules.allowedTypes
-  ];
-  const canonicalContext = { ...languageContext, allowedOriginals: languageContext.canonicalOriginals };
-  const objective = canonicalizeAllowedOriginalFragments(localizeRegisteredReviewTokens(
-    text(item.objective, `${slot.id}.objective`), artistFacingEnumTokens
-  ), canonicalContext);
-  const creativeDirection = canonicalizeAllowedOriginalFragments(localizeRegisteredReviewTokens(
-    text(item.creativeDirection, `${slot.id}.creativeDirection`), artistFacingEnumTokens
-  ), canonicalContext);
-  assertArtistFacingChinese(objective, `${slotInstanceId}.objective`);
-  assertArtistFacingChinese(creativeDirection, `${slotInstanceId}.creativeDirection`);
+  const objective = text(item.objective, `${slot.id}.objective`);
+  const creativeDirection = text(item.creativeDirection, `${slot.id}.creativeDirection`);
   const strategyId = text(item.strategyId, `${slot.id}.strategyId`, 200);
   const expectedStrategy = context.strategies?.[slotInstanceId] || context.strategies?.[slotType] || context.strategy;
   if (expectedStrategy?.strategyId && strategyId !== expectedStrategy.strategyId) {
@@ -349,16 +300,7 @@ function validateCreativeItem(item, slot, factRegistry, context = {}) {
   }
   enumValue(artDirection.visualDensity, ["low", "medium", "high"], `${slot.id}.artDirection.visualDensity`);
   enumValue(artDirection.styleStrength, ["low", "medium", "high"], `${slot.id}.artDirection.styleStrength`);
-  const graphicMotifs = stringList(artDirection.graphicMotifs, `${slot.id}.artDirection.graphicMotifs`, { max: 12 })
-    .map((motif) => canonicalizeAllowedOriginalFragments(
-      localizeRegisteredReviewTokens(motif, artistFacingEnumTokens), canonicalContext
-    ));
-  graphicMotifs.forEach((motif, index) => assertArtistFacingChinese(
-    motif,
-    `${slotInstanceId}.artDirection.graphicMotifs[${index}]`,
-    { minHanCharacters: 2 }
-  ));
-
+  const graphicMotifs = stringList(artDirection.graphicMotifs, `${slot.id}.artDirection.graphicMotifs`, { max: 12 });
   const productIdentityAssetIds = stringList(referenceControl.productIdentityAssetIds, `${slot.id}.referenceControl.productIdentityAssetIds`, { min: 1, max: 12 });
   const styleAssetIds = stringList(referenceControl.styleAssetIds, `${slot.id}.referenceControl.styleAssetIds`, { max: 12 });
   const assetRoles = Object.fromEntries((context.assetManifest || []).map((asset) => [asset.assetId || asset.id, asset.role]));

@@ -319,39 +319,6 @@ function applyEnumValueRepair(baselineItems, repairedItems, issues) {
   return result;
 }
 
-function applyLanguageFieldRepair(baselineItems, repairedItems, issues) {
-  if (!Array.isArray(baselineItems) || !Array.isArray(repairedItems) || baselineItems.length !== repairedItems.length) {
-    return baselineItems;
-  }
-  const allowedPath = (path) => (
-    path.length === 1 && ["objective", "creativeDirection"].includes(path[0])
-  ) || (
-    path.length === 3 && path[0] === "artDirection" && path[1] === "graphicMotifs" && typeof path[2] === "number"
-  ) || (
-    path.length === 3 && path[0] === "props" && typeof path[1] === "number" && path[2] === "name"
-  );
-  let result = baselineItems;
-  for (const issue of issues || []) {
-    if (issue?.issueType !== "language") return baselineItems;
-    const candidates = baselineItems.map((item, index) => {
-      const slotIdentity = String(item?.slotInstanceId || item?.slotType || item?.slotId || "");
-      const prefix = `${slotIdentity}.`;
-      if (!slotIdentity || !String(issue?.field || "").startsWith(prefix)) return null;
-      const parsedPath = enumFieldPath(`slot.${String(issue.field).slice(prefix.length)}`);
-      return parsedPath && allowedPath(parsedPath.path) ? { item, index, path: parsedPath.path } : null;
-    }).filter(Boolean);
-    if (candidates.length !== 1) return baselineItems;
-    const { index, path } = candidates[0];
-    const baselineValue = nestedValue(baselineItems[index], path);
-    const replacement = nestedValue(repairedItems[index], path);
-    if (typeof baselineValue !== "string" || typeof replacement !== "string" || replacement === baselineValue) return baselineItems;
-    const replacedItem = replaceNestedValue(result[index], path, replacement);
-    if (!replacedItem) return baselineItems;
-    result = result.map((item, itemIndex) => itemIndex === index ? replacedItem : item);
-  }
-  return result;
-}
-
 function plannerInput(input, factRegistry) {
   const allowedClaims = (input.claimRegistry || [])
     .filter((claim) => ["verified", "approved"].includes(claim.status));
@@ -583,9 +550,7 @@ async function planSlotsWithConfig(input, config = {}) {
     "Style references must not contribute product identity.",
     "Return strict JSON only, with exactly one Creative IR item per selected slot and in the requested order.",
     "Each objective and creativeDirection must be at most 500 characters.",
-    "Write objective, creativeDirection, and every graphicMotifs entry in Simplified Chinese for artist review.",
-    "Convert manual visualStyle and user_text Style IR intent into Simplified Chinese creativeDirection for each requested slot; never copy raw English style prose into artist-facing fields.",
-    "Keep enum tokens exact only in structured enum fields. Translate any copied enum token in objective, creativeDirection, or graphicMotifs into Simplified Chinese; keep IDs, brand names, SKU values, color numbers, and package text exactly as supplied.",
+    "Artist-facing text may use Chinese, English, or a mixture; keep IDs, brand names, SKU values, color numbers, and package text exactly as supplied.",
     "Never place renderable advertising copy, headline, callout, slogan, visible wording, or wordmark instructions in objective, creativeDirection, graphicMotifs, or props. Authorized advertising copy may be selected only through copy.approvedCopyId and copy.claimRefs.",
     "Use only the supplied facts and each slot skill allowlists. Never invent claims, SKUs, copy, packaging text, dimensions, or accessories.",
     "Do not return copy.factRefs; the server binds fact references from the trusted Fact Registry after planning.",
@@ -705,9 +670,6 @@ async function planSlotsWithConfig(input, config = {}) {
   let enumRepairBaseline;
   let enumRepairIssues;
   let enumRepairActive = false;
-  let languageRepairBaseline;
-  let languageRepairIssues;
-  let languageRepairActive = false;
   try {
     contracted = await runPromptContract({
       contractName,
@@ -729,8 +691,6 @@ async function planSlotsWithConfig(input, config = {}) {
           ? applyClaimReferenceRepair(claimRepairBaseline, latestNormalizedItems, contract.allowedClaimIds)
           : enumRepairActive
             ? applyEnumValueRepair(enumRepairBaseline, latestNormalizedItems, enumRepairIssues)
-            : languageRepairActive
-              ? applyLanguageFieldRepair(languageRepairBaseline, latestNormalizedItems, languageRepairIssues)
             : latestNormalizedItems;
         const validated = validateCreativeIr(candidateItems, input.slots, factRegistry, {
           approvedCopy: input.approvedCopy || {},
@@ -757,16 +717,8 @@ async function planSlotsWithConfig(input, config = {}) {
           enumRepairActive = true;
         }
         const lengthRepair = issues.some((issue) => issue.issueType === "max_length");
-        const languageRepair = issues.some((issue) => issue.issueType === "language");
-        if (languageRepair) {
-          languageRepairBaseline = latestNormalizedItems;
-          languageRepairIssues = issues.filter((issue) => issue.issueType === "language");
-          languageRepairActive = true;
-        }
         const repairPolicy = claimReferenceRepair
           ? "Repair claim references: change only invalid claimRefs, use only exact IDs from allowedClaimIds, and preserve every other Creative IR field."
-          : languageRepair
-          ? "Rewrite only the listed artist-facing fields in Simplified Chinese. Translate copied enum tokens there, while preserving structured enum fields, product facts, approved copy references and userDirection."
           : semanticRepair
           ? "Repair the listed semantic creative conflict by changing only composition, camera or background fields. Keep product facts, approved copy references and userDirection unchanged."
           : enumRepair

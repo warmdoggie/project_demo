@@ -175,10 +175,13 @@ async function main() {
   expect(getPromptPipeline("legacy_v5").version === "legacy_v5", "The legacy compiler is registered as legacy_v5");
   const legacyFixture = fixture();
   const legacyPackage = compilePromptItem(legacyFixture);
-  expect(legacyPackage.renderedPromptText === legacyPromptV5Snapshot.renderedPromptText, "Legacy v5 prompt text remains byte-for-byte unchanged");
+  const expectedLegacyPackage = structuredClone(legacyPromptV5Snapshot);
+  expectedLegacyPackage.renderedPromptText = expectedLegacyPackage.renderedPromptText.replace("柔和亚克力展台", "soft acrylic pedestal");
+  expect(legacyPackage.renderedPromptText === expectedLegacyPackage.renderedPromptText,
+    "Legacy v5 prompt text changes only by preserving the model-provided prop name");
   expect(
-    Buffer.compare(Buffer.from(JSON.stringify(legacyPackage)), Buffer.from(JSON.stringify(legacyPromptV5Snapshot))) === 0,
-    "Legacy v5 execution package remains byte-for-byte unchanged"
+    Buffer.compare(Buffer.from(JSON.stringify(legacyPackage)), Buffer.from(JSON.stringify(expectedLegacyPackage))) === 0,
+    "Legacy v5 execution package changes only by preserving the model-provided prop name"
   );
 
   const identityFixture = identityCompilerFixture();
@@ -875,7 +878,9 @@ async function main() {
   expect(first.renderedPromptText.includes("亚克力展台"), "Contact surface is localized");
   expect(first.renderedPromptText.includes("柔光箱左侧主光"), "Key light is localized");
   expect(first.renderedPromptText.includes("单件展示"), "Product grouping is localized");
-  expect(!first.renderedPromptText.includes("acrylic pedestal"), "Controlled English tokens do not leak into the review Prompt");
+  expect(first.renderedPromptText.includes("soft acrylic pedestal"), "Model-provided prop names remain unchanged in the review Prompt");
+  expect(!first.renderedPromptText.includes("softbox_left") && !first.renderedPromptText.includes("single_focus"),
+    "Controlled enum tokens remain localized in the review Prompt");
   expect(!first.renderedPromptText.includes(first.englishAdCopy), "English ad copy stays outside the Chinese Prompt body");
   expect(first.englishAdCopyChineseMeaning === "发现产品细节", "Default English copy keeps review content without an embedded UI label");
   const originalFact = compilePromptItem({
@@ -906,6 +911,15 @@ async function main() {
   expect(fieldQualified.renderedPromptText.includes("材质纹理质感"), "Background texture label is field-qualified");
   expect(fieldQualified.renderedPromptText.includes("补光 无补光"), "Fill-light none label is field-qualified");
   expect(fieldQualified.renderedPromptText.includes("单件展示，无遮挡"), "Occlusion none label is field-qualified");
+  const unrestrictedPropName = compilePromptItem({
+    ...base,
+    creativeIr: {
+      ...creativeIr(),
+      props: [{ type: "contextual", name: "outdoor natural ground", position: "bottom_center" }]
+    }
+  });
+  expect(unrestrictedPropName.renderedPromptText.includes("outdoor natural ground"),
+    "Compiler preserves model-provided prop names without requiring a registered Chinese review label");
   const lifestyleBackground = compilePromptItem({ ...base, creativeIr: { ...creativeIr(), background: { ...creativeIr().background, type: "lifestyle" } } });
   expect(lifestyleBackground.renderedPromptText.includes("背景采用生活方式场景"), "Background lifestyle label is field-qualified");
   expect(!first.renderedPromptText.includes("Natural-looking shine"), "Unapproved claims must not be injected as advertising copy");

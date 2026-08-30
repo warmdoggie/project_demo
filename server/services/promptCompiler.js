@@ -3,7 +3,7 @@ const { buildAssetManifest, createExecutionPackage } = require("./promptExecutio
 const { adaptPromptSections } = require("./promptProviderAdapter");
 const { COMMON_PRODUCT_IDENTITY_LOCKS, NEGATIVE_TEXT_BY_CODE } = require("./productRetouchPolicy");
 const { renderVisualConstraintSections } = require("../visualOntology/promptConstraintAdapter");
-const { assertChineseReviewPrompt, defaultCopyMeaning, isGeneratedChinese, reviewLabel } = require("./promptReviewLocalization");
+const { defaultCopyMeaning, isGeneratedChinese, reviewLabel } = require("./promptReviewLocalization");
 
 const PRODUCT_IDENTITY_LOCK_TEXT_BY_CODE = Object.freeze({
   shape: "产品形状",
@@ -111,7 +111,7 @@ function atmosphereLines(creativeIr, constraints, registry, slotInstanceId) {
     `灯光使用柔和商业摄影逻辑：主光 ${cn(creativeIr.lighting.keyLight, "lighting.keyLight")}，补光 ${cn(creativeIr.lighting.fillLight, "lighting.fillLight")}，${cn(creativeIr.lighting.contrast, "lighting.contrast")}对比度，阴影${cn(creativeIr.lighting.shadowStyle, "lighting.shadowStyle")}`,
     `背景采用${cn(creativeIr.background.type, "background.type")}，配色使用${creativeIr.background.palette.map((value) => cn(value, "background.palette")).join("、")}，整体保持${cn(creativeIr.background.texture, "background.texture")}质感${creativeIr.background.environment ? `，场景为${cn(creativeIr.background.environment, "background.environment")}` : ""}`,
     `艺术指导保持${cn(creativeIr.artDirection.visualDensity, "artDirection.visualDensity")}视觉密度和${cn(creativeIr.artDirection.styleStrength, "artDirection.styleStrength")}风格强度，图形元素为 ${(creativeIr.artDirection.graphicMotifs || []).join("、") || "无"}`,
-    ...(creativeIr.props || []).map((prop) => `辅助道具：${cn(prop.type, "props.type")}／${cn(prop.name, "props.name")}／${cn(prop.position, "props.position")}`)
+    ...(creativeIr.props || []).map((prop) => `辅助道具：${cn(prop.type, "props.type")}／${prop.name}／${cn(prop.position, "props.position")}`)
   ];
 }
 
@@ -272,7 +272,6 @@ function compilePromptItem(input = {}) {
     throw createHttpError(400, "VALIDATION_ERROR", "Approved copy is missing a verified Chinese meaning", { copyId: creativeIr?.copy?.approvedCopyId });
   }
   const renderedPromptText = adaptPromptSections(constraints.generationProvider, sections);
-  assertChineseReviewPrompt(renderedPromptText, { slotInstanceId: input.slotInstanceId });
   return createExecutionPackage({
     slotInstanceId: input.slotInstanceId,
     slotIndex: input.slotIndex,

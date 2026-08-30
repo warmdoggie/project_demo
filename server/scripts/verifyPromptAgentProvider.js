@@ -7,7 +7,7 @@ const { classifyPromptProviderFailure, planSlots, planSlotsWithConfig, selectPro
 const { normalizeCreativeIrFactReferences, validateCreativeIr, validateIdentityCreativeItem } = require("../agents/creativeIrValidator");
 const mockTemuPromptAgent = require("../agents/mockTemuPromptAgent");
 const { buildFactRegistry } = require("../services/promptFactRegistry");
-const { assertChineseReviewPrompt, buildCreativeOriginalSources, canonicalizeAllowedOriginalFragments, isGeneratedChinese, originalSourceValues, sourceAuthorizedFragments } = require("../services/promptReviewLocalization");
+const { buildCreativeOriginalSources, canonicalizeAllowedOriginalFragments, isGeneratedChinese, originalSourceValues, sourceAuthorizedFragments } = require("../services/promptReviewLocalization");
 const { ROLE_SPECS, getPromptRoleConfig, getPromptRoleReadiness } = require("../config/promptModelRoles");
 const { planCreativeConceptsWithConfig } = require("../agents/identityCreativePlanner");
 const { planSlotsWithConfig: planIdentityLayoutsWithConfig } = require("../agents/identityCreativeLayoutPlanner");
@@ -540,13 +540,19 @@ async function main() {
       lensStyle: "commercial_product",
       depthOfField: "medium"
     },
-    props: [{ type: "contextual", name: "修眉工具", position: "foreground_left" }]
+    objective: "Show the product in a clean outdoor setting",
+    creativeDirection: "Use natural light with a calm premium mood",
+    artDirection: { visualDensity: "low", styleStrength: "medium", graphicMotifs: ["soft botanical accents"] },
+    props: [{ type: "contextual", name: "outdoor natural ground", position: "foreground_left" }]
   });
   const contextualPropResult = validateCreativeIr(
     [contextualPropCreative], contextualPropInput.slots, contextualPropInput.factRegistry, {}
   );
-  expect(contextualPropResult[0].props[0].name === "修眉工具",
-    "Usage-scene Creative IR accepts a bounded Simplified Chinese contextual prop name");
+  assert.equal(contextualPropResult[0].objective, "Show the product in a clean outdoor setting");
+  assert.equal(contextualPropResult[0].creativeDirection, "Use natural light with a calm premium mood");
+  assert.equal(contextualPropResult[0].artDirection.graphicMotifs[0], "soft botanical accents");
+  assert.equal(contextualPropResult[0].props[0].name, "outdoor natural ground",
+    "Creative IR preserves model-provided artist-facing text without imposing a Chinese-language gate");
   const originalInput = exactOriginalInput();
   const originalAwareCreative = creativeItem({
     objective: "突出 FRAME 产品",
@@ -658,8 +664,8 @@ async function main() {
     approvedCopyInput.factRegistry,
     { platform: approvedCopyInput.platform }
   );
-  assert.equal(localizedProp[0].props[0].name, "柔和亚克力展台",
-    "Controlled English prop tokens are localized instead of bypassing artist-facing language validation");
+  assert.equal(localizedProp[0].props[0].name, "soft acrylic pedestal",
+    "Creative IR preserves the model-provided prop name without language localization");
   const injectedPlaceholder = "\uE0000\uE001";
   assert.equal(
     canonicalizeAllowedOriginalFragments(`突出 ${injectedPlaceholder} 产品`, { allowedOriginals: ["Velvet Lip Gloss"] }),
@@ -711,15 +717,11 @@ async function main() {
       return response({ model: "qwen-resolved", choices: [{ message: { content: JSON.stringify({ items: [composedOriginalCreative] }) }, finish_reason: "stop" }] });
     }
   });
-  expect(composedOriginalCalls === 1, "Exact product-name restoration is deterministic and does not spend a Provider repair call");
-  expect(composedOriginal.items[0].objective.includes("FRAME Velvet Lip Gloss - Pre-merge Preview (Coral)"),
-    "Creative IR restores a shortened English product name to its exact registered original");
-  expect(composedOriginal.items[0].creativeDirection.includes("FRAME Velvet Lip Gloss - Pre-merge Preview (Coral)"),
-    "Every generated artist-facing sentence receives the same exact product-name restoration");
-  assertChineseReviewPrompt(`${composedOriginal.items[0].objective}\n${composedOriginal.items[0].creativeDirection}`, {
-    allowedOriginals: ["FRAME", "Velvet Lip Gloss - Pre-merge Preview", "Coral"],
-    slotInstanceId: "suite_slot_01"
-  });
+  expect(composedOriginalCalls === 1, "Model-provided Creative IR text does not spend a language-repair call");
+  expect(composedOriginal.items[0].objective === composedOriginalCreative.objective,
+    "Creative IR preserves the model-provided objective without product-name rewriting");
+  expect(composedOriginal.items[0].creativeDirection === composedOriginalCreative.creativeDirection,
+    "Creative IR preserves the model-provided creativeDirection without product-name rewriting");
   const localizedEnumCreative = creativeItem({
     objective: "突出 paired_comparison 构图关系",
     creativeDirection: "采用 paired_comparison 构图，产品均匀分布",
@@ -728,13 +730,12 @@ async function main() {
   const localizedEnumResult = validateCreativeIr(
     [localizedEnumCreative], originalInput.slots, originalInput.factRegistry, { platform: originalInput.platform }
   );
-  expect(localizedEnumResult[0].objective.includes("成对对比") && !localizedEnumResult[0].objective.includes("paired_comparison"),
-    "Registered enum tokens copied into artist-facing objectives are localized before validation");
-  expect(localizedEnumResult[0].creativeDirection.includes("成对对比") && !localizedEnumResult[0].creativeDirection.includes("paired_comparison"),
-    "Registered enum tokens copied into creativeDirection are localized before validation");
-  expect(localizedEnumResult[0].artDirection.graphicMotifs[0].includes("成对对比")
-    && !localizedEnumResult[0].artDirection.graphicMotifs[0].includes("paired_comparison"),
-  "Registered enum tokens copied into graphicMotifs are localized before validation");
+  expect(localizedEnumResult[0].objective === localizedEnumCreative.objective,
+    "Creative IR preserves model-provided enum words inside objective text");
+  expect(localizedEnumResult[0].creativeDirection === localizedEnumCreative.creativeDirection,
+    "Creative IR preserves model-provided enum words inside creativeDirection text");
+  expect(localizedEnumResult[0].artDirection.graphicMotifs[0] === localizedEnumCreative.artDirection.graphicMotifs[0],
+    "Creative IR preserves model-provided enum words inside graphicMotifs text");
   const visualIdentityOriginalInput = input();
   visualIdentityOriginalInput.productVisualIr = {
     productCount: 1,
@@ -991,125 +992,30 @@ async function main() {
 
   const englishCreative = creativeItem({
     objective: "Premium hero image",
-    creativeDirection: "Place the product on a soft acrylic pedestal"
+    creativeDirection: "Place the product on a soft acrylic pedestal",
+    artDirection: { visualDensity: "low", styleStrength: "medium", graphicMotifs: ["clean luxury glow"] },
+    props: [{ type: "contextual", name: "outdoor natural ground", position: "foreground_left" }]
   });
-  await expectReject(
-    () => Promise.resolve(validateCreativeIr([englishCreative], languageInput.slots, languageInput.factRegistry, {})),
-    "VALIDATION_ERROR",
-    "English artist-facing Creative IR is rejected"
+  const englishCreativeResult = validateCreativeIr(
+    [englishCreative], languageInput.slots, languageInput.factRegistry, {}
   );
-  await expectReject(() => Promise.resolve(validateCreativeIr([
-    creativeItem({ objective: "中文图 premium" })
-  ], languageInput.slots, languageInput.factRegistry, {})), "VALIDATION_ERROR",
-  "Objective rejects three Chinese characters as insufficient artist guidance");
-  const fourCharacterObjective = validateCreativeIr([
-    creativeItem({ objective: "中文构图 premium" })
-  ], languageInput.slots, languageInput.factRegistry, {});
-  assert.equal(fourCharacterObjective[0].objective, "中文构图 premium",
-    "Objective accepts four Chinese characters with an English visual term");
-  await expectReject(() => Promise.resolve(validateCreativeIr([
-    creativeItem({ creativeDirection: "中文图 premium" })
-  ], languageInput.slots, languageInput.factRegistry, {})), "VALIDATION_ERROR",
-  "Creative direction rejects three Chinese characters as insufficient artist guidance");
-  const fourCharacterDirection = validateCreativeIr([
-    creativeItem({ creativeDirection: "中文构图 premium" })
-  ], languageInput.slots, languageInput.factRegistry, {});
-  assert.equal(fourCharacterDirection[0].creativeDirection, "中文构图 premium",
-    "Creative direction accepts four Chinese characters with an English visual term");
-  await expectReject(() => Promise.resolve(validateCreativeIr([
-    creativeItem({ artDirection: { visualDensity: "low", styleStrength: "medium", graphicMotifs: ["光 Clean Girl"] } })
-  ], languageInput.slots, languageInput.factRegistry, {})), "VALIDATION_ERROR",
-  "Graphic motif rejects a one-character Chinese label");
-  const twoCharacterMotif = validateCreativeIr([
-    creativeItem({ artDirection: { visualDensity: "low", styleStrength: "medium", graphicMotifs: ["柔光 Clean Girl"] } })
-  ], languageInput.slots, languageInput.factRegistry, {});
-  assert.equal(twoCharacterMotif[0].artDirection.graphicMotifs[0], "柔光 Clean Girl",
-    "Graphic motif accepts a two-character Chinese label with an English style name");
-  await expectReject(() => Promise.resolve(validateCreativeIr([
-    creativeItem({ props: [{ type: "contextual", name: "台 acrylic", position: "foreground_left" }] })
-  ], languageInput.slots, languageInput.factRegistry, {})), "VALIDATION_ERROR",
-  "Prop rejects a one-character Chinese label");
-  const twoCharacterProp = validateCreativeIr([
-    creativeItem({ props: [{ type: "contextual", name: "展台 acrylic", position: "foreground_left" }] })
-  ], languageInput.slots, languageInput.factRegistry, {});
-  assert.equal(twoCharacterProp[0].props[0].name, "展台 acrylic",
-    "Prop accepts a two-character Chinese label with an English material term");
+  assert.equal(englishCreativeResult[0].objective, "Premium hero image");
+  assert.equal(englishCreativeResult[0].creativeDirection, "Place the product on a soft acrylic pedestal");
+  assert.equal(englishCreativeResult[0].artDirection.graphicMotifs[0], "clean luxury glow");
+  assert.equal(englishCreativeResult[0].props[0].name, "outdoor natural ground",
+    "Creative IR accepts English and mixed-language artist-facing text while retaining its schema");
 
-  const languageRepairBodies = [];
-  const unrelatedCreative = {
-    ...originalAwareCreative,
-    creativeDirection: "加入 unrelated luxury"
-  };
-  const overreachingLanguageRepair = {
-    ...originalAwareCreative,
-    objective: "服务商试图改写未报错的目标字段",
-    creativeDirection: "保留 FRAME 产品并采用克制的高级视觉",
-    composition: { ...originalAwareCreative.composition, productScalePercent: 70 },
-    copy: { ...originalAwareCreative.copy, approvedCopyId: "copy_eleven" }
-  };
-  const languageRepairInput = { ...originalInput, approvedCopy: { copy_eleven: "Eleven" } };
-  const languageRepaired = await planSlotsWithConfig(languageRepairInput, {
-    baseUrl: "https://example.com/v1", apiKey: "secret", model: "qwen3.7-plus",
-    fetchImpl: async (url, options) => {
-      languageRepairBodies.push(JSON.parse(options.body));
-      const item = languageRepairBodies.length === 1
-        ? unrelatedCreative
-        : overreachingLanguageRepair;
-      return response({ model: "qwen-resolved", choices: [{ message: { content: JSON.stringify({ items: [item] }) }, finish_reason: "stop" }] });
-    }
-  });
-  expect(languageRepaired.items[0].objective === "突出 FRAME 产品", "Insufficient Chinese guidance is repaired once while verified originals remain exact");
-  expect(languageRepaired.items[0].creativeDirection === overreachingLanguageRepair.creativeDirection,
-    "Language repair applies the changed value of the listed generated field");
-  expect(languageRepaired.items[0].composition.productScalePercent === originalAwareCreative.composition.productScalePercent,
-    "Language repair discards Provider changes outside the listed generated field");
-  expect(languageRepaired.items[0].copy.approvedCopyId === null,
-    "Language repair preserves approvedCopyId provenance outside the listed generated field");
-  const languageRepairSystemInstruction = languageRepairBodies[1].messages[0].content;
-  expect(!languageRepairSystemInstruction.includes('"slotId"')
-    && !languageRepairSystemInstruction.includes('"slotType"')
-    && !languageRepairSystemInstruction.includes('"slotInstanceId"')
-    && !languageRepairSystemInstruction.includes('"slotIndex"')
-    && !languageRepairSystemInstruction.includes('"strategyId"')
-    && !languageRepairSystemInstruction.includes('"referenceControl"'),
-  "Non-claim repair instructions omit every server-owned identity and asset-reference field");
-  const languageRepairRequest = JSON.parse(languageRepairBodies[1].messages.at(-1).content);
-  expect(languageRepairRequest.issues.some((issue) => issue.issueType === "language" && issue.actual.includes("unrelated luxury")), "Repair receives a language issue for artist guidance with insufficient Chinese context");
-  expect(languageRepairRequest.plannerContext.selectedSlots[0].slotInstanceId === "suite_slot_01"
-    && languageRepairRequest.plannerContext.strategies.suite_slot_01.strategyId === "temu.hero.cosmetics.safe_commercial.apimart-gemini.v1"
-    && languageRepairRequest.plannerContext.assetManifest[0].assetId === "asset_standard",
-  "Non-claim repair retains trusted slot, strategy and asset context for creative guidance");
-
-  let repeatedLanguageCalls = 0;
-  const repeatedLanguageError = await expectReject(() => planSlotsWithConfig(originalInput, {
+  let unrestrictedLanguageCalls = 0;
+  const unrestrictedLanguageResult = await planSlotsWithConfig(originalInput, {
     baseUrl: "https://example.com/v1", apiKey: "secret", model: "qwen3.7-plus",
     fetchImpl: async () => {
-      repeatedLanguageCalls += 1;
-      return response({ model: "qwen-resolved", choices: [{ message: { content: JSON.stringify({ items: [unrelatedCreative] }) }, finish_reason: "stop" }] });
-    }
-  }), "VALIDATION_ERROR", "A second Creative IR with insufficient Chinese context remains rejected");
-  expect(repeatedLanguageCalls === 2 && repeatedLanguageError.promptAttempts.length === 2, "Insufficient Chinese guidance receives at most one repair request");
-
-  const punctuatedInstanceInput = input();
-  punctuatedInstanceInput.slots = [{
-    ...punctuatedInstanceInput.slots[0],
-    slotInstanceId: "hero.v1[primary]"
-  }];
-  let punctuatedInstanceCalls = 0;
-  const punctuatedInstanceResult = await planSlotsWithConfig(punctuatedInstanceInput, {
-    baseUrl: "https://example.com/v1", apiKey: "secret", model: "qwen3.7-plus",
-    fetchImpl: async () => {
-      punctuatedInstanceCalls += 1;
-      const item = punctuatedInstanceCalls === 1
-        ? creativeItem({ creativeDirection: "加入 unapproved flare" })
-        : creativeItem({ creativeDirection: "加入克制光泽" });
-      return response({ model: "qwen-resolved", choices: [{ message: { content: JSON.stringify({ items: [item] }) }, finish_reason: "stop" }] });
+      unrestrictedLanguageCalls += 1;
+      return response({ model: "qwen-resolved", choices: [{ message: { content: JSON.stringify({ items: [englishCreative] }) }, finish_reason: "stop" }] });
     }
   });
-  expect(punctuatedInstanceCalls === 2
-    && punctuatedInstanceResult.items[0].slotInstanceId === "hero.v1[primary]"
-    && punctuatedInstanceResult.items[0].creativeDirection === "加入克制光泽",
-  "Language repair targets the exact slot instance when its trusted ID contains punctuation");
+  expect(unrestrictedLanguageCalls === 1
+    && unrestrictedLanguageResult.items[0].creativeDirection === "Place the product on a soft acrylic pedestal",
+  "Model-provided language is accepted on the first response without a language-repair call");
 
   const globalFetchMarker = () => "global";
   const proxyFetchMarker = () => "proxy";
@@ -1160,7 +1066,7 @@ async function main() {
   expect(captured.body.messages[0].content.includes("Style references must not contribute product identity"), "Captured planner system policy must prevent style references from contributing product identity");
   expect(!captured.body.messages[0].content.includes('"factRefs"'), "Planner output contract omits server-owned fact references");
   expect(captured.body.messages[0].content.includes("creativeDirection must be at most 500 characters"), "Planner policy states the Creative IR text limit explicitly");
-  expect(captured.body.messages[0].content.includes("Convert manual visualStyle and user_text Style IR intent into Simplified Chinese creativeDirection"), "Planner policy preserves manual style intent through Chinese Creative IR instead of raw review text");
+  expect(captured.body.messages[0].content.includes("may use Chinese, English, or a mixture"), "Planner policy permits model-provided language in artist-facing Creative IR text");
   expect(captured.body.messages[0].content.includes("creative_ir.v2"), "Planner request sends the current Creative IR contract");
   expect(!captured.body.messages[0].content.includes('"slotId":"hero"'), "Planner output contract omits server-owned slot identity values");
   expect(!captured.body.messages[0].content.includes('"strategyId":"temu.hero.cosmetics.safe_commercial.apimart-gemini.v1"'), "Planner output contract omits the server-owned resolved strategy id");
