@@ -163,20 +163,28 @@ function bindServerOwnedAssetReferences(items, assetManifest) {
   ));
 }
 
-function bindServerOwnedFactReferences(items, slots, factRegistry) {
+function bindServerOwnedFactReferences(items, slots, factRegistry, claimRegistry) {
   if (!Array.isArray(items)) return items;
+  const claimsById = new Map((claimRegistry || []).map((claim) => [claim.claimId, claim]));
   return items.map((item, index) => {
     const slot = slots[index];
     if (!item || typeof item !== "object" || Array.isArray(item) || !slot || !item.copy) return item;
     const skill = getSlotSkill(slot.slotType || slot.id);
     if (!skill.copyRules.requireFactRefs) return item;
-    const factId = (factRegistry?.facts || [])
-      .find((fact) => skill.requiredFactTypes.includes(fact.type))?.factId;
+    const requiredFacts = (factRegistry?.facts || [])
+      .filter((fact) => skill.requiredFactTypes.includes(fact.type));
+    const factsByValue = new Map(requiredFacts.map((fact) => [String(fact.value).trim(), fact]));
+    const selectedFactIds = [...new Set((item.copy.claimRefs || [])
+      .map((claimId) => factsByValue.get(String(claimsById.get(claimId)?.value || "").trim())?.factId)
+      .filter(Boolean))];
+    const factRefs = selectedFactIds.length
+      ? selectedFactIds
+      : requiredFacts[0]?.factId ? [requiredFacts[0].factId] : [];
     return {
       ...item,
       copy: {
         ...item.copy,
-        factRefs: factId ? [factId] : []
+        factRefs
       }
     };
   });
@@ -704,7 +712,8 @@ async function planSlotsWithConfig(input, config = {}) {
             factRegistry
           ),
           input.slots,
-          factRegistry
+          factRegistry,
+          input.claimRegistry
         );
         const candidateItems = claimReferenceRepairActive
           ? applyClaimReferenceRepair(claimRepairBaseline, latestNormalizedItems, contract.allowedClaimIds)

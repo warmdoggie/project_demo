@@ -880,9 +880,13 @@ async function main() {
   const serverOwnedFactReferenceInput = input();
   serverOwnedFactReferenceInput.facts = {
     ...serverOwnedFactReferenceInput.facts,
-    claims: ["Long-lasting coverage"]
+    claims: ["Long-lasting coverage", "Soft-focus finish"]
   };
   serverOwnedFactReferenceInput.factRegistry = buildFactRegistry(serverOwnedFactReferenceInput.facts);
+  serverOwnedFactReferenceInput.claimRegistry = [
+    { claimId: "claim_first", value: "Long-lasting coverage", status: "verified", source: "user_verified", copyCandidates: [] },
+    { claimId: "claim_second", value: "Soft-focus finish", status: "verified", source: "user_verified", copyCandidates: [] }
+  ];
   serverOwnedFactReferenceInput.slots = [{
     id: "core_selling_point",
     slotType: "core_selling_point",
@@ -899,14 +903,15 @@ async function main() {
       const payload = JSON.parse(JSON.parse(options.body).messages.at(-1).content);
       const item = creativeItemFromPlannerPayload(payload.selectedSlots[0], payload);
       item.copy.factRefs = [];
+      item.copy.claimRefs = ["claim_second"];
       return response({
         model: "qwen-resolved",
         choices: [{ message: { content: JSON.stringify({ items: [item] }) }, finish_reason: "stop" }]
       });
     }
   });
-  assert.deepEqual(serverOwnedFactReferenceResult.items[0].copy.factRefs, ["claim_001"],
-    "Server-owned fact references bind the required selling-point fact when the model omits it");
+  assert.deepEqual(serverOwnedFactReferenceResult.items[0].copy.factRefs, ["claim_002"],
+    "Server-owned fact references follow the verified selling point selected by claimRefs");
   assert.equal(serverOwnedFactReferenceCalls, 1,
     "Server-owned fact reference binding does not spend a Provider repair call");
 
