@@ -173,7 +173,9 @@ function bindServerOwnedFactReferences(items, slots, factRegistry, claimRegistry
     const slot = slots[index];
     if (!item || typeof item !== "object" || Array.isArray(item) || !slot || !item.copy) return item;
     const skill = getSlotSkill(slot.slotType || slot.id);
-    if (!skill.copyRules.requireFactRefs) return item;
+    if (!skill.copyRules.requireFactRefs) {
+      return { ...item, copy: { ...item.copy, factRefs: [] } };
+    }
     const requiredFacts = (factRegistry?.facts || [])
       .filter((fact) => skill.requiredFactTypes.includes(fact.type));
     const factsByValue = new Map(requiredFacts.map((fact) => [String(fact.value).trim(), fact]));

@@ -1132,13 +1132,13 @@ async function main() {
     dispatcherFactory: () => fakeDispatcher,
     fetchImpl: async (url, options) => {
       captured = { url, options, body: JSON.parse(options.body) };
+      const item = creativeItem();
+      delete item.copy.factRefs;
       return response({
         code: 200,
         data: {
           model: "qwen-resolved",
-          choices: [{ message: { content: JSON.stringify({ items: [creativeItem({
-            copy: { approvedCopyId: null, zone: "top_left", alignment: "left", factRefs: ["fact_product_name", "fact_brand_name"], claimRefs: [] }
-          })] }) }, finish_reason: "stop" }],
+          choices: [{ message: { content: JSON.stringify({ items: [item] }) }, finish_reason: "stop" }],
           usage: { prompt_tokens: 10, completion_tokens: 15, total_tokens: 25 }
         }
       });
@@ -1174,7 +1174,7 @@ async function main() {
   expect(capturedPlannerInput.assetManifest[0].assetId === "asset_standard", "Planner context retains the trusted asset manifest for creative guidance");
   expect(!captured.options.headers.Authorization.includes("undefined"), "Authorization header should be configured");
   expect(result.items[0].composition.productScalePercent === 62, "Agent should return validated Creative IR");
-  expect(result.items[0].copy.factRefs.join(",") === "product_name,brand_name", "Agent returns canonical fact ids after provider-boundary recovery");
+  expect(result.items[0].copy.factRefs.length === 0, "Server binds an empty fact reference list for a slot that does not require facts");
   expect(result.meta.requestedModel === "qwen3.6-flash", "Requested model should be retained");
   expect(result.meta.resolvedModel === "qwen-resolved", "APIMart wrapped resolved model should be retained");
   expect(result.meta.usage.available && result.meta.usage.totalTokens === 25, "APIMart wrapped usage should be normalized");
@@ -1269,7 +1269,7 @@ async function main() {
   assert.deepEqual(claimRepairResult.items[0].copy.claimRefs, ["claim_verified", "claim_replacement"], "Claim repair preserves valid refs while replacing only an invalid ref");
   assert.equal(claimRepairResult.items[0].slotInstanceId, "hero#0", "Claim repair restores omitted slot identity");
   assert.equal(claimRepairResult.items[0].objective, originalObjective, "Claim repair preserves the objective");
-  assert.deepEqual(claimRepairResult.items[0].copy.factRefs, originalFactRefs, "Claim repair preserves fact references");
+  assert.deepEqual(claimRepairResult.items[0].copy.factRefs, [], "Claim repair keeps non-required fact references under server ownership");
   expect(claimRepairResult.items[0].composition.productScalePercent === claimRepairItem.composition.productScalePercent, "Claim repair preserves non-claim composition fields");
 
   let repeatedInvalidClaimCalls = 0;
