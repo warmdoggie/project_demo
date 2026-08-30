@@ -33,6 +33,7 @@ async function main() {
     const withoutScripts = sourceHtml.replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi, "");
     const inspection = `<pre id="sidebarNavigationResult"></pre><script>
       const labels = [...document.querySelectorAll('.nav-list .nav-item')]
+        .filter((item) => !item.hidden)
         .map((item) => item.getAttribute('aria-label'));
       document.querySelector('#sidebarNavigationResult').textContent = JSON.stringify(labels);
     </script>`;
