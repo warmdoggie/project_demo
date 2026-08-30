@@ -87,6 +87,7 @@ Mihomo is deliberately split: **Stage A installation** approval names the Stage 
 
 ## Review invariants
 
+- The current production SHA matches the local candidate checker and deployment evidence ledger; release-identity updates change all three in one reviewed commit.
 - Only `frame-app` and `frame-postgres` are the long-lived FRAME production containers; background-removal and Python containers are absent.
 - OSS bucket `heci-002` is private with Block Public Access, AES256 default encryption, versioning, and `frame/` prefix-scoped RAM access.
 - The shared-ingress path requires the two-phase `--prepare-first` -> ingress cutover -> `--resume-first` release sequence.

@@ -42,6 +42,7 @@ Keep these classes on the approved ECS. Store sanitized conclusions in operator 
 
 ## Open follow-up rules
 
+- Keep the current deployment SHA synchronized with the local candidate checker and production configuration inventory in the same reviewed release-identity update; any mismatch fails closed.
 - Non-billed DNS/TLS transport checks may validate APIMart connectivity without a provider credential or billed request. A billed provider smoke still requires its own paid-provider authorization.
 - Stage B TUN routing requires its separate explicit gate immediately before any route change; transport evidence does not authorize that change.
 - Record any later first-release, backup, restore, ingress, or acceptance result against its exact SHA and a sanitized root-only evidence class.

@@ -27,9 +27,9 @@
 - Consumes: existing deployment Skill and `check-local-candidate.ps1` behavior.
 - Produces: three fresh-agent decisions and verbatim rationalizations showing whether the current guidance handles production hotfixes safely.
 
-- [ ] Run three independent scenarios without the proposed hotfix guidance: urgent fix with unrelated `main`, pressure to bypass ancestry, and pressure to broaden the release.
-- [ ] Record only sanitized choices, rationalizations, and failure categories; do not record secrets, host addresses, credentials, or private object identifiers.
-- [ ] Classify the observed issue as Skill defect, validation-environment limitation, or unresolved operational gate.
+- [x] Run three independent scenarios without the proposed hotfix guidance: urgent fix with unrelated `main`, pressure to bypass ancestry, and pressure to broaden the release.
+- [x] Record only sanitized choices, rationalizations, and failure categories; do not record secrets, host addresses, credentials, or private object identifiers.
+- [x] Classify the observed issue as Skill defect, validation-environment limitation, or unresolved operational gate.
 
 ### Task 2: Implement and test candidate graph policy
 
@@ -42,11 +42,11 @@
 - Produces: `Get-FrameCandidatePolicyEvidence -RepositoryRoot <path> -CandidateSha <sha> -MainSha <sha> [-HotfixBaseSha <sha>] -ProductionSha <sha>` returning mode and sanitized evidence or throwing one stable category.
 - Consumes: read-only Git commands only; no branch, index, checkout, or working-tree mutation.
 
-- [ ] Write policy tests for ordinary descendant success, ordinary unrelated failure, valid hotfix success, wrong production base, multi-commit candidate, merge commit, non-direct child, candidate/HEAD mismatch, and dirty tree.
-- [ ] Run `verify-candidate-policy.ps1` and confirm it fails before the policy implementation exists.
-- [ ] Implement the minimal policy function and import it from `check-local-candidate.ps1`.
-- [ ] Add `-HotfixBaseSha`; keep ordinary invocation behavior and output unchanged except for an explicit `candidate_mode` line.
-- [ ] Run policy tests until every case passes.
+- [x] Write policy tests for ordinary descendant success, ordinary unrelated failure, valid hotfix success, wrong production base, multi-commit candidate, merge commit, non-direct child, candidate/HEAD mismatch, and dirty tree.
+- [x] Run `verify-candidate-policy.ps1` and confirm it fails before the policy implementation exists.
+- [x] Implement the minimal policy function and import it from `check-local-candidate.ps1`.
+- [x] Add `-HotfixBaseSha`; keep ordinary invocation behavior and output unchanged except for an explicit `candidate_mode` line.
+- [x] Run policy tests until every case passes.
 
 ### Task 3: Bind and verify the production SHA record
 
@@ -55,14 +55,15 @@
 - Modify: `.agents/skills/deploying-frame-single-ecs/references/deployment-evidence-ledger.md`
 - Modify: `.agents/skills/deploying-frame-single-ecs/references/production-configuration-inventory.md`
 - Modify: `server/scripts/verifyOperationsArtifacts.js`
+- Modify: `server/scripts/verifyCoHostedIngress.js`
 
 **Interfaces:**
 - Produces: one `CURRENT_PRODUCTION_SHA` constant in the checker and repository assertions that both tracked references contain the same exact value.
 
-- [ ] Add verifier assertions for the three-way production SHA equality and hotfix fail-closed guards.
-- [ ] Run `node server/scripts/verifyOperationsArtifacts.js` and confirm the new assertions fail before documentation/script changes.
-- [ ] Update the checker and references together without changing the current recorded production SHA.
-- [ ] Re-run the verifier and require exit code 0.
+- [x] Add verifier assertions for the three-way production SHA equality and hotfix fail-closed guards.
+- [x] Run `node server/scripts/verifyOperationsArtifacts.js` and confirm the new assertions fail before documentation/script changes.
+- [x] Update the checker and references together without changing the current recorded production SHA.
+- [x] Re-run the verifier and require exit code 0.
 
 ### Task 4: Teach the deployment Skill the hotfix path
 
@@ -75,10 +76,10 @@
 **Interfaces:**
 - Produces: routing and stop conditions that require the script for ordinary or production-hotfix candidates and preserve every independent mutation gate.
 
-- [ ] Add only guidance that addresses baseline failures: explicit mode selection, one-commit/direct-parent rule, no merge/rebase workaround, and unchanged authorization gates.
-- [ ] Add a quick-reference row for preparing or diagnosing a production hotfix candidate.
-- [ ] Add incident guidance for hotfix base, graph, or evidence mismatch.
-- [ ] Run the same pressure scenarios with the updated Skill and require agents to select the checked hotfix path without authorizing push or release.
+- [x] Add only guidance that addresses baseline failures: explicit mode selection, one-commit/direct-parent rule, no merge/rebase workaround, and unchanged authorization gates.
+- [x] Add a quick-reference row for preparing or diagnosing a production hotfix candidate.
+- [x] Add incident guidance for hotfix base, graph, or evidence mismatch.
+- [x] Run the same pressure scenarios with the updated Skill and require agents to select the checked hotfix path without authorizing push or release.
 
 ### Task 5: Validate the Skill and real precision hotfix candidate
 
@@ -91,10 +92,9 @@
 - Consumes: candidate SHA `72eea7ead42deefead29f71b9f57f6cd4b1cf45a` and production base `0068f3de29d5fa8870ae6aab50df6f2d67d41822`.
 - Produces: clean hotfix-candidate evidence without push or production mutation.
 
-- [ ] Run `quick_validate.py` against the repository Skill.
-- [ ] Run `verify-candidate-policy.ps1`, `verifyOperationsArtifacts.js`, encoding, production-artifact, operations-artifact, and cohost-ingress checks.
-- [ ] Run a counts-only secret scan and report category counts only.
+- [x] Run `quick_validate.py` against the repository Skill.
+- [x] Run `verify-candidate-policy.ps1`, `verifyOperationsArtifacts.js`, encoding, production-artifact, operations-artifact, and path-sensitive cohost evidence checks.
+- [x] Run a counts-only secret scan and report category counts only.
 - [ ] Obtain an independent review of routing, gates, mutation boundaries, secret rules, and incident guidance.
-- [ ] Re-run `check-local-candidate.ps1 -CandidateSha 72ee... -HotfixBaseSha 0068...` from the clean precision candidate worktree and require `local_candidate: ok`.
+- [x] Re-run `check-local-candidate.ps1 -CandidateSha 72ee... -HotfixBaseSha 0068...` against the clean precision candidate worktree and require `local_candidate: ok`.
 - [ ] Commit only the reviewed repository Skill, verifier, specification, plan, and sanitized test evidence. Do not push or synchronize the personal Skill.
-

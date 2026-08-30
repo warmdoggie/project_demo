@@ -2399,6 +2399,52 @@ function verifyNotificationHookRunbook() {
   requireStatement(installation, ["sudo", "install", "-o", "root", "-g", "root", "-m", "0700", "/dev/stdin", "/usr/local/sbin/frame-notify-ops"], "Runbook must install the notification hook root-owned outside the checkout");
 }
 
+function verifyFrameCandidatePolicyArtifacts() {
+  const skillRoot = ".agents/skills/deploying-frame-single-ecs";
+  const checker = readRequired(`${skillRoot}/scripts/check-local-candidate.ps1`);
+  const policy = readRequired(`${skillRoot}/scripts/candidate-policy.ps1`);
+  const skill = readRequired(`${skillRoot}/SKILL.md`);
+  const workflow = readRequired(`${skillRoot}/references/reproducible-deployment-workflow.md`);
+  const authorization = readRequired(`${skillRoot}/references/architecture-and-authorization-gates.md`);
+  const incidents = readRequired(`${skillRoot}/references/incident-and-recovery-catalog.md`);
+  const ledger = readRequired(`${skillRoot}/references/deployment-evidence-ledger.md`);
+  const inventory = readRequired(`${skillRoot}/references/production-configuration-inventory.md`);
+
+  const checkerSha = checker.match(/\$CURRENT_PRODUCTION_SHA\s*=\s*'([0-9a-f]{40})'/)?.[1];
+  const ledgerSha = ledger.match(/Current deployment SHA\s*\|\s*`([0-9a-f]{40})`/)?.[1];
+  const inventorySha = inventory.match(/Current production SHA\s*\|\s*`([0-9a-f]{40})`/)?.[1];
+  assert(checkerSha, "Local candidate checker must bind one current production SHA");
+  assert.equal(checkerSha, ledgerSha, "Candidate checker and deployment evidence ledger must agree on current production SHA");
+  assert.equal(checkerSha, inventorySha, "Candidate checker and production inventory must agree on current production SHA");
+
+  assert.match(checker, /\[string\]\s+\$HotfixBaseSha/, "Local candidate checker must require an explicit hotfix base parameter");
+  assert.match(checker, /\[string\]\s+\$RepositoryRoot/, "Reviewed checker must accept an explicit isolated candidate worktree");
+  assert.match(checker, /FRAME_COHOST_PROJECT_ROOT/, "Hotfix checker must run the reviewed cohost verifier against candidate artifacts");
+  assert.match(checker, /FRAME_COHOST_FIXTURE_ROOT/, "Hotfix checker must isolate cohost fixtures outside the candidate tree");
+  assert.match(checker, /inherited_unchanged_from_production/, "Application-only hotfixes must record inherited cohost evidence explicitly");
+  for (const sensitivePath of ["^\\.agents/", "^deploy/", "^docs/operations/", "verifyCoHostedIngress", "verifyOperationsArtifacts"]) {
+    assert(checker.includes(sensitivePath), `Cohost evidence inheritance must reject changes matching ${sensitivePath}`);
+  }
+  assert.match(checker, /Get-FrameCandidatePolicyEvidence/, "Local candidate checker must delegate graph decisions to the candidate policy");
+  for (const category of [
+    "hotfix_base_not_current_production",
+    "hotfix_merge_commit_rejected",
+    "hotfix_parent_mismatch",
+    "hotfix_commit_count_invalid"
+  ]) {
+    assert(policy.includes(`'${category}'`), `Candidate policy must fail closed with ${category}`);
+  }
+  assert.doesNotMatch(policy, /\b(?:checkout|merge(?!-base)|rebase|update-ref|branch|push)\b/i, "Candidate policy must remain read-only");
+
+  assert.match(skill, /production hotfix/i, "FRAME deployment Skill must route production hotfix candidates");
+  assert.match(workflow, /-HotfixBaseSha/, "Deployment workflow must document the explicit hotfix checker invocation");
+  assert.match(authorization, /candidate check.*does not authorize/i, "Authorization matrix must state that candidate checks grant no mutation authority");
+  assert.match(incidents, /hotfix_base_not_current_production/, "Incident catalog must diagnose production hotfix evidence mismatch");
+  const cohostVerifier = readRequired("server/scripts/verifyCoHostedIngress.js");
+  assert.match(cohostVerifier, /FRAME_COHOST_PROJECT_ROOT/, "Cohost verifier must support a read-only candidate artifact root");
+  assert.match(cohostVerifier, /FRAME_COHOST_FIXTURE_ROOT/, "Cohost verifier must support an owned fixture root");
+}
+
 function verifyBashSyntax(relativePaths, runCommand) {
   for (const relativePath of relativePaths) {
     const result = runCommand("bash", ["-n", relativePath]);
@@ -2461,6 +2507,7 @@ async function main() {
     verifyRunbookPermissions();
     verifyMigrationRunbook();
     verifyNotificationHookRunbook();
+    verifyFrameCandidatePolicyArtifacts();
     verifyBashSyntax([
       "deploy/scripts/backup-postgres.sh",
       "deploy/scripts/restore-postgres.sh",
@@ -2473,7 +2520,7 @@ async function main() {
   } finally {
     await fsPromises.rm(temporaryRoot, { recursive: true, force: true });
   }
-  console.log(JSON.stringify({ ok: true, checks: 101 }, null, 2));
+  console.log(JSON.stringify({ ok: true, checks: 123 }, null, 2));
 }
 
 module.exports = { parseShell, parseIni, parseLogrotate, verifyBashSyntax };

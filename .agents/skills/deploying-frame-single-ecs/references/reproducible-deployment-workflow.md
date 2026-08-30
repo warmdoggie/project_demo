@@ -21,12 +21,24 @@ The [architecture and authorization gates](architecture-and-authorization-gates.
 | Mihomo Stage A installation | Install the Stage A components on the named target. |
 | Mihomo Stage B TUN routing | Enable Stage B TUN routing on the named target and accept its network impact. |
 
+## Candidate modes
+
+Run the reviewed `scripts/check-local-candidate.ps1` from the current authoritative repository. Ordinary mode defaults to that repository and accepts only a clean exact candidate for which local `main` is an ancestor. Production hotfix mode points the reviewed checker at the isolated candidate worktree explicitly because a production-based candidate does not yet contain the new checker:
+
+```powershell
+./scripts/check-local-candidate.ps1 -RepositoryRoot <candidate-worktree> -CandidateSha <candidate-sha> -HotfixBaseSha <current-production-sha>
+```
+
+The checker code remains outside and read-only against the candidate; it must not copy itself into or modify the hotfix worktree. The hotfix base must equal the current production SHA recorded by the checker, deployment evidence ledger, and production configuration inventory. The candidate must be its single direct non-merge child and the range must contain exactly one commit. Both modes preserve the clean/unchanged candidate checks and run encoding, production-artifact, and operations-artifact verification.
+
+Shared-ingress evidence is path-sensitive in hotfix mode. When the exact diff leaves `.agents/`, `deploy/`, `docs/operations/`, the cohost and operations verifiers, and root build/package descriptors unchanged, the checker records `verification: cohost_ingress: inherited_unchanged_from_production`; this reuses only the accepted ingress evidence of the exact production base. If any sensitive path changes, the reviewed verifier reads artifacts from `-RepositoryRoot`, uses one uniquely owned system temporary fixture directory, and must pass. A passing or inherited result is still not a push or release approval.
+
 ## Linear gates
 
 | Stage | Required input and action | Expected marker | Rollback marker | Stop condition |
 | --- | --- | --- | --- | --- |
 | 1. Protect the local tree | Candidate worktree; run a non-mutating status check including untracked files. | Clean status. | No rollback; leave the tree unchanged. | Any tracked or untracked path is reported. |
-| 2. Prove branch ancestry | Clean candidate SHA and required ancestry, including `main`. | Ancestry checks exit zero and resolve full SHAs. | No rollback. | Candidate is not an approved ancestor/descendant as required; do not merge or rebase to make it fit. |
+| 2. Prove candidate graph | Run the local checker in ordinary mode for a `main` descendant, or explicit production hotfix mode for one direct non-merge child of the recorded current production SHA. | The checker reports `candidate_mode`, clean/unchanged exact SHA evidence, and successful repository verification. | No rollback. | The selected graph mode fails; do not move refs, merge, rebase, broaden the release, or bypass the checker to make it fit. |
 | 3. Approve the exact SHA | Exact-SHA release/rollback approval naming the immutable 40-character lowercase commit SHA, target ECS environment, and release or rollback action; operations candidate equals that SHA. | Approval record equals the local resolved commit; current/rollback references remain the SHAs above. | Retain the prior approved SHA. | A short SHA, tag without independent full-SHA evidence, branch, `latest`, or disagreement. |
 | 4. Push gate | Git-push approval naming the exact remote, branch, and commit range; push only that reviewed range. | Remote ref resolves to the approved full SHA. | No force push or remote-history rewrite. | Remote/branch/range differs, push is rejected, or a credential would be persisted. |
 | 5. ECS checkout/fetch | Approved ECS session and command-scoped credential process; Git runs as `frame-deploy`. Fetch/check out only the approved SHA without storing a token in URL, config, environment file, script, or history. | `HEAD^{commit}` equals the approved SHA and `status --porcelain` is empty. | Remove only the transient credential mechanism; preserve checkout and evidence. | Dirty checkout, unresolved SHA, persistent credential, unsafe ownership, or unapproved fetch source. |

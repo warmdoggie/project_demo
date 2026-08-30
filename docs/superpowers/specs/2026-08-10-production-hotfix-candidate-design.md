@@ -13,10 +13,10 @@
 `check-local-candidate.ps1` 新增可选参数：
 
 ```powershell
-./check-local-candidate.ps1 -CandidateSha <40位候选SHA> -HotfixBaseSha <40位当前生产SHA>
+./check-local-candidate.ps1 -RepositoryRoot <候选工作区> -CandidateSha <40位候选SHA> -HotfixBaseSha <40位当前生产SHA>
 ```
 
-不提供 `-HotfixBaseSha` 时，检查器保持现有普通模式行为。提供该参数时，检查器进入 `production_hotfix` 模式，不再要求 `main` 是候选祖先，但必须满足下述更严格的热修不变量。
+不提供 `-HotfixBaseSha` 时，检查器保持现有普通模式行为。提供该参数时，由当前已审查仓库中的检查器通过 `-RepositoryRoot` 只读检查隔离热修工作区；它进入 `production_hotfix` 模式，不再要求 `main` 是候选祖先，但必须满足下述更严格的热修不变量。检查器不得复制到或修改候选树，否则会破坏单提交热修结构。
 
 ## 热修不变量
 
@@ -25,7 +25,9 @@
 - 候选必须只有一个父提交，且该父提交必须精确等于热修基线。
 - `HotfixBaseSha..CandidateSha` 必须恰好包含一个提交，因此不允许合并提交或提交串。
 - 候选工作区必须位于候选 `HEAD`，并在检查前后保持干净且 SHA 不变。
-- 检查器继续运行编码、生产制品、运维制品和共享入口验证；任何一项失败即拒绝候选。
+- 检查器继续运行编码、生产制品和运维制品验证；任何一项失败即拒绝候选。
+- 共享入口验证按路径失败关闭：应用层热修若未改动 `.agents/`、`deploy/`、`docs/operations/`、共享入口/运维验证器或根构建与包描述文件，则明确记录复用精确生产基线的入口证据；触及任一敏感路径时必须运行共享入口验证。
+- 热修候选不包含新版检查器时，共享入口验证由当前已审查仓库的验证器读取候选制品；Git Bash 夹具使用唯一的系统临时目录并在结束时清理，不写入候选树。
 - 检查器输出非敏感证据：`candidate_mode`、生产基线 SHA、候选 SHA、变更文件数量以及既有验证结果。不输出文件内容、环境值或秘密。
 
 ## 生产 SHA 的权威来源
