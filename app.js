@@ -616,6 +616,11 @@ const views = {
     eyebrow: "单张制作",
     title: "手工 AI 单张制作"
   },
+  singleConversation: {
+    el: document.querySelector("#singleConversationView"),
+    eyebrow: "可选新模式",
+    title: "对话式单图"
+  },
   precision: {
     el: document.querySelector("#precisionView"),
     eyebrow: "精确制作",
@@ -669,6 +674,7 @@ const views = {
 };
 
 let selectedLayout = "reference";
+let singleConversationWorkspace = null;
 let hasReferenceFile = false;
 let currentResult = null;
 let currentData = null;
@@ -1170,7 +1176,7 @@ function showView(requestedName) {
   });
   document.querySelector("#pageEyebrow").textContent = views[name].eyebrow;
   document.querySelector("#pageTitle").textContent = views[name].title;
-  document.querySelector(".main").classList.toggle("canvas-mode", name === "single" || name === "precision");
+  document.querySelector(".main").classList.toggle("canvas-mode", name === "single" || name === "singleConversation" || name === "precision");
   if (name === "history") renderHistory();
   if (name === "workspace") renderWorkspace();
   if (name === "productLibrary") loadProductCards();
@@ -1184,6 +1190,17 @@ function showView(requestedName) {
   if (name === "commerce") void commerceDashboard.open();
   if (name === "precision" && window.PrecisionWorkspace) window.PrecisionWorkspace.open();
   if (name === "skuImage") window.FrameSkuImageWorkspace?.open();
+  if (name === "singleConversation" && !singleConversationWorkspace) {
+    singleConversationWorkspace = window.FrameSingleConversationWorkspace.mount({
+      root: views.singleConversation.el,
+      request: apiRequest,
+      pollJob: ({ jobId }) => GenerationLifecycle.pollJob({
+        jobId,
+        fetchJob: loadBackendGeneration,
+        intervalMs: 1000
+      })
+    });
+  }
   if (name === "visualResearch" && !directVisualAnalysisWorkspace) {
     directVisualAnalysisWorkspace = window.DirectVisualAnalysisWorkspace.createController({
       request: apiRequest,
@@ -1218,7 +1235,7 @@ document.querySelectorAll("[data-method]").forEach((button) => {
   button.addEventListener("click", () => {
     const method = button.dataset.method;
     const notice = document.querySelector("#methodNotice");
-    if (method === "productLibrary" || method === "skuImage") {
+    if (method === "productLibrary" || method === "skuImage" || method === "singleConversation") {
       notice.classList.remove("show");
       showView(method);
       return;

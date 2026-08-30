@@ -33,9 +33,12 @@ async function createRevisionBatch(input = {}, actorInput) {
   const selectedReferenceAssets = uniqueStrings(input.referenceAssetIds)
     .map((id) => db.assets.find((asset) => asset.id === id && asset.taskId === versions[0].taskId))
     .filter(Boolean);
-  const taskReferenceAssetIds = db.assets
-    .filter((asset) => asset.taskId === versions[0].taskId && asset.type !== "generated_output")
-    .map((asset) => asset.id);
+  const hasExplicitSingleReferences = !isPrecision && Array.isArray(input.referenceAssetIds);
+  const taskReferenceAssetIds = hasExplicitSingleReferences
+    ? selectedReferenceAssets.map((asset) => asset.id)
+    : db.assets
+      .filter((asset) => asset.taskId === versions[0].taskId && asset.type !== "generated_output")
+      .map((asset) => asset.id);
   const jobs = [];
   const requests = [];
   const items = [];
