@@ -137,7 +137,8 @@ async function main() {
   );
 
   const markdown = renderMarkdownReport(report);
-  assert.match(markdown, /完整套图成功率[^\n]*50\.00%/);
+  assert.match(markdown, /完整套图确认成功率[^\n]*50\.00%/);
+  assert.match(markdown, /已结束套图成功率[^\n]*50\.00%/);
   assert.match(markdown, /单图成功率[^\n]*91\.67%/);
   assert.doesNotMatch(markdown, /password|FRAME_LOAD_TEST_PASSWORD/i, "Reports must not expose credential fields");
 
@@ -378,6 +379,44 @@ async function main() {
   assert.equal(partialDrainReport.summary.suitesUnfinished, 1);
   assert.equal(partialDrainReport.summary.slotsTerminal, 5, "Terminal images in an unfinished suite must remain in slot metrics");
   assert.equal(partialDrainReport.summary.slotsSucceeded, 5);
+
+  let successRateClockMs = Date.parse("2026-08-30T00:00:00.000Z");
+  let successRateLaunches = 0;
+  const successRateReport = await runSuiteLoadTest({
+    ...baseConfig,
+    durationMinutes: 1,
+    drainMinutes: 0.001,
+    concurrency: 1,
+    planIds: ["plan-success-rate"],
+    maxSuiteStarts: 4
+  }, {
+    api: {
+      async getPlan() { return confirmedPlan("plan-success-rate"); },
+      async startSuite() {
+        successRateLaunches += 1;
+        return { jobs: suiteJobs("plan-success-rate", `success-rate-${successRateLaunches}`) };
+      },
+      async getJob(jobId) {
+        const unfinished = jobId.startsWith("success-rate-4-") && jobId.endsWith("-6");
+        return { job: {
+          id: jobId,
+          status: unfinished ? "polling" : "succeeded",
+          slots: [{ id: `${jobId}-slot`, status: unfinished ? "polling" : "succeeded" }]
+        } };
+      }
+    },
+    now: () => successRateClockMs,
+    sleep: async (delayMs) => { successRateClockMs += delayMs; }
+  });
+  assert.equal(successRateReport.summary.suitesStarted, 4);
+  assert.equal(successRateReport.summary.suitesSucceeded, 3);
+  assert.equal(successRateReport.summary.suitesUnfinished, 1);
+  assert.equal(successRateReport.summary.suiteSuccessRate, 0.75,
+    "The headline suite success rate must include every started suite in its denominator");
+  assert.equal(successRateReport.summary.suiteTerminalSuccessRate, 1,
+    "The report must retain a separate success rate for suites with known terminal outcomes");
+  assert.match(renderMarkdownReport(successRateReport), /完整套图确认成功率：75\.00%/);
+  assert.match(renderMarkdownReport(successRateReport), /已结束套图成功率：100\.00%/);
 
   let invalidMappingCalls = 0;
   const invalidMappingReport = await runSuiteLoadTest({

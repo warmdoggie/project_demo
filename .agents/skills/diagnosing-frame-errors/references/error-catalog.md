@@ -16,6 +16,20 @@ Search by the visible message first, then by module, workflow, status code, or s
 
 **Performance**
 
+## 压测存在 unfinished 套图时，完整套图成功率仍显示 `100%`
+
+- Module: `tools/suite-load-test/index.js`, `server/scripts/verifySuiteLoadTest.js`
+- Trigger: 压测启动多套生成任务，其中至少一套在 drain 截止时仍为 `unfinished`，其余已结束套图全部成功。
+- Error signature: 4 套已启动、3 套成功、1 套 `unfinished` 时，报告的完整套图成功率显示 `100.00%`，而按全部已启动套数计算应为 `75.00%`。
+- Misleading wrapper: `suitesStarted` 和 `suitesUnfinished` 计数本身正确，但同一摘要中的 `suiteSuccessRate` 只使用已结束套图作为分母，使报告看起来没有受到未完成任务影响。
+- Root cause: `summarize` 将主套图成功率定义为 `succeeded / terminal`，提前排除了全部 `unfinished` 记录，因而把“已知终态中的成功率”误当成了“全部已启动套图的确认成功率”。
+- Fix: 将主指标 `suiteSuccessRate` 改为 `succeeded / suitesStarted`，并新增 `suiteTerminalSuccessRate = succeeded / suitesTerminal`；Markdown 分别显示“完整套图确认成功率”和“已结束套图成功率”。
+- Regression test: `server/scripts/verifySuiteLoadTest.js` 构造 4 套已启动、3 套成功、1 套未完成的真实汇总路径，断言 JSON 主成功率为 `0.75`、已结束成功率为 `1`，Markdown 分别显示 `75.00%` 和 `100.00%`；该断言修复前得到 `1` 并失败，修复后通过。
+- Verification: `node server/scripts/verifySuiteLoadTest.js`; `npm.cmd run encoding:check`; `git diff --check`
+- Evidence: `codex/fix-suite-reliability` 工作树内观察到的 RED/GREEN 证据，日期 `2026-08-30`；未调用任何付费 Provider。
+- Confirmed: `2026-08-30`
+- Supersedes: None
+
 ## ECS CPU 周期性升高，两个用户打开任务侧栏后 FRAME 与 PostgreSQL 持续突发
 
 - Module: `workspaceTaskList.js`, `server/routes/tasks.js`, `server/services/taskService.js`, `server/repositories/storageRepository.js`, `server/repositories/postgresRepository.js`

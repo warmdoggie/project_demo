@@ -307,7 +307,8 @@ function summarize(records, maxActiveSuitesObserved) {
     suitesSucceeded: succeeded.length,
     suitesFailed: terminal.length - succeeded.length,
     suitesUnfinished: records.length - terminal.length,
-    suiteSuccessRate: terminal.length ? succeeded.length / terminal.length : 0,
+    suiteSuccessRate: records.length ? succeeded.length / records.length : 0,
+    suiteTerminalSuccessRate: terminal.length ? succeeded.length / terminal.length : 0,
     slotsTerminal: slots.length,
     slotsSucceeded,
     slotsFailed,
@@ -486,7 +487,8 @@ function renderMarkdownReport(report) {
 - 完整套图成功：${summary.suitesSucceeded}
 - 完整套图失败：${summary.suitesFailed}
 - 未在排空窗口结束：${summary.suitesUnfinished}
-- 完整套图成功率：${percent(summary.suiteSuccessRate)}
+- 完整套图确认成功率：${percent(summary.suiteSuccessRate)}
+- 已结束套图成功率：${percent(summary.suiteTerminalSuccessRate)}
 - 单图成功率：${percent(summary.slotSuccessRate)}
 
 ## 失败分类
