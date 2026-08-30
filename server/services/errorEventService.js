@@ -10,6 +10,7 @@ const {
   sanitizeResponsePreview,
   sanitizeStructuredPreview
 } = require("./promptModelDiagnostics");
+const { publishErrorEvent } = require("./errorEventStream");
 
 const DEFAULT_RETENTION_DAYS = 90;
 const DEFAULT_MAX_EVENTS = 20000;
@@ -150,7 +151,9 @@ async function listErrorEvents(filters = {}) {
 async function recordErrorEvent(input, options = {}) {
   const event = createErrorEvent(input, options);
   const maxEvents = positiveInteger(options.maxEvents ?? process.env.ERROR_EVENT_MAX_RECORDS, DEFAULT_MAX_EVENTS, 1000000);
-  return appendErrorEventRecord(event, { maxEvents });
+  const persistedEvent = await appendErrorEventRecord(event, { maxEvents });
+  publishErrorEvent(persistedEvent);
+  return persistedEvent;
 }
 
 async function recordErrorEventWithTimeout(input, options = {}) {

@@ -3,6 +3,7 @@ const crypto = require("crypto");
 const { isDeepStrictEqual } = require("util");
 const { appendAuditLog } = require("./auditService");
 const { appendErrorEvent } = require("./errorEventService");
+const { publishErrorEvent } = require("./errorEventStream");
 const { createFailureDiagnostic } = require("./generationFailureDiagnostics");
 const { createSlots, patchSlot, summarizeSlots } = require("./generationState");
 const { createId } = require("../utils/ids");
@@ -955,6 +956,7 @@ const markSlotSaving = (jobId, slotId) => updateSlot(jobId, slotId, "saving");
 // A failed slot is the boundary between transient Provider errors and durable, administrator-visible diagnostics.
 async function failSlot(jobId, slotId, error, context = {}) {
   let updatedJob;
+  let recordedErrorEvent;
   await updateDatabase((db) => {
     const job = db.generationJobs.find((item) => item.id === jobId);
     if (!job) throw createHttpError(404, "NOT_FOUND", "Generation job was not found");
@@ -994,7 +996,7 @@ async function failSlot(jobId, slotId, error, context = {}) {
       metadata: { taskId: job.taskId, slotId, ...diagnostic },
       createdAt: completedAt
     });
-    return appendErrorEvent(auditedDb, {
+    const updatedDb = appendErrorEvent(auditedDb, {
       source: "generation",
       severity: "error",
       error,
@@ -1010,7 +1012,10 @@ async function failSlot(jobId, slotId, error, context = {}) {
       upstreamTaskId: diagnostic.upstreamTaskId,
       providerStatus: diagnostic.providerStatus
     }, { now: completedAt });
+    recordedErrorEvent = updatedDb.errorEvents[0];
+    return updatedDb;
   });
+  publishErrorEvent(recordedErrorEvent);
   return updatedJob;
 }
 const resetSlot = (jobId, slotId) => updateSlot(jobId, slotId, "queued", {

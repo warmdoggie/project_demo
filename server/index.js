@@ -35,6 +35,7 @@ const { uploadsDir } = require("./config/storagePaths");
 const { sendError } = require("./utils/response");
 const { sanitizeResponsePreview } = require("./services/promptModelDiagnostics");
 const { recordErrorEventWithTimeout } = require("./services/errorEventService");
+const { contentSecurityPolicyDirectives } = require("./config/contentSecurityPolicy");
 const { sendMockGeneratedImage } = require("./services/mockGeneratedImage");
 const { ensureDatabase } = require("./repositories/storageRepository");
 const { ensureDefaultUser } = require("./services/authService");
@@ -120,9 +121,7 @@ app.set("trust proxy", trustProxyHops(process.env));
 app.disable("x-powered-by");
 app.use(helmet({
   contentSecurityPolicy: {
-    directives: {
-      imgSrc: ["'self'", "data:", "blob:", "https://heci-002.oss-cn-heyuan.aliyuncs.com"]
-    }
+    directives: contentSecurityPolicyDirectives(process.env)
   }
 }));
 app.use(express.json({ limit: process.env.JSON_BODY_LIMIT || "1mb" }));
@@ -204,7 +203,7 @@ app.get(["/", "/index.html"], (req, res) => {
 app.get("/errorEventReporter.js", (_req, res) => {
   res.sendFile(path.join(frontendRoot, "errorEventReporter.js"), { dotfiles: "allow" });
 });
-app.get(["/app.js", "/styles.css", "/commerceDashboard.js", "/uploadFileCollection.js", "/fileUploadUi.js", "/assetLibrarySelection.js", "/generationLifecycle.js", "/imageModelSelection.js", "/singleOutputState.js", "/workspaceDraftModel.js", "/workspaceDraftStore.js", "/workspaceResultReadStore.js", "/workspaceCoordinator.js", "/workspaceRefreshCoordinator.js", "/workspaceTaskList.js", "/historyPagination.js", "/historySelection.js", "/inputHistory.js", "/productImageStandardization.js", "/suiteWorkspaceState.js", "/promptOptimizationWorkspace.js", "/precisionRegionSelection.js", "/precisionSourceMetadata.js", "/precisionWorkspace.js", "/productCardSelection.js", "/productCardUiAdapters.js", "/skuImageWorkspace.js", "/visualAnnotationState.js", "/visualAnnotationWorkspace.js", "/visualResearchWorkspace.js", "/directVisualAnalysisWorkspace.js"], (req, res) => {
+app.get(["/app.js", "/styles.css", "/errorEventConsole.js", "/errorEventConsoleUi.js", "/commerceDashboard.js", "/uploadFileCollection.js", "/fileUploadUi.js", "/assetLibrarySelection.js", "/generationLifecycle.js", "/imageModelSelection.js", "/singleOutputState.js", "/workspaceDraftModel.js", "/workspaceDraftStore.js", "/workspaceResultReadStore.js", "/workspaceCoordinator.js", "/workspaceRefreshCoordinator.js", "/workspaceTaskList.js", "/historyPagination.js", "/historySelection.js", "/inputHistory.js", "/productImageStandardization.js", "/suiteWorkspaceState.js", "/promptOptimizationWorkspace.js", "/precisionRegionSelection.js", "/precisionSourceMetadata.js", "/precisionWorkspace.js", "/productCardSelection.js", "/productCardUiAdapters.js", "/skuImageWorkspace.js", "/visualAnnotationState.js", "/visualAnnotationWorkspace.js", "/visualResearchWorkspace.js", "/directVisualAnalysisWorkspace.js"], (req, res) => {
   res.sendFile(path.join(frontendRoot, req.path.slice(1)), { dotfiles: "allow" });
 });
 

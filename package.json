@@ -8,6 +8,7 @@
     "auth:reset-admin": "node server/scripts/resetAdminPassword.js",
     "errors:export": "node server/scripts/exportErrorEvents.js",
     "verify:error-events": "node server/scripts/verifyErrorEvents.js && node server/scripts/verifyErrorEventRepository.js && node server/scripts/verifyErrorEventAuthorization.js && node server/scripts/verifyErrorEventHttp.js && node server/scripts/verifyErrorEventExport.js",
+    "verify:error-events:realtime": "node server/scripts/verifyRealtimeErrorEvents.js && node server/scripts/verifyRealtimeGenerationErrors.js && node server/scripts/verifyErrorEventReporter.js && node server/scripts/verifyErrorEventCsp.js && node server/scripts/verifyErrorEventConsole.js && node server/scripts/verifyErrorEventConsoleUi.js",
     "db:migrate:local-images": "node server/scripts/migrateLocalImagesToObjectStorage.js",
     "db:up": "docker compose up -d postgres",
     "db:down": "docker compose down",

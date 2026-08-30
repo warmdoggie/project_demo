@@ -1571,6 +1571,13 @@ async function apiRequest(path, options = {}) {
   return payload.data;
 }
 
+const errorEventConsole = window.FrameErrorEventConsoleUi.mountErrorEventConsole({
+  root: document.querySelector("#errorEventConsole"),
+  toggle: document.querySelector("#errorConsoleToggle"),
+  streamUrl: `${API_BASE_URL}/api/error-events/stream`,
+  apiRequest
+});
+
 const productLibraryArrayFields = [
   "packageText", "claims", "ingredients", "accessories", "craft", "usageAdvice", "afterSales"
 ];
@@ -3160,6 +3167,7 @@ function roleLabel(role) {
 function updateAuthUI(user) {
   const previousIdentityKey = currentUser?.id && currentUser?.role ? `${currentUser.id}:${currentUser.role}` : "guest";
   currentUser = user || null;
+  errorEventConsole.setUser(currentUser);
   imageModelSelection?.load().catch((error) => console.error("[image-model-selection]", error));
   const nextIdentityKey = currentUser?.id && currentUser?.role ? `${currentUser.id}:${currentUser.role}` : "guest";
   const generationSessionToken = generationWorkspaceSessionEpoch.begin();

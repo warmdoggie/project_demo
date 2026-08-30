@@ -19,6 +19,19 @@
     };
   }
 
+  function errorEventEndpoint() {
+    let storedBaseUrl = "";
+    try {
+      storedBaseUrl = global.localStorage?.getItem("frame-api-base-url") || "";
+    } catch {
+      storedBaseUrl = "";
+    }
+    const configuredBaseUrl = text(global.FRAME_API_BASE_URL || storedBaseUrl, 1000).replace(/\/+$/, "");
+    if (configuredBaseUrl) return `${configuredBaseUrl}/api/error-events/client`;
+    if (global.location?.protocol === "file:") return "http://localhost:3000/api/error-events/client";
+    return "/api/error-events/client";
+  }
+
   global.FrameErrorReporter = Object.freeze({
     setContext(context = {}) {
       activeContext = {
@@ -53,9 +66,9 @@
         if (now - timestamp >= duplicateWindowMs) recentlyReported.delete(key);
       }
     }
-    void global.fetch("/api/error-events/client", {
+    void global.fetch(errorEventEndpoint(), {
       method: "POST",
-      credentials: "same-origin",
+      credentials: "include",
       keepalive: true,
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(normalized)
