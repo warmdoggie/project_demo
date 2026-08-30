@@ -4,7 +4,8 @@ const fs = require("fs");
 const path = require("path");
 const { spawnSync } = require("child_process");
 
-const root = path.join(__dirname, "..", "..");
+const root = path.resolve(process.env.FRAME_COHOST_PROJECT_ROOT || path.join(__dirname, "..", ".."));
+const fixtureParent = path.resolve(process.env.FRAME_COHOST_FIXTURE_ROOT || root);
 const read = (file) => fs.readFileSync(path.join(root, file), "utf8");
 const serviceBlock = (source, service) => {
   const lines = source.split(/\r?\n/);
@@ -201,7 +202,8 @@ if (!/deploy_head="\$\(sudo -u frame-deploy -- git -c safe\.directory=\/srv\/fra
 assert.deepEqual(cohostPlanBootstrapFailures, [], `Cohost plan bootstrap trust boundary failed:\n${cohostPlanBootstrapFailures.join("\n")}`);
 
 function makeHarness(name, options = {}) {
-  const temporaryRoot = fs.mkdtempSync(path.join(root, `.frame-cohost-${name}-`));
+  fs.mkdirSync(fixtureParent, { recursive: true });
+  const temporaryRoot = fs.mkdtempSync(path.join(fixtureParent, `.frame-cohost-${name}-`));
   const gitlabRoot = path.join(temporaryRoot, "srv", "gitlab");
   const frameRoot = path.join(temporaryRoot, "srv", "frame", "app");
   const nginxRoot = path.join(temporaryRoot, "etc", "nginx");

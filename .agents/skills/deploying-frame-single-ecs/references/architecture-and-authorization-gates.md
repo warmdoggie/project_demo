@@ -28,3 +28,5 @@ The repository copy is authoritative. Treat GitLab ingress as shared. Never disc
 ## Read-Only Evidence
 
 Without an applicable gate, limit work to repository inspection, local candidate checks, or approved read-only ECS state checks. Record the missing gate, requested mutation, target, and evidence needed for a decision. Do not push, deploy, restart, restore, upload, reconfigure accounts, request paid services, install Mihomo, or enable TUN routing.
+
+An ordinary or production hotfix candidate check does not authorize any mutation. Its result cannot substitute for the independent Git-push, exact-SHA release, OSS, root-snapshot, protected-environment, provider, account, restore, timer, or routing gates.

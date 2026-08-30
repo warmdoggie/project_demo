@@ -6,7 +6,7 @@ This is the fixed non-secret inventory for the single Ubuntu 24.04 ECS. It is a 
 
 | Item | Value |
 | --- | --- |
-| Current production SHA | `51b4609ae52c48d49cc59e8f4b8891db7955c2b7` |
+| Current production SHA | `c6a2c9a063735f575eaa4fa9ab86d89bea6e8ef3` |
 | Approved application rollback SHA | `469908fea8a76d1335e5ff9fe0b5b42474928458` |
 | FRAME domain | `frame.heciai.net` |
 | GitLab domain | `gitlab.heciai.net` |
@@ -89,6 +89,7 @@ Mihomo is deliberately split: **Stage A installation** approval names the Stage 
 ## Review invariants
 
 - Compare local `main`, GitLab `main`, GitHub `main`, and `/srv/frame/releases/state` independently. A match between any two does not imply that all four are synchronized.
+- The current production SHA matches the local candidate checker and deployment evidence ledger; release-identity updates change all three in one reviewed commit.
 - Only `frame-app` and `frame-postgres` are the long-lived FRAME production containers; background-removal and Python containers are absent.
 - OSS bucket `heci-002` is private with Block Public Access, AES256 default encryption, versioning, and `frame/` prefix-scoped RAM access.
 - The shared-ingress path requires the two-phase `--prepare-first` -> ingress cutover -> `--resume-first` release sequence.

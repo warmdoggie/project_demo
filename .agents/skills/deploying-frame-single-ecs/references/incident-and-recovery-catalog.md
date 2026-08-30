@@ -2,6 +2,32 @@
 
 Use this catalog for diagnosis and recovery only. Perform read-only checks first and obtain the applicable authorization gate before a mutation. Record only non-secret conclusions, exact approved SHAs, trusted digests, and root-only evidence classes.
 
+## Production hotfix candidate policy failure
+
+### Symptom
+
+The local checker reports `hotfix_base_not_current_production`, `hotfix_merge_commit_rejected`, `hotfix_parent_mismatch`, `hotfix_commit_count_invalid`, or another candidate graph failure.
+
+### Root cause
+
+The requested production hotfix is not proven to be exactly one direct non-merge child of the current production SHA recorded consistently by the checker, deployment evidence ledger, and production configuration inventory.
+
+### Read-only diagnosis
+
+Inspect the exact candidate and base SHAs, sole parent, commit count, changed-file count, clean worktree, unchanged `HEAD`, and the three tracked production-SHA records. Do not move a ref or modify the candidate to manufacture passing evidence.
+
+### Fix
+
+Recreate the candidate from the recorded production SHA with one reviewed commit, or use the ordinary `main`-descendant path when the intended release actually includes current `main`. Re-run the checker in the matching mode.
+
+### Acceptance
+
+The checker reports `candidate_mode: production_hotfix`, matching production and hotfix base SHAs, one direct commit, a clean unchanged candidate, successful repository verification, and `local_candidate: ok`. Shared-ingress verification either passes for a sensitive-path change or reports `inherited_unchanged_from_production` when the exact application-only diff leaves every protected ingress/operations path unchanged.
+
+### Forbidden actions
+
+Do not bypass the checker, move `main`, merge or rebase merely to satisfy ancestry, create a merge-and-revert candidate, broaden the release to unrelated changes, or infer push/release authority from a passing check.
+
 ## Docker manifest or proxy-digest mismatch
 
 ### Symptom
