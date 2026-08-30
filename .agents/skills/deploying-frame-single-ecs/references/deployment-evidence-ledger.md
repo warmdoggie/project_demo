@@ -6,9 +6,9 @@ This is a current non-secret state ledger, not a substitute for root-only eviden
 
 | Item | Current record |
 | --- | --- |
-| Current deployment SHA | `c6a2c9a063735f575eaa4fa9ab86d89bea6e8ef3` |
-| Approved application rollback SHA | `469908fea8a76d1335e5ff9fe0b5b42474928458` |
-| GitLab `main` at release | `c6a2c9a063735f575eaa4fa9ab86d89bea6e8ef3` |
+| Current deployment SHA | `6f817998576a025b73364426ff3565b9dd284680` |
+| Approved application rollback SHA | `6f817998576a025b73364426ff3565b9dd284680` |
+| GitLab `main` at release | `6f817998576a025b73364426ff3565b9dd284680` |
 
 ## Authorization context
 
@@ -20,7 +20,7 @@ This is a current non-secret state ledger, not a substitute for root-only eviden
 
 | Area | Status | Non-secret conclusion |
 | --- | --- | --- |
-| Exact-SHA production release | Accepted | The root operations snapshot, clean checkout, image labels, runtime `APP_VERSION`, release state, loopback health, and public HTTPS health identified `c6a2c9a063735f575eaa4fa9ab86d89bea6e8ef3`; the previous release recorded by the atomic state file is `dd9248a95edbbe145bd94b847ab718d58e348901`. |
+| Exact-SHA production release | Accepted | The root operations snapshot, clean checkout, image labels, runtime `APP_VERSION`, release state, loopback health, and public HTTPS health identified `6f817998576a025b73364426ff3565b9dd284680`; the previous release recorded by the atomic state file is `e8f07c021265615e59d626185dcb50431a7af0b3`. |
 | PostgreSQL pre-release backup | Accepted | The release completed a verified PostgreSQL backup to the approved private OSS backup scope before activation. Checksums and object identity remain root-only evidence. |
 | Visual artifact authority | Accepted | The non-secret key ID is configured and the approval secret is present in the protected root environment. Presence and format were verified without displaying the secret. An isolated candidate probe passed before the successful same-SHA retry. |
 | Prompt workspace request injection | Accepted | The suite prompt workspace uses an explicitly injected request client and loads before the main application script; the exact release includes the regression coverage. |
