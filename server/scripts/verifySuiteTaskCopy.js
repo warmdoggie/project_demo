@@ -212,17 +212,30 @@ async function verifySuccessfulCopy() {
 }
 
 async function verifyAuthorizationAndValidation() {
+  const ownerFork = createHarness({ idPrefix: "owner_fork" });
+  const ownerResult = await copySuiteTask("task_source", {
+    ...request(),
+    title: "Edited powder suite",
+    productName: "Edited powder"
+  }, OWNER, ownerFork.dependencies);
+  assert.equal(ownerResult.created, true, "A task owner can fork their own suite into a fresh task");
+  assert.equal(ownerResult.task.ownerUserId, OWNER.id);
+  assert.equal(ownerResult.task.copiedFromTaskId, "task_source");
+  assert.equal(ownerResult.task.title, "Edited powder suite");
+  assert.equal(ownerResult.task.productName, "Edited powder");
+
   const nonAdmin = createHarness();
   await expectHttpError(
     () => copySuiteTask("task_source", request(), { id: "user_operator", role: "operator" }, nonAdmin.dependencies),
-    403,
-    "FORBIDDEN"
+    404,
+    "NOT_FOUND"
   );
   assert.equal(nonAdmin.putCount(), 0);
 
   const ownTask = createHarness();
   ownTask.holder.current.tasks[0].ownerUserId = ADMIN.id;
-  await expectHttpError(() => copySuiteTask("task_source", request(), ADMIN, ownTask.dependencies), 409, "SUITE_TASK_COPY_CONFLICT");
+  const ownAdminResult = await copySuiteTask("task_source", request(), ADMIN, ownTask.dependencies);
+  assert.equal(ownAdminResult.created, true, "An administrator can also fork their own suite");
 
   const nonSuite = createHarness();
   nonSuite.holder.current.tasks[0].workflowType = "single";

@@ -826,6 +826,129 @@ async function verifyConfirmedPlanResumeSkipsPlanCreation() {
   assert.equal(snapshot.stage, "prompts", "The existing confirmed checkpoint returns to its Prompt stage");
 }
 
+async function verifyEditedServerTaskForksNewAnalysis() {
+  const copyRequestId = "9b6ecaf0-047f-4f0b-b6f8-9d306541d768";
+  const sourcePlan = {
+    ...planResultFor("task_fork_source", "Fork Source"),
+    status: "confirmed"
+  };
+  const sourceItem = promptItemFor("task_fork_source");
+  const copiedTask = {
+    id: "task_fork_target",
+    workflowType: "suite",
+    productName: "Original Product",
+    ownerUserId: "user_a",
+    clientSubmissionId: copyRequestId,
+    updatedAt: "2026-08-31T05:00:00.000Z"
+  };
+  const copiedAssets = [{
+    id: "asset_fork_target",
+    taskId: copiedTask.id,
+    type: "product_standard",
+    workspaceAssetSource: "task"
+  }];
+  const forkPlan = {
+    ...planResultFor(copiedTask.id, "Edited Product"),
+    id: "plan_fork_target",
+    taskId: copiedTask.id,
+    status: "analyzed"
+  };
+  const requests = [];
+  let creationInput = null;
+  const harness = createWorkspaceBehaviorHarness({
+    copyRequestId,
+    productCardAssets: [],
+    async runPromptOptimizationPlanCreation(options) {
+      creationInput = options.collectInput();
+      await options.onTaskCreated(copiedTask);
+      options.onAssetsReady({ standardAssets: copiedAssets, styleAssets: [] });
+      options.onPlanCreated(forkPlan);
+      return { task: copiedTask, standardAssets: copiedAssets, styleAssets: [], plan: forkPlan };
+    }
+  });
+  const workspaceApi = harness.mount({
+    request: async (apiPath, options) => {
+      requests.push({ apiPath, options });
+      if (apiPath === "/api/tasks/task_fork_source/copies") {
+        return { task: copiedTask, assets: copiedAssets, created: true };
+      }
+      throw new Error(`Unexpected request: ${apiPath}`);
+    }
+  });
+  const detail = taskDetailFor("task_fork_source", "Original Product", {
+    plan: sourcePlan,
+    items: [sourceItem]
+  });
+  detail.task.clientSubmissionId = "162f70a5-9976-4a55-ae7d-99bc7db47b59";
+  detail.assets = [{
+    id: "asset_fork_source",
+    taskId: detail.task.id,
+    type: "product_standard",
+    workspaceAssetSource: "task"
+  }];
+  await workspaceApi.openServerTask(detail, {
+    workspaceRef: { source: "server-task", id: detail.task.id }
+  });
+  workspaceApi.setStage("facts");
+  harness.byId("temuProductName").value = "Edited Product";
+
+  await workspaceApi.createPromptOptimizationPlan();
+
+  assert.deepEqual(requests.map(({ apiPath }) => apiPath).filter((apiPath) => apiPath.includes("/copies")), [
+    "/api/tasks/task_fork_source/copies"
+  ], "Editing restored facts forks the source task before analysis");
+  assert.equal(requests[0].options.body.productName, "Edited Product",
+    "The forked task is labeled from the edited facts");
+  assert.equal(creationInput.productName, "Edited Product");
+  assert.equal(creationInput.existingTask.id, copiedTask.id,
+    "New analysis binds to the copied task instead of the source task");
+  assert.equal(creationInput.clientSubmissionId, copyRequestId,
+    "The copied task owns a fresh idempotency identity");
+  assert.equal(workspaceApi.getWorkspaceSnapshot("server-task:task_fork_source").plan.id, sourcePlan.id,
+    "Forking preserves the source task checkpoint");
+  assert.equal(workspaceApi.getWorkspaceSnapshot("server-task:task_fork_source").forkRequestId, "",
+    "A completed fork releases its idempotency key so a later edit can create another task");
+  assert.equal(workspaceApi.getWorkspaceSnapshot("server-task:task_fork_target").plan.id, forkPlan.id,
+    "The edited facts produce a separate task and Plan");
+}
+
+async function verifyUnchangedCuratedServerTaskResumesWithoutFork() {
+  const requests = [];
+  const plan = {
+    ...planResultFor("task_curated_resume", "Curated Resume"),
+    status: "confirmed",
+    pipelineVersion: "identity_creative_v1",
+    creativeInputMode: "curated_template",
+    userDirection: "Saved curated suite direction"
+  };
+  const item = promptItemFor("task_curated_resume");
+  const harness = createWorkspaceBehaviorHarness({ productCardAssets: [] });
+  const workspaceApi = harness.mount({
+    request: async (apiPath, options) => {
+      requests.push({ apiPath, options });
+      throw new Error(`Unexpected request: ${apiPath}`);
+    }
+  });
+  const detail = taskDetailFor("task_curated_resume", "Curated Product", { plan, items: [item] });
+  detail.assets = [{
+    id: "asset_curated_resume",
+    taskId: detail.task.id,
+    type: "product_standard",
+    workspaceAssetSource: "task"
+  }];
+  await workspaceApi.openServerTask(detail, {
+    workspaceRef: { source: "server-task", id: detail.task.id }
+  });
+
+  assert.equal(harness.byId("temuCreativeInputMode").value, "curated_template");
+  assert.equal(harness.byId("temuSuiteTemplateDraft").value, "Saved curated suite direction");
+  await workspaceApi.createPromptOptimizationPlan();
+
+  assert.equal(requests.some(({ apiPath }) => apiPath.includes("/copies")), false,
+    "An unchanged curated task resumes its checkpoint instead of creating a duplicate task");
+  assert.equal(workspaceApi.getWorkspaceSnapshot("server-task:task_curated_resume").plan.id, plan.id);
+}
+
 async function verifyReviewedPlanResumeRetriesPlanningInPlace() {
   let creationCalls = 0;
   const requests = [];
@@ -1812,7 +1935,9 @@ async function verifyBlankRestoreAndCompleteServerTask() {
 
   formIds.forEach((id) => assert.equal(
     harness.byId(id).value,
-    id === "temuPromptPipelineVersion" ? "legacy_v5" : "",
+    id === "temuPromptPipelineVersion" ? "legacy_v5"
+      : id === "temuCreativeInputMode" ? "freeform"
+        : "",
     `${id} must restore its empty-draft default for draft B`
   ));
   assert.equal(harness.byId("temuPlanItems").innerHTML, "");
@@ -2505,6 +2630,8 @@ async function verifyPromptExecutionLogSeparatesLatestFromHistory() {
     verifyServerRetryBindsExistingTask,
     verifyFailedDraftPlanRetriesAnalysisInPlace,
     verifyConfirmedPlanResumeSkipsPlanCreation,
+    verifyEditedServerTaskForksNewAnalysis,
+    verifyUnchangedCuratedServerTaskResumesWithoutFork,
     verifyReviewedPlanResumeRetriesPlanningInPlace,
     verifyActiveReviewedPlanCannotSubmitAgain,
     verifyExpiredIdentityPlanningClaimResumesThroughDirection,

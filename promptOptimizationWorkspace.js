@@ -380,6 +380,101 @@ if (typeof document !== "undefined") (function definePromptOptimizationWorkspace
     return collectSuiteSlots().map(({ slotType, userDirection }) => ({ slotType, userDirection }));
   }
 
+  function comparableText(value) {
+    return String(value || "").replace(/\r\n/g, "\n").trim();
+  }
+
+  function comparableAssetIds(assets) {
+    return (assets || []).map((asset) => String(asset?.id || "")).filter(Boolean).sort();
+  }
+
+  function serverTaskInputsChanged(snapshot) {
+    if (snapshot?.workspaceRef?.source !== "server-task" || !snapshot.plan) return false;
+    const factFieldIds = [
+      "temuProductName", "temuBrand", "temuDimensions", "temuPackageText", "temuSkus",
+      "temuClaims", "temuUsageAdvice", "temuModelProfile", "temuVisualStyle", "temuPromptPipelineVersion"
+    ];
+    if (factFieldIds.some((id) => comparableText(document.querySelector(`#${id}`)?.value)
+      !== comparableText(snapshot.formValues?.[id]))) return true;
+    const pipelineVersion = comparableText(document.querySelector("#temuPromptPipelineVersion")?.value) || "legacy_v5";
+    if (pipelineVersion === "identity_creative_v1") {
+      const currentMode = value("temuCreativeInputMode") === "curated_template" ? "curated_template" : "freeform";
+      const savedMode = snapshot.plan.creativeInputMode === "curated_template" ? "curated_template" : "freeform";
+      if (currentMode !== savedMode) return true;
+      const currentDirection = currentMode === "curated_template"
+        ? value("temuSuiteTemplateDraft")
+        : value("temuCreativeDirection");
+      if (comparableText(currentDirection) !== comparableText(snapshot.plan.userDirection)) return true;
+    }
+    if ([...localFilesByInput.values()].some((files) => files.length)) return true;
+    const currentStandardIds = comparableAssetIds(window.FrameAssetLibrary?.get("temuProductIdentityFiles"));
+    const currentStyleIds = comparableAssetIds(window.FrameAssetLibrary?.get("temuCreativeReferenceFiles"));
+    if (JSON.stringify(currentStandardIds) !== JSON.stringify(comparableAssetIds(snapshot.standardAssets))) return true;
+    if (JSON.stringify(currentStyleIds) !== JSON.stringify(comparableAssetIds(snapshot.styleAssets))) return true;
+    const currentSlots = rawSuiteSlotDrafts().map(({ slotType, userDirection }) => ({
+      slotType: comparableText(slotType), userDirection: comparableText(userDirection)
+    }));
+    const savedSlots = (snapshot.plan.suiteSlots || snapshot.suiteSlotDrafts || []).map(({ slotType, userDirection }) => ({
+      slotType: comparableText(slotType), userDirection: comparableText(userDirection)
+    }));
+    return JSON.stringify(currentSlots) !== JSON.stringify(savedSlots);
+  }
+
+  async function forkEditedServerTask(operation, sourceSnapshot) {
+    const captured = captureDraft();
+    const selectedStandards = [...(window.FrameAssetLibrary?.get("temuProductIdentityFiles") || [])];
+    const selectedStyles = [...(window.FrameAssetLibrary?.get("temuCreativeReferenceFiles") || [])];
+    const copyRequestId = sourceSnapshot.forkRequestId || global.crypto.randomUUID();
+    if (!sourceSnapshot.forkRequestId) {
+      updateSuiteOperation(operation, (snapshot) => ({ ...snapshot, forkRequestId: copyRequestId }));
+    }
+    const productName = comparableText(captured.formValues?.temuProductName) || comparableText(sourceSnapshot.task?.productName);
+    const copied = await apiRequest(`/api/tasks/${encodeURIComponent(sourceSnapshot.task.id)}/copies`, {
+      method: "POST",
+      body: {
+        expectedUpdatedAt: sourceSnapshot.task.updatedAt,
+        copyRequestId,
+        title: `${productName} \u00b7 TEMU Prompt \u4f18\u5316`,
+        productName
+      }
+    });
+    updateSuiteOperation(operation, (snapshot) => ({ ...snapshot, forkRequestId: "" }));
+    const nextRef = { source: "server-task", id: copied.task.id, workflowType: "suite" };
+    await global.FrameGenerationWorkspace?.activateServerTask?.(copied.task.id);
+    const copiedAssets = copied.assets || [];
+    const standardTypes = new Set(["product_standard", "product_white_bg", "product_angle"]);
+    const reusableSelections = (assets) => assets.filter((asset) => (
+      asset.workspaceAssetSource !== "task" && asset.taskId !== sourceSnapshot.task.id
+    ));
+    const forkSnapshot = {
+      ...global.FrameSuiteWorkspaceState.createEmptySuiteSnapshot(nextRef),
+      ...captured,
+      workspaceRef: nextRef,
+      clientSubmissionId: copied.task.clientSubmissionId || copyRequestId,
+      task: copied.task,
+      selectedAssets: [],
+      standardAssets: [
+        ...copiedAssets.filter((asset) => standardTypes.has(asset.type)),
+        ...reusableSelections(selectedStandards)
+      ],
+      styleAssets: [
+        ...copiedAssets.filter((asset) => asset.type === "reference_layout"),
+        ...reusableSelections(selectedStyles)
+      ],
+      plan: null,
+      items: [],
+      jobs: [],
+      versions: [],
+      stage: "facts",
+      activity: { planning: false, approving: false, generating: false }
+    };
+    suiteStore.activate(nextRef, forkSnapshot);
+    await activeRender;
+    operation.key = global.FrameSuiteWorkspaceState.suiteWorkspaceKey(nextRef);
+    operation.workspaceRef = nextRef;
+    return operationSnapshot(operation);
+  }
+
   function captureDraft() {
     syncSuiteSlotDraftsFromDom();
     const clientSubmissionId = activeWorkspaceState.capture().clientSubmissionId;
@@ -1257,12 +1352,15 @@ if (typeof document !== "undefined") (function definePromptOptimizationWorkspace
   async function createPromptOptimizationPlan() {
     if (state.readOnly) return;
     const operation = beginSuiteOperation();
-    const initialSnapshot = operationSnapshot(operation);
+    let initialSnapshot = operationSnapshot(operation);
     if (initialSnapshot?.activity?.planning || initialSnapshot?.activity?.approving) return;
     let taskPromotion = null;
     let captured = null;
     let planningStarted = false;
     try {
+      if (serverTaskInputsChanged(initialSnapshot)) {
+        initialSnapshot = await forkEditedServerTask(operation, initialSnapshot);
+      }
       const existingServerPlan = operation.workspaceRef.source === "server-task"
         ? initialSnapshot?.plan
         : null;

@@ -26,7 +26,12 @@ function normalizeCopyInput(input) {
   if (!UUID_PATTERN.test(copyRequestId)) {
     throw createHttpError(400, "VALIDATION_ERROR", "copyRequestId must be a UUID string");
   }
-  return { expectedUpdatedAt, copyRequestId };
+  return {
+    expectedUpdatedAt,
+    copyRequestId,
+    title: text(input?.title),
+    productName: text(input?.productName)
+  };
 }
 
 function copyConflict(message, details) {
@@ -35,8 +40,8 @@ function copyConflict(message, details) {
 
 function requireCopyableSource(db, sourceTaskId, actor) {
   const source = findTaskForAccess(db, sourceTaskId, actor, "read");
-  if (source.ownerUserId === actor.id) {
-    throw copyConflict("The task already belongs to the current user");
+  if (source.ownerUserId !== actor.id && actor.role !== "admin") {
+    throw createHttpError(403, "FORBIDDEN", "Administrator role is required to copy another user's task");
   }
   if (source.workflowType !== "suite") {
     throw copyConflict("Only suite tasks can be copied into this workspace");
@@ -56,12 +61,12 @@ function assetsForTask(db, taskId) {
   return (db.assets || []).filter((asset) => asset.taskId === taskId);
 }
 
-function projectCopiedTask(source, actor, taskId, copyRequestId, now) {
+function projectCopiedTask(source, actor, taskId, normalized, now) {
   return {
     id: taskId,
-    title: text(source.title),
+    title: normalized.title || text(source.title),
     sku: text(source.sku),
-    productName: text(source.productName),
+    productName: normalized.productName || text(source.productName),
     platform: text(source.platform) || "TEMU",
     workflowType: "suite",
     imageTypes: copyValue(source.imageTypes, []),
@@ -73,9 +78,9 @@ function projectCopiedTask(source, actor, taskId, copyRequestId, now) {
     ownershipState: "owned",
     status: "draft",
     submissionStatus: "preparing",
-    clientSubmissionId: copyRequestId,
+    clientSubmissionId: normalized.copyRequestId,
     copiedFromTaskId: source.id,
-    copyRequestId,
+    copyRequestId: normalized.copyRequestId,
     createdAt: now,
     updatedAt: now
   };
@@ -120,9 +125,6 @@ async function removeCreatedObjects(objectStorage, keys) {
 
 async function copySuiteTask(sourceTaskId, input, actorInput, dependencies = {}) {
   const actor = normalizeActor(actorInput);
-  if (actor.role !== "admin") {
-    throw createHttpError(403, "FORBIDDEN", "Administrator role is required");
-  }
   const normalized = normalizeCopyInput(input);
   const read = dependencies.readDatabase || readDatabase;
   const update = dependencies.updateDatabase || updateDatabase;
@@ -149,7 +151,7 @@ async function copySuiteTask(sourceTaskId, input, actorInput, dependencies = {})
     source,
     actor,
     allocateId("task"),
-    normalized.copyRequestId,
+    normalized,
     now
   );
   const createdObjectKeys = [];

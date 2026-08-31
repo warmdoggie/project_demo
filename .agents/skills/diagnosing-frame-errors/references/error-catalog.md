@@ -146,6 +146,20 @@ Search by the visible message first, then by module, workflow, status code, or s
 - Confirmed: `2026-08-28`
 - Supersedes: None
 
+## Returning to facts after a completed suite restores the old Prompt instead of analyzing edited information
+
+- Module: `promptOptimizationWorkspace.js`, `suiteWorkspaceState.js`, `server/services/suiteTaskCopyService.js`, `server/routes/tasks.js`, `server/scripts/verifyPromptOptimizationUi.js`, `server/scripts/verifySuiteTaskCopy.js`, `server/scripts/verifySuiteTaskCopyHttp.js`
+- Trigger: Open an owned suite task with an existing Prompt Plan, return to the facts stage, edit product facts, direction, slots, or source assets, then click the Plan creation action again.
+- Error signature: The workspace immediately returns to the old Prompt checkpoint, makes no task-copy or Plan-creation request, and discards the edited facts from the execution path.
+- Misleading wrapper: The facts form remains editable and the action looks like a new analysis submission, while persisted-checkpoint dispatch treats every server task with a Plan as an unchanged resume.
+- Root cause: Stage navigation changed only the visible panel. `createPromptOptimizationPlan()` selected its `existingServerPlan` resume branch solely from the server-task identity and Plan status, without comparing the current facts, direction, slots, or assets with the restored snapshot.
+- Fix: Compare normalized current preparation inputs with the restored server snapshot. Resume the existing checkpoint when they are unchanged; when they differ, idempotently copy the owned suite task and its source assets, activate the fresh task, preserve the source task and Plan, bind the edited form to a fresh submission identity, and run normal analysis/Plan creation on the copy. Restore curated-template mode and its saved direction so an unchanged curated task does not fork accidentally, and release a completed fork key so later edits can create another task.
+- Regression test: `verifyEditedServerTaskForksNewAnalysis` in `server/scripts/verifyPromptOptimizationUi.js` failed with zero copy requests before the repair and now proves separate source/target Plans, edited input propagation, copied-task identity, source preservation, and fork-key release. `verifyUnchangedCuratedServerTaskResumesWithoutFork` protects unchanged checkpoint continuation. The suite-copy service and HTTP verifiers prove owner authorization, independent assets, idempotency, and retained administrator copy behavior.
+- Verification: `node server/scripts/verifyPromptOptimizationUi.js`; `node server/scripts/verifySuiteWorkspaceState.js`; `node server/scripts/verifySuiteTaskCopy.js`; `npm.cmd run verify:suite-task-copy-http`; `npm.cmd run verify:workspace-ui`; `npm.cmd run verify:product-card-ui`; `npm.cmd run encoding:check`; `git diff --check`
+- Evidence: Observed working-tree RED with expected `POST /api/tasks/task_fork_source/copies` but actual request list `[]`, followed by focused GREEN on `2026-08-31`; no Provider request was made.
+- Confirmed: `2026-08-31`
+- Supersedes: None
+
 ## `VALIDATION_ERROR: comparison.creativeDirection must use Simplified Chinese` with `paired_comparison`
 
 - Module: `server/services/promptReviewLocalization.js`, `server/agents/creativeIrValidator.js`, `server/agents/openaiCompatibleTemuPromptAgent.js`, `server/scripts/verifyPromptAgentProvider.js`

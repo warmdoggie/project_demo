@@ -62,7 +62,7 @@ router.post("/:id/sidebar-removal", requireRole(["admin", "operator", "designer"
   }
 });
 
-router.post("/:id/copies", requireRole(["admin"]), async (req, res, next) => {
+router.post("/:id/copies", requireRole(["admin", "operator", "designer"]), async (req, res, next) => {
   try {
     const result = await suiteTaskCopyService.copySuiteTask(
       req.params.id,

@@ -6,7 +6,7 @@
   const workspaceFieldIds = [
     "temuProductName", "temuBrand", "temuDimensions", "temuPackageText", "temuSkus",
     "temuClaims", "temuUsageAdvice", "temuModelProfile", "temuVisualStyle",
-    "temuPromptPipelineVersion", "temuCreativeDirection"
+    "temuPromptPipelineVersion", "temuCreativeInputMode", "temuCreativeDirection", "temuSuiteTemplateDraft"
   ];
   const workspaceSources = new Set(["local-draft", "server-task"]);
   const standardAssetTypes = new Set(["product_standard", "product_white_bg", "product_angle"]);
@@ -217,7 +217,13 @@
         temuModelProfile: String(facts.modelProfile || ""),
         temuVisualStyle: String(plan?.visualStyle || task.brief?.visualStyle || facts.visualStyle || ""),
         temuPromptPipelineVersion: pipelineVersion,
-        temuCreativeDirection: pipelineVersion === "identity_creative_v1" ? String(plan?.userDirection || "") : ""
+        temuCreativeInputMode: plan?.creativeInputMode === "curated_template" ? "curated_template" : "freeform",
+        temuCreativeDirection: pipelineVersion === "identity_creative_v1" && plan?.creativeInputMode !== "curated_template"
+          ? String(plan?.userDirection || "")
+          : "",
+        temuSuiteTemplateDraft: pipelineVersion === "identity_creative_v1" && plan?.creativeInputMode === "curated_template"
+          ? String(plan?.userDirection || "")
+          : ""
       },
       selectedAssets: assets,
       standardAssets: assets.filter((asset) => standardAssetTypes.has(asset.type)),

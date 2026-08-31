@@ -137,8 +137,16 @@ async function main() {
     expectError(unauthenticated, 401, "UNAUTHORIZED");
 
     const ownerCookie = await login("owner@example.com");
-    const nonAdmin = await request(ownerCookie, "POST", "/api/tasks/task_foreign_suite/copies", copyBody());
-    expectError(nonAdmin, 403, "FORBIDDEN");
+    const ownerFork = await request(ownerCookie, "POST", "/api/tasks/task_foreign_suite/copies", {
+      ...copyBody(),
+      title: "Edited owner suite",
+      productName: "Edited owner product"
+    });
+    assert.equal(ownerFork.status, 201, JSON.stringify(ownerFork.body));
+    assert.equal(ownerFork.body.data.task.ownerUserId, "user_owner");
+    assert.equal(ownerFork.body.data.task.title, "Edited owner suite");
+    assert.equal(ownerFork.body.data.task.productName, "Edited owner product");
+    cases += 1;
 
     const adminCookie = await login("admin@example.com");
     const created = await request(adminCookie, "POST", "/api/tasks/task_foreign_suite/copies", copyBody());
@@ -154,7 +162,9 @@ async function main() {
     assert.equal(replayed.status, 200, JSON.stringify(replayed.body));
     assert.equal(replayed.body.data.created, false);
     assert.equal(replayed.body.data.task.id, created.body.data.task.id);
-    assert.equal(database.current.tasks.filter((task) => task.copiedFromTaskId === "task_foreign_suite").length, 1);
+    assert.equal(database.current.tasks.filter((task) => (
+      task.copiedFromTaskId === "task_foreign_suite" && task.ownerUserId === "user_admin"
+    )).length, 1);
     cases += 1;
 
     const stale = await request(
@@ -173,7 +183,7 @@ async function main() {
     );
     expectError(missing, 404, "NOT_FOUND");
 
-    assert.equal(database.current.auditLogs.filter((entry) => entry.action === "task.copied").length, 1);
+    assert.equal(database.current.auditLogs.filter((entry) => entry.action === "task.copied").length, 2);
     assert.equal(database.current.promptOptimizationPlans.length, 0);
     assert.equal(database.current.generationJobs.length, 0);
     process.stdout.write(`${JSON.stringify({ ok: true, cases })}\n`);
