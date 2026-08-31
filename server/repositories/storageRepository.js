@@ -42,6 +42,18 @@ async function readDatabase() {
   return getRepository().readDatabase();
 }
 
+async function readUserById(userId) {
+  return getRepository().readUserById(userId);
+}
+
+async function readTaskListDatabase(actor) {
+  return getRepository().readTaskListDatabase(actor);
+}
+
+async function readGenerationAdoptionMetricsDatabase(actor) {
+  return getRepository().readGenerationAdoptionMetricsDatabase(actor);
+}
+
 async function readTaskWorkspaceSummaryDatabase(actor) {
   return getRepository().readTaskWorkspaceSummaryDatabase(actor);
 }
@@ -128,7 +140,10 @@ module.exports = {
   getTaskWorkspaceSummaryVersion,
   listErrorEventRecords,
   readDatabase,
+  readGenerationAdoptionMetricsDatabase,
+  readTaskListDatabase,
   readTaskWorkspaceSummaryDatabase,
+  readUserById,
   releaseGenerationSlotClaim,
   releaseVisualAnnotationProject,
   renewGenerationSlotClaim,

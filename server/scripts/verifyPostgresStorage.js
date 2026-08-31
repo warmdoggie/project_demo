@@ -192,6 +192,35 @@ async function main() {
       { id: "other-summary-user", name: "Other Summary User", email: "other-summary@example.com" },
       { id: "summary-user", name: "Summary User", email: "summary@example.com" }
     ], "Administrator summaries should load only the visible owners' minimal user fields");
+    const startupUser = await storageRepository.readUserById("summary-user");
+    assert.deepStrictEqual(startupUser, {
+      id: "summary-user", name: "Summary User", email: "summary@example.com"
+    }, "Session attachment must read one projected user instead of the database snapshot");
+    const startupTasks = await storageRepository.readTaskListDatabase(summaryActor);
+    assert.deepStrictEqual(startupTasks.tasks, [{
+      id: roundTripTask.id,
+      title: "Projected task",
+      ownerUserId: "summary-user",
+      workflowType: "suite",
+      status: "generating",
+      updatedAt: "2026-01-04T04:05:06.000Z",
+      brief: { promptText: "must-not-load" }
+    }]);
+    assert.deepStrictEqual(startupTasks.generationJobs, [{
+      id: "summary-job", taskId: roundTripTask.id, status: "running", progress: 25,
+      completedCount: 1, requestedCount: 4, failedCount: 0,
+      createdAt: "2026-01-04T04:06:00.000Z"
+    }], "The workspace list must load only its latest projected job");
+    const startupMetrics = await storageRepository.readGenerationAdoptionMetricsDatabase(summaryActor);
+    assert.deepStrictEqual(startupMetrics.tasks, [{
+      id: roundTripTask.id,
+      ownerUserId: "summary-user",
+      brief: { productCardSource: {} }
+    }]);
+    assert.equal(startupMetrics.generatedVersions[0].objectKey, undefined,
+      "Metrics projections must never load generated object keys");
+    assert.equal(startupMetrics.generationJobs[0].requestSnapshot, undefined,
+      "Metrics projections must never load provider request snapshots");
     const summaryVersionBefore = await storageRepository.getTaskWorkspaceSummaryVersion(summaryActor);
     const otherSummaryVersionBefore = await storageRepository.getTaskWorkspaceSummaryVersion(otherSummaryActor);
     await storageRepository.appendErrorEventRecord({
@@ -218,7 +247,7 @@ async function main() {
     assert(httpVerifier.includes('STORAGE_DRIVER: "postgres"'),
       "HTTP verification should pass PostgreSQL to the child server");
 
-    console.log(JSON.stringify({ ok: true, cases: 16 }, null, 2));
+    console.log(JSON.stringify({ ok: true, cases: 21 }, null, 2));
   } finally {
     if (postgresRepository) await postgresRepository.getPool().end();
     await adminPool.query(`DROP DATABASE IF EXISTS ${databaseName} WITH (FORCE)`);

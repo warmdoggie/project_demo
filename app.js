@@ -569,6 +569,22 @@ function detachGenerationWorkspaceRuntime({ coordinator, taskList, detach }) {
   return drain;
 }
 
+function createUnauthorizedSessionTransition({
+  getCurrentUser = () => null,
+  clearCurrentUser = () => {},
+  showLogin = () => {}
+} = {}) {
+  let promptedWithoutUser = false;
+  return function transition() {
+    const authenticated = Boolean(getCurrentUser());
+    if (!authenticated && promptedWithoutUser) return false;
+    if (authenticated) clearCurrentUser();
+    promptedWithoutUser = true;
+    showLogin();
+    return authenticated;
+  };
+}
+
 function singleRecoveryTarget(detail = {}) {
   const slot = detail.job?.slots?.find((item) => (
     item.status === "failed"
@@ -597,6 +613,7 @@ if (typeof module !== "undefined" && module.exports) {
     bindSuiteRevisionSelector,
     createGenerationActivationErrorReporter,
     createGenerationWorkspaceRuntime,
+    createUnauthorizedSessionTransition,
     detachGenerationWorkspaceRuntime,
     captureSuiteRevisionTargets,
     suiteRevisionSelectionState,
@@ -1559,6 +1576,12 @@ function escapeHtml(value) {
     .replaceAll("'", "&#039;");
 }
 
+const unauthorizedSessionTransition = createUnauthorizedSessionTransition({
+  getCurrentUser: () => currentUser,
+  clearCurrentUser: () => updateAuthUI(null),
+  showLogin: () => showAuthModal("请先登录后再继续操作。")
+});
+
 async function apiRequest(path, options = {}) {
   const isFormData = typeof FormData !== "undefined" && options.body instanceof FormData;
   const response = await fetch(`${API_BASE_URL}${path}`, {
@@ -1581,7 +1604,7 @@ async function apiRequest(path, options = {}) {
     error.code = payload?.error?.code;
     error.details = payload?.error?.details;
     if (error.status === 401) {
-      showAuthModal("请先登录后再继续操作。");
+      unauthorizedSessionTransition();
     }
     throw error;
   }

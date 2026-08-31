@@ -89,6 +89,186 @@ async function readDatabase() {
   return readDatabaseWithClient(getPool());
 }
 
+async function readUserById(userId) {
+  await ensureDatabase();
+  const result = await getPool().query(`
+    SELECT jsonb_strip_nulls(jsonb_build_object(
+      'id', data->'id', 'name', data->'name', 'email', data->'email',
+      'role', data->'role', 'status', data->'status',
+      'sessionVersion', data->'sessionVersion', 'preferences', data->'preferences'
+    )) AS data
+    FROM records
+    WHERE collection = 'users' AND id = $1
+    LIMIT 1
+  `, [String(userId || "")]);
+  return result.rows[0]?.data || null;
+}
+
+async function readTaskListDatabase(actor = {}) {
+  await ensureDatabase();
+  const { id: actorId, isAdmin } = taskWorkspaceSummaryActor(actor);
+  const result = await getPool().query(`
+    WITH visible_tasks AS (
+      SELECT id, data FROM records
+      WHERE collection = 'tasks' AND ($2::boolean OR data->>'ownerUserId' = $1)
+    ), latest_jobs AS (
+      SELECT DISTINCT ON (records.data->>'taskId') records.data
+      FROM records JOIN visible_tasks ON visible_tasks.id = records.data->>'taskId'
+      WHERE records.collection = 'generationJobs'
+      ORDER BY records.data->>'taskId', records.data->>'createdAt' DESC NULLS LAST, records.id DESC
+    ), visible_owners AS (
+      SELECT DISTINCT data->>'ownerUserId' AS id FROM visible_tasks
+      WHERE NULLIF(data->>'ownerUserId', '') IS NOT NULL
+    )
+    SELECT collection, data FROM (
+      SELECT 'tasks'::text AS collection, jsonb_strip_nulls(jsonb_build_object(
+        'id', data->'id', 'title', data->'title', 'sku', data->'sku',
+        'productName', data->'productName', 'ownerUserId', data->'ownerUserId',
+        'workflowType', data->'workflowType', 'status', data->'status',
+        'platform', data->'platform', 'imageTypes', data->'imageTypes',
+        'createdAt', data->'createdAt', 'updatedAt', data->'updatedAt',
+        'brief', jsonb_strip_nulls(jsonb_build_object('promptText', data#>'{brief,promptText}'))
+      )) AS data FROM visible_tasks
+      UNION ALL
+      SELECT 'generationJobs', jsonb_strip_nulls(jsonb_build_object(
+        'id', data->'id', 'taskId', data->'taskId', 'status', data->'status',
+        'progress', data->'progress', 'completedCount', data->'completedCount',
+        'requestedCount', data->'requestedCount', 'failedCount', data->'failedCount',
+        'createdAt', data->'createdAt', 'updatedAt', data->'updatedAt'
+      )) FROM latest_jobs
+      UNION ALL
+      SELECT 'users', jsonb_strip_nulls(jsonb_build_object(
+        'id', records.data->'id', 'name', records.data->'name', 'email', records.data->'email'
+      )) FROM records JOIN visible_owners ON visible_owners.id = records.id
+      WHERE $2::boolean AND records.collection = 'users'
+    ) projected
+  `, [actorId, isAdmin]);
+  const database = { users: [], tasks: [], generationJobs: [] };
+  for (const row of result.rows) database[row.collection].push(row.data);
+  return database;
+}
+
+async function readGenerationAdoptionMetricsDatabase(actor = {}) {
+  await ensureDatabase();
+  const { id: actorId, isAdmin } = taskWorkspaceSummaryActor(actor);
+  const result = await getPool().query(`
+    WITH visible_tasks AS (
+      SELECT id, data FROM records
+      WHERE collection = 'tasks' AND ($2::boolean OR data->>'ownerUserId' = $1)
+    ), visible_versions AS (
+      SELECT records.id, records.data FROM records
+      JOIN visible_tasks ON visible_tasks.id = records.data->>'taskId'
+      WHERE records.collection = 'generatedVersions'
+    ), visible_jobs AS (
+      SELECT records.id, records.data FROM records
+      JOIN visible_tasks ON visible_tasks.id = records.data->>'taskId'
+      WHERE records.collection = 'generationJobs'
+    ), visible_plans AS (
+      SELECT records.id, records.data FROM records
+      JOIN visible_tasks ON visible_tasks.id = records.data->>'taskId'
+      WHERE records.collection = 'promptOptimizationPlans'
+    ), visible_item_ids AS (
+      SELECT data->>'promptOptimizationItemId' AS id FROM visible_versions
+      WHERE NULLIF(data->>'promptOptimizationItemId', '') IS NOT NULL
+      UNION
+      SELECT data->>'promptOptimizationItemId' AS id FROM visible_jobs
+      WHERE NULLIF(data->>'promptOptimizationItemId', '') IS NOT NULL
+    ), visible_cards AS (
+      SELECT DISTINCT data#>>'{brief,productCardSource,productCardId}' AS id FROM visible_tasks
+      WHERE NULLIF(data#>>'{brief,productCardSource,productCardId}', '') IS NOT NULL
+    )
+    SELECT collection, data FROM (
+      SELECT 'tasks'::text AS collection, jsonb_strip_nulls(jsonb_build_object(
+        'id', data->'id', 'ownerUserId', data->'ownerUserId',
+        'brief', jsonb_strip_nulls(jsonb_build_object(
+          'category', data#>'{brief,category}',
+          'productCardSource', jsonb_strip_nulls(jsonb_build_object(
+            'productCardId', data#>'{brief,productCardSource,productCardId}'
+          ))
+        ))
+      )) AS data FROM visible_tasks
+      UNION ALL
+      SELECT 'assets', jsonb_strip_nulls(jsonb_build_object(
+        'id', records.data->'id', 'taskId', records.data->'taskId', 'type', records.data->'type',
+        'metadata', jsonb_strip_nulls(jsonb_build_object(
+          'model', records.data#>'{metadata,model}', 'providerCost', records.data#>'{metadata,providerCost}',
+          'cost', records.data#>'{metadata,cost}'
+        ))
+      )) FROM records JOIN visible_tasks ON visible_tasks.id = records.data->>'taskId'
+      WHERE records.collection = 'assets'
+      UNION ALL
+      SELECT 'generatedVersions', jsonb_strip_nulls(jsonb_build_object(
+        'id', data->'id', 'taskId', data->'taskId', 'jobId', data->'jobId',
+        'promptOptimizationItemId', data->'promptOptimizationItemId', 'assetId', data->'assetId',
+        'slotId', data->'slotId', 'pipelineVersion', data->'pipelineVersion',
+        'imageType', data->'imageType', 'sourceType', data->'sourceType', 'status', data->'status',
+        'selectionCount', data->'selectionCount', 'isSelected', data->'isSelected',
+        'createdAt', data->'createdAt', 'versionNumber', data->'versionNumber'
+      )) FROM visible_versions
+      UNION ALL
+      SELECT 'generationJobs', jsonb_strip_nulls(jsonb_build_object(
+        'id', records.data->'id', 'taskId', records.data->'taskId',
+        'promptOptimizationItemId', records.data->'promptOptimizationItemId',
+        'repairOfVersionId', records.data->'repairOfVersionId', 'fidelityRepairPlan', records.data->'fidelityRepairPlan',
+        'pipelineVersion', records.data->'pipelineVersion',
+        'modelConfig', jsonb_strip_nulls(jsonb_build_object('model', records.data#>'{modelConfig,model}')),
+        'imageType', records.data->'imageType', 'createdAt', records.data->'createdAt',
+        'slots', COALESCE((SELECT jsonb_agg(jsonb_strip_nulls(jsonb_build_object(
+          'id', slot->'id', 'versionId', slot->'versionId', 'attemptCount', slot->'attemptCount',
+          'startedAt', slot->'startedAt', 'completedAt', slot->'completedAt',
+          'billing', jsonb_strip_nulls(jsonb_build_object('cost', slot#>'{billing,cost}')),
+          'usage', jsonb_strip_nulls(jsonb_build_object('cost', slot#>'{usage,cost}'))
+        )) ORDER BY ordinality)
+        FROM jsonb_array_elements(CASE WHEN jsonb_typeof(records.data->'slots') = 'array' THEN records.data->'slots' ELSE '[]'::jsonb END)
+        WITH ORDINALITY AS slots(slot, ordinality)), '[]'::jsonb)
+      )) FROM visible_jobs AS records
+      UNION ALL
+      SELECT 'generationOutcomes', jsonb_strip_nulls(jsonb_build_object(
+        'id', records.data->'id', 'versionId', records.data->'versionId', 'outcome', records.data->'outcome'
+      )) FROM records JOIN visible_versions ON visible_versions.id = records.data->>'versionId'
+      WHERE records.collection = 'generationOutcomes'
+      UNION ALL
+      SELECT 'promptOptimizationPlans', jsonb_strip_nulls(jsonb_build_object(
+        'id', records.data->'id', 'taskId', records.data->'taskId',
+        'pipelineVersion', records.data->'pipelineVersion',
+        'brief', jsonb_strip_nulls(jsonb_build_object('category', records.data#>'{brief,category}'))
+      )) FROM visible_plans AS records
+      UNION ALL
+      SELECT 'promptOptimizationItems', jsonb_strip_nulls(jsonb_build_object(
+        'id', records.data->'id', 'taskId', records.data->'taskId', 'planId', records.data->'planId',
+        'pipelineVersion', records.data->'pipelineVersion', 'slotType', records.data->'slotType',
+        'englishAdCopy', records.data->'englishAdCopy',
+        'copy', jsonb_strip_nulls(jsonb_build_object(
+          'text', records.data#>'{copy,text}', 'factRefs', records.data#>'{copy,factRefs}',
+          'factRef', records.data#>'{copy,factRef}'
+        ))
+      )) FROM records
+      WHERE records.collection = 'promptOptimizationItems' AND (
+        EXISTS (SELECT 1 FROM visible_tasks WHERE visible_tasks.id = records.data->>'taskId')
+        OR EXISTS (SELECT 1 FROM visible_item_ids WHERE visible_item_ids.id = records.id)
+        OR EXISTS (SELECT 1 FROM visible_plans WHERE visible_plans.id = records.data->>'planId')
+      )
+      UNION ALL
+      SELECT 'verificationReports', jsonb_strip_nulls(jsonb_build_object(
+        'id', records.data->'id', 'versionId', records.data->'versionId',
+        'createdAt', records.data->'createdAt', 'checks', records.data->'checks'
+      )) FROM records JOIN visible_versions ON visible_versions.id = records.data->>'versionId'
+      WHERE records.collection = 'verificationReports'
+      UNION ALL
+      SELECT 'productCards', jsonb_strip_nulls(jsonb_build_object(
+        'id', records.data->'id', 'category', records.data->'category'
+      )) FROM records JOIN visible_cards ON visible_cards.id = records.id
+      WHERE records.collection = 'productCards'
+    ) projected
+  `, [actorId, isAdmin]);
+  const database = {
+    tasks: [], assets: [], generatedVersions: [], generationJobs: [], generationOutcomes: [],
+    promptOptimizationPlans: [], promptOptimizationItems: [], verificationReports: [], productCards: []
+  };
+  for (const row of result.rows) database[row.collection].push(row.data);
+  return database;
+}
+
 function taskWorkspaceSummaryActor(actor = {}) {
   return {
     id: String(actor.id || "").trim(),
@@ -509,7 +689,10 @@ module.exports = {
   getPool,
   listErrorEventRecords,
   readDatabase,
+  readGenerationAdoptionMetricsDatabase,
+  readTaskListDatabase,
   readTaskWorkspaceSummaryDatabase,
+  readUserById,
   releaseGenerationSlotClaim,
   releaseVisualAnnotationProject,
   renewGenerationSlotClaim,

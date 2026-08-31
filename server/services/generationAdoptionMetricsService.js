@@ -1,4 +1,4 @@
-const { readDatabase, updateDatabase } = require("../repositories/storageRepository");
+const { readDatabase, readGenerationAdoptionMetricsDatabase, updateDatabase } = require("../repositories/storageRepository");
 const { createId } = require("../utils/ids");
 const { createHttpError } = require("../utils/errors");
 const { appendAuditLog } = require("./auditService");
@@ -211,7 +211,7 @@ function matchesFilters(sample, filters) {
 async function getGenerationAdoptionMetrics(actorInput, filterInput = {}) {
   const actor = normalizeActor(actorInput);
   const filters = normalizeFilters(filterInput);
-  const db = await readDatabase();
+  const db = await readGenerationAdoptionMetricsDatabase(actor);
   const taskIds = new Set(filterTasksForRead(db.tasks, actor).map(({ id }) => id));
   const assets = db.assets.filter(({ taskId }) => taskIds.has(taskId));
   const generatedAssetIds = generatedAssetIdsOf(assets);

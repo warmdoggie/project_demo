@@ -187,6 +187,47 @@ async function readDatabase() {
   return readDatabaseFile();
 }
 
+async function readUserById(userId) {
+  const database = await readDatabase();
+  return database.users.find((user) => user.id === String(userId || "")) || null;
+}
+
+async function readTaskListDatabase(actor = {}) {
+  const database = await readDatabase();
+  const isAdmin = String(actor.role || "").trim() === "admin";
+  const actorId = String(actor.id || "").trim();
+  const tasks = database.tasks.filter((task) => isAdmin || task.ownerUserId === actorId);
+  const taskIds = new Set(tasks.map((task) => task.id));
+  const ownerIds = new Set(tasks.map((task) => task.ownerUserId).filter(Boolean));
+  return {
+    users: isAdmin ? database.users.filter((user) => ownerIds.has(user.id)) : [],
+    tasks,
+    generationJobs: database.generationJobs.filter((job) => taskIds.has(job.taskId))
+  };
+}
+
+async function readGenerationAdoptionMetricsDatabase(actor = {}) {
+  const database = await readDatabase();
+  const isAdmin = String(actor.role || "").trim() === "admin";
+  const actorId = String(actor.id || "").trim();
+  const tasks = database.tasks.filter((task) => isAdmin || task.ownerUserId === actorId);
+  const taskIds = new Set(tasks.map((task) => task.id));
+  const generatedVersions = database.generatedVersions.filter((version) => taskIds.has(version.taskId));
+  const versionIds = new Set(generatedVersions.map((version) => version.id));
+  const cardIds = new Set(tasks.map((task) => task.brief?.productCardSource?.productCardId).filter(Boolean));
+  return {
+    tasks,
+    assets: database.assets.filter((asset) => taskIds.has(asset.taskId)),
+    generatedVersions,
+    generationJobs: database.generationJobs.filter((job) => taskIds.has(job.taskId)),
+    generationOutcomes: database.generationOutcomes.filter((outcome) => versionIds.has(outcome.versionId)),
+    promptOptimizationPlans: database.promptOptimizationPlans.filter((plan) => taskIds.has(plan.taskId)),
+    promptOptimizationItems: database.promptOptimizationItems.filter((item) => taskIds.has(item.taskId)),
+    verificationReports: database.verificationReports.filter((report) => versionIds.has(report.versionId)),
+    productCards: database.productCards.filter((card) => cardIds.has(card.id))
+  };
+}
+
 async function readTaskWorkspaceSummaryDatabase(actor = {}) {
   const database = await readDatabase();
   const isAdmin = String(actor.role || "").trim() === "admin";
@@ -365,7 +406,10 @@ module.exports = {
   getTaskWorkspaceSummaryVersion,
   listErrorEventRecords,
   readDatabase,
+  readGenerationAdoptionMetricsDatabase,
+  readTaskListDatabase,
   readTaskWorkspaceSummaryDatabase,
+  readUserById,
   releaseGenerationSlotClaim,
   releaseVisualAnnotationProject,
   renewGenerationSlotClaim,

@@ -291,6 +291,13 @@
         deletionSave = pendingSaveForDraft(localDraftId);
         if (deletionSave && deletionSave !== initialSave) await deletionSave;
         await serializeDraftMutation(localDraftId, () => draftStore.delete(currentUserId, localDraftId));
+        if (activeRef?.source === "local-draft" && activeRef.id === localDraftId) {
+          activeRef = normalizeRef({
+            source: "server-task",
+            id: taskId,
+            workflowType: task?.task?.workflowType || task?.workflowType || activeRef.workflowType
+          });
+        }
         if (draftFailureStates.get(localDraftId) === failureState) draftFailureStates.delete(localDraftId);
         return task;
       } catch (error) {

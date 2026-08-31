@@ -58,6 +58,20 @@ Search by the visible message first, then by module, workflow, status code, or s
 - Confirmed: `2026-08-29`
 - Supersedes: None
 
+## 扩容到 4 vCPU 后打开 FRAME 页面仍约占 69.5%，失效登录页面持续写入 401
+
+- Module: `app.js`, `workspaceTaskList.js`, `server/middleware/auth.js`, `server/services/authService.js`, `server/services/taskService.js`, `server/services/generationAdoptionMetricsService.js`, `server/services/imageModelPreferenceService.js`, `server/repositories/storageRepository.js`, `server/repositories/postgresRepository.js`
+- Trigger: 登录会话过期后继续保留任务侧栏页面，或以有效会话首次打开默认工作区页面。
+- Error signature: 4 vCPU ECS 上 `frame-app` 为 `147.49%`、`frame-postgres` 为 `125.72%`，折合约 2.73 核并与阿里云 `69.521%` 一致；PostgreSQL 同时出现 4 条 `SELECT collection, data FROM records WHERE collection = ANY($1::text[])`；最近 30 分钟存在 509 条 401，其中 479 条来自 `GET /api/tasks/summaries`。
+- Misleading wrapper: ECS 已扩容且内存仍有约 10 GiB 可用，页面也会在错误提示后继续生成，使问题看起来像浏览器残留、内存不足或扩容未生效；实际高占用由失效会话轮询与页面启动整库读取共同产生。
+- Root cause: 共享 `apiRequest()` 收到 401 时只显示登录框，没有把认证状态切换为未登录，因此任务列表保留上一次 `hasActiveServerTasks=true` 并继续每三秒轮询和写入客户端错误事件；同时全局 `attachCurrentUser` 通过 `findUserById()` 为每个请求读取完整数据库，首页任务列表、采用率统计和图片模型偏好随后又分别使用通用 `readDatabase()`，把约 12.6 MB 普通快照并发传给 Node 解析。
+- Fix: 首次 401 通过幂等会话转换调用 `updateAuthUI(null)`，同步拆除任务列表和工作区 runtime，后续并发 401 不重复转换或打开弹窗；会话附加改为按用户 ID 的单行投影，首页任务列表只读取可见任务及各任务最新 Job，采用率只读取 actor-scoped 统计字段，图片模型偏好复用已附加用户并在缺失时仅查询单个用户。所有投影排除密码、Provider 请求快照、对象 key、审计日志和错误档案。
+- Regression test: `server/scripts/verifyMultiTaskWorkspaceUi.js` 证明第一次 401 清空认证 runtime、并发 401 幂等；`server/scripts/verifyStartupReadModels.js` 在禁止通用快照读取时运行真实服务行为，覆盖会话用户、任务列表、采用率和模型偏好；`server/scripts/verifyPostgresStorage.js` 在临时 PostgreSQL 中执行真实投影 SQL，证明用户隔离、最新 Job 语义和敏感字段排除。前两项断言在修复前分别因缺少会话转换和触发整库读取而失败，修复后通过。
+- Verification: `npm.cmd run verify:startup-read-models`; `npm.cmd run verify:multi-task-workspace-ui`; `npm.cmd run verify:workspace-roots`; `npm.cmd run verify:task-workspace-summaries`; `npm.cmd run verify:generation-adoption-metrics`; `npm.cmd run verify:generation-adoption-counting`; `npm.cmd run verify:image-model-selection`; `npm.cmd run verify:postgres`; `npm.cmd run verify:http`; 临时设置 `PROMPT_PIPELINE_IDENTITY_CREATIVE_ENABLED=false` 后执行 `npm.cmd run verify`; `npm.cmd run encoding:check`; `git diff --check`
+- Evidence: 生产只读采样与 `main` 工作树内观察到的 RED/GREEN 证据，日期 `2026-08-31`；全量验证退出码为 0，Provider 检查报告 `providerCalls: 0`。
+- Confirmed: `2026-08-31`
+- Supersedes: None（这是前两次 CPU 修复后残余根因的后续条目）
+
 **Git and workspace safety**
 
 ## 未合并 WIP 被误判为旧代码并在有效行为迁移前删除
@@ -387,6 +401,20 @@ Search by the visible message first, then by module, workflow, status code, or s
 - Verification: `npm.cmd run verify:multi-task-workspace-ui`; `npm.cmd run verify:workspace-coordinator`; `npm.cmd run verify:single-prompt-draft`; `npm.cmd run verify:prompt-optimization-ui`; `npm.cmd run verify:generation-ui`; `npm.cmd run verify`
 - Evidence: `bfd3af5`, `f475244`, `ea6c4e1`, `2c9c254`, `e000da2`
 - Confirmed: `2026-08-17`
+- Supersedes: None
+
+## `草稿未保存：Local draft <id> was not found`，但 Prompt 仍继续生成
+
+- Module: `workspaceCoordinator.js`, `app.js`, `promptOptimizationWorkspace.js`, `server/scripts/verifyWorkspaceCoordinator.js`
+- Trigger: Start Prompt planning from the active local suite draft; task creation promotes and deletes that draft, then a later workspace activation or refresh reads the coordinator's active identity.
+- Error signature: The Prompt action area shows `草稿未保存：Local draft <uuid> was not found` while the server-owned Prompt task continues and later produces results.
+- Misleading wrapper: `createGenerationActivationErrorReporter` labels every local-draft activation failure as `草稿未保存`, although this failure occurs after successful promotion and deletion rather than during a failed draft write.
+- Root cause: Promotion changed the page-level active reference and rekeyed the suite snapshot, but `workspaceCoordinator.promoteDraft` deleted the local record without replacing its own matching `activeRef`. The coordinator therefore retained an identity whose IndexedDB record no longer existed.
+- Fix: After promotion deletion, atomically replace the coordinator's `activeRef` with the authoritative server-task reference only when the promoted local draft is still active; leave a different concurrently active workspace untouched.
+- Regression test: `verifyActiveDraftPromotesToServerTask` in `server/scripts/verifyWorkspaceCoordinator.js` asserts the coordinator identity changes to the server task and `refreshActive()` loads that task instead of the deleted draft; existing non-active and concurrent promotion cases protect workspace isolation.
+- Verification: `npm.cmd run verify:workspace-coordinator`; `npm.cmd run verify:multi-task-workspace-ui`; `npm.cmd run verify:prompt-optimization-ui`; `npm.cmd run verify:workspace-drafts`; `npm.cmd run encoding:check`; `git diff --check`
+- Evidence: Observed working-tree RED/GREEN evidence on `2026-08-31`; no Provider request was made.
+- Confirmed: `2026-08-31`
 - Supersedes: None
 
 ## `草稿未保存：context.isCurrent is not a function`

@@ -15,6 +15,7 @@ const {
   createSuiteSlotAutosaveClickHandler,
   createGenerationWorkflowEntry,
   createGenerationActivationErrorReporter,
+  createUnauthorizedSessionTransition,
   createLatestOperationEpoch,
   createGenerationWorkspaceRuntime,
   createGenerationWorkspaceFacade,
@@ -22,6 +23,26 @@ const {
   isTerminalServerTaskLoadError,
   startNewGenerationWorkflow
 } = require("../../app");
+
+{
+  let currentUser = { id: "user_a" };
+  let clearCount = 0;
+  let modalCount = 0;
+  const transition = createUnauthorizedSessionTransition({
+    getCurrentUser: () => currentUser,
+    clearCurrentUser: () => {
+      clearCount += 1;
+      currentUser = null;
+    },
+    showLogin: () => { modalCount += 1; }
+  });
+  transition();
+  transition();
+  assert.equal(clearCount, 1,
+    "The first 401 must clear the authenticated runtime and later concurrent 401 responses must be idempotent");
+  assert.equal(modalCount, 1,
+    "Concurrent 401 responses must not repeatedly reopen the login prompt");
+}
 const lifecycle = require("../../generationLifecycle");
 const singleOutput = require("../../singleOutputState");
 const { createWorkspaceCoordinator } = require("../../workspaceCoordinator");

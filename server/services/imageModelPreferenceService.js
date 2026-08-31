@@ -1,4 +1,4 @@
-const { readDatabase, updateDatabase } = require("../repositories/storageRepository");
+const { readUserById, updateDatabase } = require("../repositories/storageRepository");
 const { DEFAULT_IMAGE_MODEL_ID, assertSelectableImageModel } = require("../config/imageModelCatalog");
 const { createHttpError } = require("../utils/errors");
 const { normalizeActor } = require("./workspaceAccessService");
@@ -21,8 +21,8 @@ function requiredDefaultModelId(input) {
 async function getImageModelPreferences(actor) {
   if (!actor || actor.isLocalDemo) return { defaultModelId: DEFAULT_IMAGE_MODEL_ID };
   const normalizedActor = normalizeActor(actor);
-  const db = await readDatabase();
-  const selected = db.users.find((user) => user.id === normalizedActor.id)?.preferences?.imageModelId;
+  const storedUser = actor.preferences === undefined ? await readUserById(normalizedActor.id) : actor;
+  const selected = storedUser?.preferences?.imageModelId;
   let defaultModelId = DEFAULT_IMAGE_MODEL_ID;
   if (selected) {
     try {

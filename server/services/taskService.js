@@ -4,6 +4,7 @@ const crypto = require("crypto");
 const {
   getTaskWorkspaceSummaryVersion,
   readDatabase,
+  readTaskListDatabase,
   readTaskWorkspaceSummaryDatabase,
   updateDatabase
 } = require("../repositories/storageRepository");
@@ -373,7 +374,7 @@ async function createTaskFromProductCard(input, actorInput) {
 
 async function listTasks(filters = {}, actorInput) {
   const actor = normalizeActor(actorInput);
-  const db = await readDatabase();
+  const db = await readTaskListDatabase(actor);
   const status = normalizeString(filters.status);
   const workflowType = normalizeString(filters.workflowType);
   const limit = Math.min(Number(filters.limit) || 50, 100);

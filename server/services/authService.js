@@ -1,5 +1,5 @@
 const bcrypt = require("bcryptjs");
-const { readDatabase, updateDatabase } = require("../repositories/storageRepository");
+const { readDatabase, readUserById, updateDatabase } = require("../repositories/storageRepository");
 const { appendAuditLog } = require("./auditService");
 const { createId } = require("../utils/ids");
 const { createHttpError } = require("../utils/errors");
@@ -34,8 +34,7 @@ function nextSessionVersion(user) {
 }
 
 async function findUserById(userId) {
-  const db = await readDatabase();
-  return db.users.find((user) => user.id === userId) || null;
+  return readUserById(userId);
 }
 
 async function listUsers() {

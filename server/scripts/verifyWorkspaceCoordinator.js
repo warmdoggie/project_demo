@@ -368,8 +368,12 @@ async function verifyActiveDraftPromotesToServerTask() {
   });
 
   await coordinator.activate({ source: "local-draft", id: "draft_a" });
-  const handoff = await coordinator.markQueued("draft_a", "task_a");
-  assert.equal(handoff.promoted, true);
+  await coordinator.promoteDraft("draft_a", "task_a");
+  assert.deepEqual(
+    coordinator.getActiveRef(),
+    { source: "server-task", id: "task_a", workflowType: "single" },
+    "Promoting the active draft must replace the coordinator's deleted local identity"
+  );
   await coordinator.refreshActive();
 
   assert.deepEqual(rendered, ["draft_a", "task_a"]);
@@ -1593,6 +1597,7 @@ async function main() {
   await verifyRenderReporterRejectionPreservesOriginalErrorAndAttachment();
   await verifyAutosaveSerializesWithPromotionDeletion();
   await verifyQueuedHandoff();
+  await verifyActiveDraftPromotesToServerTask();
   await verifyNonActiveDraftPromotion();
   await verifyPromotionWaitsForSameDraftPendingSave();
   await verifyPromotionRetainsRejectedSaveAcrossServerLoad();

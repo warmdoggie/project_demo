@@ -40,6 +40,46 @@ function installStorageFixture(database, { forbidFullSnapshotRead = false } = {}
       if (forbidFullSnapshotRead) throw new Error("Full snapshot reads are forbidden in this fixture");
       return clone(database.current);
     },
+    readUserById: async (userId) => clone(database.current.users.find((user) => user.id === userId) || null),
+    readTaskListDatabase: async (actor = {}) => {
+      const isAdmin = actor.role === "admin";
+      const tasks = database.current.tasks.filter((task) => isAdmin || task.ownerUserId === actor.id);
+      const taskIds = new Set(tasks.map((task) => task.id));
+      const ownerIds = new Set(tasks.map((task) => task.ownerUserId).filter(Boolean));
+      return clone({
+        users: isAdmin ? database.current.users.filter((user) => ownerIds.has(user.id)) : [],
+        tasks,
+        generationJobs: database.current.generationJobs.filter((job) => taskIds.has(job.taskId))
+      });
+    },
+    readGenerationAdoptionMetricsDatabase: async (actor = {}) => {
+      const isAdmin = actor.role === "admin";
+      const tasks = database.current.tasks.filter((task) => isAdmin || task.ownerUserId === actor.id);
+      const taskIds = new Set(tasks.map((task) => task.id));
+      const versions = database.current.generatedVersions.filter((version) => taskIds.has(version.taskId));
+      const versionIds = new Set(versions.map((version) => version.id));
+      const jobs = database.current.generationJobs.filter((job) => taskIds.has(job.taskId));
+      const itemIds = new Set([
+        ...versions.map((version) => version.promptOptimizationItemId),
+        ...jobs.map((job) => job.promptOptimizationItemId)
+      ].filter(Boolean));
+      const plans = database.current.promptOptimizationPlans.filter((plan) => taskIds.has(plan.taskId));
+      const planIds = new Set(plans.map((plan) => plan.id));
+      const cardIds = new Set(tasks.map((task) => task.brief?.productCardSource?.productCardId).filter(Boolean));
+      return clone({
+        tasks,
+        assets: database.current.assets.filter((asset) => taskIds.has(asset.taskId)),
+        generatedVersions: versions,
+        generationJobs: jobs,
+        generationOutcomes: database.current.generationOutcomes.filter((outcome) => versionIds.has(outcome.versionId)),
+        promptOptimizationPlans: plans,
+        promptOptimizationItems: database.current.promptOptimizationItems.filter((item) => (
+          taskIds.has(item.taskId) || itemIds.has(item.id) || planIds.has(item.planId)
+        )),
+        verificationReports: database.current.verificationReports.filter((report) => versionIds.has(report.versionId)),
+        productCards: database.current.productCards.filter((card) => cardIds.has(card.id))
+      });
+    },
     readTaskWorkspaceSummaryDatabase: async (actor = {}) => {
       const isAdmin = actor.role === "admin";
       const tasks = database.current.tasks.filter((task) => isAdmin || task.ownerUserId === actor.id);
