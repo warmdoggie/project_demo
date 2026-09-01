@@ -424,15 +424,17 @@ if (typeof document !== "undefined") (function definePromptOptimizationWorkspace
     const captured = captureDraft();
     const selectedStandards = [...(window.FrameAssetLibrary?.get("temuProductIdentityFiles") || [])];
     const selectedStyles = [...(window.FrameAssetLibrary?.get("temuCreativeReferenceFiles") || [])];
+    const sourceDetail = await apiRequest(`/api/tasks/${encodeURIComponent(sourceSnapshot.task.id)}`);
+    const sourceTask = sourceDetail?.task || sourceSnapshot.task;
     const copyRequestId = sourceSnapshot.forkRequestId || global.crypto.randomUUID();
     if (!sourceSnapshot.forkRequestId) {
       updateSuiteOperation(operation, (snapshot) => ({ ...snapshot, forkRequestId: copyRequestId }));
     }
-    const productName = comparableText(captured.formValues?.temuProductName) || comparableText(sourceSnapshot.task?.productName);
-    const copied = await apiRequest(`/api/tasks/${encodeURIComponent(sourceSnapshot.task.id)}/copies`, {
+    const productName = comparableText(captured.formValues?.temuProductName) || comparableText(sourceTask?.productName);
+    const copied = await apiRequest(`/api/tasks/${encodeURIComponent(sourceTask.id)}/copies`, {
       method: "POST",
       body: {
-        expectedUpdatedAt: sourceSnapshot.task.updatedAt,
+        expectedUpdatedAt: sourceTask.updatedAt,
         copyRequestId,
         title: `${productName} \u00b7 TEMU Prompt \u4f18\u5316`,
         productName
@@ -737,6 +739,15 @@ if (typeof document !== "undefined") (function definePromptOptimizationWorkspace
     localFilesByInput.set(inputId, nextFiles);
     localPreviewUrlsByInput.set(inputId, nextFiles.map((file) => global.URL?.createObjectURL?.(file) || ""));
     renderLocalFilePreviews(inputId);
+  }
+
+  function clearUploadedLocalFiles(operation) {
+    ["temuProductIdentityFiles", "temuCreativeReferenceFiles"].forEach((inputId) => {
+      const input = document.querySelector(`#${inputId}`);
+      if (input) global.FrameFileUploadUi?.replaceInputFiles(input, []);
+      setLocalFiles(inputId, []);
+    });
+    updateSuiteOperation(operation, (snapshot) => ({ ...snapshot, attachments: [] }));
   }
 
   async function renderActiveSnapshot(snapshot, renderToken = ++renderSequence) {
@@ -1506,6 +1517,7 @@ if (typeof document !== "undefined") (function definePromptOptimizationWorkspace
         }
       });
       if (creation.sessionExpired) return;
+      clearUploadedLocalFiles(operation);
       if (creation.pending) return;
       if (taskPromotion) await taskPromotion;
       let completedPlan = creation.plan;

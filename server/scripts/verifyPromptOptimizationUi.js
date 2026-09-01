@@ -826,6 +826,68 @@ async function verifyConfirmedPlanResumeSkipsPlanCreation() {
   assert.equal(snapshot.stage, "prompts", "The existing confirmed checkpoint returns to its Prompt stage");
 }
 
+async function verifyNewTaskUploadRetryDoesNotFork() {
+  const task = {
+    id: "task_new_upload_retry",
+    workflowType: "suite",
+    productName: "New Upload Product",
+    ownerUserId: "user_a",
+    clientSubmissionId: "3d25f350-6c35-4f7f-9121-d8086909cc48",
+    updatedAt: "2026-09-01T01:29:38.381Z"
+  };
+  const uploadedAsset = {
+    id: "asset_new_upload_retry",
+    taskId: task.id,
+    type: "product_standard",
+    createdAt: "2026-09-01T01:29:40.427Z",
+    workspaceAssetSource: "task"
+  };
+  const plan = {
+    ...planResultFor(task.id, "New Upload Product"),
+    status: "confirmed"
+  };
+  const requests = [];
+  let creationCalls = 0;
+  const harness = createWorkspaceBehaviorHarness({
+    productCardAssets: [],
+    async runPromptOptimizationPlanCreation(options) {
+      creationCalls += 1;
+      assert.equal(options.collectInput().standardFiles.length, 1,
+        "The first submission uploads the selected local product file");
+      await options.onTaskCreated(task);
+      options.onAssetsReady({ standardAssets: [uploadedAsset], styleAssets: [] });
+      options.onPlanCreated(plan);
+      return { task, standardAssets: [uploadedAsset], styleAssets: [], plan };
+    }
+  });
+  const workspaceApi = harness.mount({
+    request: async (apiPath, options) => {
+      requests.push({ apiPath, options });
+      throw new Error(`An unchanged new task must not call ${apiPath}`);
+    }
+  });
+  await workspaceApi.restoreDraft({
+    id: "draft_new_upload_retry",
+    workflowType: "suite",
+    clientSubmissionId: task.clientSubmissionId,
+    formState: {
+      formValues: { temuProductName: task.productName },
+      suiteSlotDrafts: [{ slotType: "hero", userDirection: "" }],
+      stage: "facts"
+    },
+    selectedAssets: [],
+    attachments: [{ inputId: "temuProductIdentityFiles", file: { name: "new-product.png" } }]
+  }, { workspaceRef: { source: "local-draft", id: "draft_new_upload_retry" } });
+
+  await workspaceApi.createPromptOptimizationPlan();
+  await workspaceApi.createPromptOptimizationPlan();
+
+  const snapshot = workspaceApi.getWorkspaceSnapshot(`server-task:${task.id}`);
+  assert.equal(creationCalls, 1, "Retrying an unchanged newly-created task reuses its completed Plan");
+  assert.deepEqual(requests, [], "Uploaded local files are not mistaken for a second edit that needs a task copy");
+  assert.equal(snapshot.attachments.length, 0, "Successful upload clears the local-file preparation marker");
+}
+
 async function verifyEditedServerTaskForksNewAnalysis() {
   const copyRequestId = "9b6ecaf0-047f-4f0b-b6f8-9d306541d768";
   const sourcePlan = {
@@ -847,6 +909,13 @@ async function verifyEditedServerTaskForksNewAnalysis() {
     type: "product_standard",
     workspaceAssetSource: "task"
   }];
+  const refreshedSourceTask = {
+    id: "task_fork_source",
+    workflowType: "suite",
+    productName: "Original Product",
+    ownerUserId: "user_a",
+    updatedAt: "2026-08-31T05:30:00.000Z"
+  };
   const forkPlan = {
     ...planResultFor(copiedTask.id, "Edited Product"),
     id: "plan_fork_target",
@@ -869,6 +938,9 @@ async function verifyEditedServerTaskForksNewAnalysis() {
   const workspaceApi = harness.mount({
     request: async (apiPath, options) => {
       requests.push({ apiPath, options });
+      if (apiPath === "/api/tasks/task_fork_source") {
+        return { task: refreshedSourceTask };
+      }
       if (apiPath === "/api/tasks/task_fork_source/copies") {
         return { task: copiedTask, assets: copiedAssets, created: true };
       }
@@ -894,10 +966,14 @@ async function verifyEditedServerTaskForksNewAnalysis() {
 
   await workspaceApi.createPromptOptimizationPlan();
 
-  assert.deepEqual(requests.map(({ apiPath }) => apiPath).filter((apiPath) => apiPath.includes("/copies")), [
+  assert.deepEqual(requests.map(({ apiPath }) => apiPath).filter((apiPath) => apiPath.startsWith("/api/tasks/")), [
+    "/api/tasks/task_fork_source",
     "/api/tasks/task_fork_source/copies"
-  ], "Editing restored facts forks the source task before analysis");
-  assert.equal(requests[0].options.body.productName, "Edited Product",
+  ], "Editing restored facts refreshes and then forks the source task before analysis");
+  const copyRequest = requests.find(({ apiPath }) => apiPath.endsWith("/copies"));
+  assert.equal(copyRequest.options.body.expectedUpdatedAt, refreshedSourceTask.updatedAt,
+    "The fork uses the latest server task version after task-owned asset and generation writes");
+  assert.equal(copyRequest.options.body.productName, "Edited Product",
     "The forked task is labeled from the edited facts");
   assert.equal(creationInput.productName, "Edited Product");
   assert.equal(creationInput.existingTask.id, copiedTask.id,
@@ -2630,6 +2706,7 @@ async function verifyPromptExecutionLogSeparatesLatestFromHistory() {
     verifyServerRetryBindsExistingTask,
     verifyFailedDraftPlanRetriesAnalysisInPlace,
     verifyConfirmedPlanResumeSkipsPlanCreation,
+    verifyNewTaskUploadRetryDoesNotFork,
     verifyEditedServerTaskForksNewAnalysis,
     verifyUnchangedCuratedServerTaskResumesWithoutFork,
     verifyReviewedPlanResumeRetriesPlanningInPlace,
@@ -2691,7 +2768,7 @@ async function verifyPromptExecutionLogSeparatesLatestFromHistory() {
   }
   if (failures.length) throw new AggregateError(failures, `${failures.length} prompt workspace behavior cases failed`);
 })()
-  .then(() => console.log(JSON.stringify({ ok: true, cases: 216 }, null, 2)))
+  .then(() => console.log(JSON.stringify({ ok: true, cases: 217 }, null, 2)))
   .catch((error) => {
     console.error(error);
     process.exit(1);

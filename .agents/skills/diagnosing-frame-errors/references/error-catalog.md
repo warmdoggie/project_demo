@@ -160,6 +160,20 @@ Search by the visible message first, then by module, workflow, status code, or s
 - Confirmed: `2026-08-31`
 - Supersedes: None
 
+## `SUITE_TASK_COPY_CONFLICT` after creating and retrying a new suite task
+
+- Module: `promptOptimizationWorkspace.js`, `productCardUiAdapters.js`, `server/services/assetService.js`, `server/services/suiteTaskCopyService.js`, `server/scripts/verifyPromptOptimizationUi.js`
+- Trigger: Create a new suite task from a local draft with product or style files, let the upload and Plan preparation complete, then click the Plan action again without changing the facts; the same false-positive path also persisted across later retries.
+- Error signature: `POST /api/tasks/:id/copies` returns HTTP `409` with `SUITE_TASK_COPY_CONFLICT` and `The source task changed before it could be copied`, often repeated for the same newly-created task.
+- Misleading wrapper: The message describes a source-task copy conflict even though the user created a new task and did not request or edit an older task.
+- Root cause: Draft promotion changed the active workspace identity to `server-task` while successful upload left the already-consumed local files in `localFilesByInput` and the snapshot attachments. `serverTaskInputsChanged()` therefore classified an unchanged retry as an edited server task and called the copy endpoint. The retained task object still carried its creation-time `updatedAt`, while task-owned asset and generation writes advanced the authoritative server `updatedAt`, so `copySuiteTask()` correctly rejected the unintended copy as stale. Because the consumed local-file marker remained present, later user retries repeated the same false branch.
+- Fix: Clear the native file inputs, local file collections, previews, and snapshot attachments after task asset preparation succeeds, so an unchanged new-task retry resumes its existing Plan instead of copying. Preserve the intended edit-and-fork behavior for genuinely changed server tasks, but refresh the source task immediately before the fork and submit its latest `updatedAt`; the server lock still rejects a change that races between that refresh and the copy mutation.
+- Regression test: `verifyNewTaskUploadRetryDoesNotFork` in `server/scripts/verifyPromptOptimizationUi.js` reproduces local-draft promotion with an uploaded file and proves that the unchanged second action makes zero copy requests and retains zero consumed attachments. `verifyEditedServerTaskForksNewAnalysis` proves that a genuine restored-task edit reads the latest task before copying, uses the refreshed version, preserves the source Plan, and analyzes the copied task.
+- Verification: `npm.cmd run verify:prompt-optimization-ui`; `npm.cmd run verify:suite-workspace-state`; `npm.cmd run verify:suite-task-copy`; `npm.cmd run verify:suite-task-copy-http`; `npm.cmd run verify:product-card-ui`; `npm.cmd run verify:workspace-ui`; `npm.cmd run encoding:check`; `git diff --check -- promptOptimizationWorkspace.js server/scripts/verifyPromptOptimizationUi.js .agents/skills/diagnosing-frame-errors/references/error-catalog.md`
+- Evidence: Production task `task_1788226178381_4c0eaa8ef90b` was created without any source-task field, accumulated task-owned asset writes, created zero copies, and nevertheless emitted repeated `POST /api/tasks/:id/copies` conflicts. The new-task verifier failed before the repair with an unexpected copy request carrying the creation-time version, while the refreshed-fork verifier failed with no source refresh; both passed after the producer-side repair on `2026-09-01`. No Provider request was made by the regression checks.
+- Confirmed: `2026-09-01`
+- Supersedes: None
+
 ## `VALIDATION_ERROR: comparison.creativeDirection must use Simplified Chinese` with `paired_comparison`
 
 - Module: `server/services/promptReviewLocalization.js`, `server/agents/creativeIrValidator.js`, `server/agents/openaiCompatibleTemuPromptAgent.js`, `server/scripts/verifyPromptAgentProvider.js`
