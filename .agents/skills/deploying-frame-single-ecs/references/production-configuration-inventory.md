@@ -6,8 +6,8 @@ This is the fixed non-secret inventory for the single Ubuntu 24.04 ECS. It is a 
 
 | Item | Value |
 | --- | --- |
-| Current production SHA | `6f817998576a025b73364426ff3565b9dd284680` |
-| Approved application rollback SHA | `6f817998576a025b73364426ff3565b9dd284680` |
+| Current production SHA | `6918f33ad3f9e445b70d97a078d7b7c4efdb876e` |
+| Approved application rollback SHA | `69b146655aeb3241adea581b6d0549c5615d27a3` |
 | FRAME domain | `frame.heciai.net` |
 | GitLab domain | `gitlab.heciai.net` |
 | Public ingress | Nginx owns 80/443; FRAME and GitLab security-group exposure is restricted to reviewed ingress policy. |

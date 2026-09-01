@@ -11,7 +11,7 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
-$CURRENT_PRODUCTION_SHA = '6f817998576a025b73364426ff3565b9dd284680'
+$CURRENT_PRODUCTION_SHA = '6918f33ad3f9e445b70d97a078d7b7c4efdb876e'
 
 function Stop-Check([string] $Category) {
     Write-Output "local_candidate: error:$Category"
