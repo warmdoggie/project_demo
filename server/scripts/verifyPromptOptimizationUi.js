@@ -132,6 +132,7 @@ function createInputHistoryDom() {
   const mounted = inputHistory.mountInputHistories(root, {
     fieldIds: ["temuProductName"], storage, storageKey: "ui-history"
   });
+  assert.equal(field.autocomplete, "off", "System-managed history disables the browser's duplicate autocomplete dropdown");
   field.focus();
   const wrapper = field.parentNode;
   const panel = wrapper.children[2];

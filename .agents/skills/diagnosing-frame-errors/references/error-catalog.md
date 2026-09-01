@@ -2,6 +2,20 @@
 
 Search by the visible message first, then by module, workflow, status code, or symptom. Treat every entry as versioned evidence, not a substitute for reproducing the current failure.
 
+## 商品事实输入框同时弹出系统历史和浏览器自动填充记录
+
+- Module: `inputHistory.js`, `promptOptimizationWorkspace.js`, `server/scripts/verifyPromptOptimizationUi.js`
+- Trigger: 浏览器曾保存“产品名”等商品事实输入后，再次聚焦由 FRAME 输入历史组件管理的同一字段。
+- Error signature: 系统历史下拉和浏览器原生自动完成下拉同时出现并互相遮挡；回归断言中受管字段的 `autocomplete` 实际为 `undefined` 而不是 `off`。
+- Misleading wrapper: 两套下拉都显示曾输入过的商品值，看起来像系统重复渲染记录，但其中一套由浏览器原生自动完成生成。
+- Root cause: `mountInputHistories` 只挂载 FRAME 自定义历史控件，没有在同一入口关闭受管字段的浏览器自动完成，因此浏览器和系统都成为历史建议的生产者。
+- Fix: 输入历史组件挂载每个受管字段时统一设置 `autocomplete="off"`，保留 FRAME 自定义历史的存储、选择和删除行为。
+- Regression test: `server/scripts/verifyPromptOptimizationUi.js` 断言受管字段关闭浏览器自动完成；该断言修复前以 `undefined !== 'off'` 失败，修复后与 216 项 Prompt 工作区 UI 检查一起通过。
+- Verification: `node server/scripts/verifyPromptOptimizationUi.js`; `npm.cmd run verify:ui-v2`; `npm.cmd run encoding:check`; `git diff --check -- inputHistory.js server/scripts/verifyPromptOptimizationUi.js .agents/skills/diagnosing-frame-errors/references/error-catalog.md`
+- Evidence: `2026-09-01` 当前工作树中观察到上述 RED/GREEN 结果。
+- Confirmed: `2026-09-01`
+- Supersedes: None
+
 ## Provider/API/browser failure only leaves safe UI copy and cannot be reconstructed later
 
 - Module: `server/services/errorEventService.js`, `server/services/generationService.js`, `server/repositories/storageRepository.js`, `server/repositories/jsonRepository.js`, `server/repositories/postgresRepository.js`, `server/routes/errorEvents.js`, `errorEventReporter.js`, `server/scripts/exportErrorEvents.js`

@@ -136,6 +136,7 @@ function mountInputHistories(root, { fieldIds = [], storage, storageKey, getIden
     const field = root.querySelector(`#${fieldId}`);
     if (!field || field.dataset.inputHistoryMounted === "true" || !field.parentNode) return;
     field.dataset.inputHistoryMounted = "true";
+    field.setAttribute("autocomplete", "off");
     const wrapper = doc.createElement("div");
     wrapper.className = "input-history-control";
     field.parentNode.insertBefore(wrapper, field);
