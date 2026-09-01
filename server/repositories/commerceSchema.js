@@ -112,6 +112,31 @@ const COMMERCE_SCHEMA_SQL = `
     created_at TIMESTAMPTZ NOT NULL
   );
 
+  CREATE TABLE IF NOT EXISTS commerce_traffic_refresh_requests (
+    id TEXT PRIMARY KEY,
+    status TEXT NOT NULL CHECK (status IN ('queued', 'claimed', 'succeeded', 'failed')),
+    active_key TEXT UNIQUE,
+    requested_by TEXT NOT NULL,
+    requested_at TIMESTAMPTZ NOT NULL,
+    platform_spus JSONB NOT NULL DEFAULT '[]'::jsonb,
+    requested_from DATE,
+    requested_to DATE,
+    collector_id TEXT,
+    claimed_by TEXT,
+    claimed_at TIMESTAMPTZ,
+    claim_expires_at TIMESTAMPTZ,
+    import_batch_id TEXT REFERENCES commerce_traffic_import_batches(id),
+    error_code TEXT,
+    completed_at TIMESTAMPTZ
+  );
+
+  ALTER TABLE commerce_traffic_refresh_requests
+    ADD COLUMN IF NOT EXISTS platform_spus JSONB NOT NULL DEFAULT '[]'::jsonb;
+  ALTER TABLE commerce_traffic_refresh_requests
+    ADD COLUMN IF NOT EXISTS requested_from DATE;
+  ALTER TABLE commerce_traffic_refresh_requests
+    ADD COLUMN IF NOT EXISTS requested_to DATE;
+
   CREATE TABLE IF NOT EXISTS listing_traffic_daily_snapshots (
     id TEXT PRIMARY KEY,
     store_id TEXT NOT NULL REFERENCES commerce_stores(id),
@@ -175,6 +200,8 @@ const COMMERCE_SCHEMA_SQL = `
     ON listing_daily_snapshots(listing_id, source_date);
   CREATE INDEX IF NOT EXISTS idx_listing_traffic_dashboard
     ON listing_traffic_daily_snapshots(listing_id, source_date);
+  CREATE INDEX IF NOT EXISTS idx_traffic_refresh_claim
+    ON commerce_traffic_refresh_requests(status, requested_at);
   CREATE INDEX IF NOT EXISTS idx_supply_price_listing_dates
     ON listing_supply_prices(variant_id, effective_from, effective_to);
   CREATE INDEX IF NOT EXISTS idx_main_image_listing_dates

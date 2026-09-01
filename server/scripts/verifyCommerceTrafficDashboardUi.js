@@ -1,7 +1,85 @@
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
-const { calculateTrafficSummary } = require("../../commerceDashboard");
+const {
+  buildTrafficTrendRows,
+  buildProductPerformanceRows,
+  calculateTrafficSummary,
+  normalizeSpuInput,
+  productPerformanceCellValues,
+  productPerformancePath,
+  shortProductTitle,
+  trafficRefreshRequestOptions
+} = require("../../commerceDashboard");
+
+const trendRows = buildTrafficTrendRows([
+  { sourceDate: "2026-08-20", siteCode: "US", impressions: 10, clicks: 1, visitors: 5, addToCartUsers: 1, allPaidBuyers: 1 },
+  { sourceDate: "2026-08-27", siteCode: "US", impressions: 100, clicks: 8, visitors: 40, addToCartUsers: 4, allPaidBuyers: 2 },
+  { sourceDate: "2026-08-27", siteCode: "CA", impressions: 999, clicks: 999, visitors: 999, addToCartUsers: 999, allPaidBuyers: 999 },
+  { sourceDate: "2026-09-01", siteCode: "US", impressions: 200, clicks: 20, visitors: 50, addToCartUsers: 10, allPaidBuyers: 5 }
+], { siteCode: "US", days: 7, endDate: "2026-09-01" });
+assert.deepEqual(trendRows.map((row) => row.sourceDate), ["2026-08-27", "2026-09-01"],
+  "seven-day trends must exclude older and other-site data");
+assert.deepEqual(trendRows[1], {
+  sourceDate: "2026-09-01",
+  impressions: 200,
+  clickThroughRate: 0.1,
+  visitors: 50,
+  addToCartRate: 0.2,
+  visitorConversionRate: 0.1
+});
+
+assert.equal(shortProductTitle("一二三四五六七八九十十一"), "一二三四五六七八九十…",
+  "long product names must be recognizable without dominating the main table");
+assert.equal(shortProductTitle("短商品名"), "短商品名");
+
+assert.deepEqual(normalizeSpuInput(" SPU-1\nSPU-2, SPU-1 "), ["SPU-1", "SPU-2"],
+  "the import box must support newline/comma-separated SPUs without duplicates");
+assert.deepEqual(trafficRefreshRequestOptions({
+  spusText: "SPU-1\nSPU-2",
+  from: "2026-08-25",
+  to: "2026-09-01"
+}), {
+  method: "POST",
+  body: {
+    platformSpus: ["SPU-1", "SPU-2"],
+    requestedFrom: "2026-08-25",
+    requestedTo: "2026-09-01"
+  }
+});
+assert.equal(productPerformancePath("2026-08-25", "2026-09-01"),
+  "/api/commerce/product-performance?from=2026-08-25&to=2026-09-01");
+const [productRow] = buildProductPerformanceRows([{
+  listingId: "listing-1",
+  platformSpu: "SPU-1",
+  title: "Product one",
+  storeName: "Temu US",
+  siteCode: "US",
+  unitSales: 12,
+  orderCount: 10,
+  salesAmount: 125.5,
+  currency: "USD",
+  impressions: 1000,
+  clicks: 80,
+  visitors: 70,
+  addToCartUsers: 7,
+  allPaidBuyers: 5,
+  lastCapturedAt: "2026-09-01T07:17:21.000Z"
+}]);
+assert.equal(productRow.clickThroughRate, 0.08);
+assert.equal(productRow.addToCartRate, 0.1);
+assert.equal(productRow.visitorConversionRate, 5 / 70);
+assert.deepEqual(productPerformanceCellValues({ ...productRow, lastCapturedAt: null }), [
+  "SPU-1",
+  "Product on…",
+  "Temu US / US",
+  "1,000",
+  "8%",
+  "70",
+  "10%",
+  "7.14%",
+  "—"
+], "the visible product table must omit unavailable sales, order, and amount cells");
 
 const summary = calculateTrafficSummary([
   { impressions: 100, clicks: 10, visitors: 8, addToCartUsers: 2, allPaidBuyers: 1 },
@@ -20,6 +98,7 @@ assert.equal(missing.addToCartRate, null);
 assert.equal(missing.visitorConversionRate, null);
 
 const html = fs.readFileSync(path.join(__dirname, "../../index.html"), "utf8");
+const css = fs.readFileSync(path.join(__dirname, "../../styles.css"), "utf8");
 for (const id of [
   "commerceKpiImpressions",
   "commerceKpiClickRate",
@@ -28,7 +107,36 @@ for (const id of [
 ]) {
   assert.equal(html.includes(`id="${id}"`), true, `${id} must be visible in the dashboard`);
 }
+for (const id of ["commerceSpuInput", "commerceProductTableBody"]) {
+  assert.equal(html.includes(`id="${id}"`), true, `${id} must be visible in the dashboard`);
+}
+for (const id of ["commerceTrendDetail", "commerceTrendMetric", "commerceTrendChart"]) {
+  assert.equal(html.includes(`id="${id}"`), true, `${id} must support the selected product trend`);
+}
+for (const metric of ["impressions", "clickThroughRate", "visitors", "addToCartRate", "visitorConversionRate"]) {
+  assert.equal(html.includes(`data-commerce-trend-metric="${metric}"`), true,
+    `${metric} must be selectable in the trend chart`);
+}
+for (const days of [7, 30]) {
+  assert.equal(html.includes(`data-commerce-trend-days="${days}"`), true,
+    `${days}-day trend switching must be available`);
+}
+assert.equal(html.indexOf("commerceProductTableBody") < html.indexOf("commerceKpiImpressions"), true,
+  "the product table must be the primary content before summary cards and detail charts");
+for (const id of ["commerceKpiPrice", "commerceKpiUnits", "commerceKpiOrders", "commerceKpiAmount"]) {
+  assert.equal(html.includes(`id="${id}"`), false,
+    `${id} must stay hidden until its data source is connected`);
+}
 assert.equal(html.includes("流量数据尚未接入"), false);
 assert.equal(html.includes("竞品数据尚未接入"), true);
 
-console.log(JSON.stringify({ ok: true, cases: 12 }, null, 2));
+assert.match(css, /body\[data-view="commerce"\]\s+\.main\s*\{[^}]*padding-right:\s*clamp\(18px,\s*1\.5vw,\s*32px\);[^}]*padding-left:\s*clamp\(18px,\s*1\.5vw,\s*32px\);/s,
+  "the commerce workspace must use the available widescreen area");
+assert.match(css, /\.commerce-heading h2\s*\{[^}]*font-size:\s*clamp\(28px,\s*2vw,\s*34px\);/s,
+  "the primary commerce heading must remain comfortably readable");
+assert.match(css, /\.commerce-product-table th,\s*\.commerce-product-table td\s*\{[^}]*padding:\s*15px 18px;[^}]*font-size:\s*14px;/s,
+  "the primary product table must use larger readable cells");
+assert.match(css, /\.commerce-table-scroll\s*\{[^}]*max-height:\s*640px;/s,
+  "the primary product table must use more of a large screen vertically");
+
+console.log(JSON.stringify({ ok: true, cases: 20 }, null, 2));

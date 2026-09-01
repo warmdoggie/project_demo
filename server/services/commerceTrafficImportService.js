@@ -74,8 +74,10 @@ function normalizeTrafficImport(input) {
   const rows = input.rows.map((inputRow) => {
     const row = {
       providerStoreId: requiredText(inputRow?.providerStoreId, "providerStoreId"),
+      providerStoreName: typeof inputRow?.providerStoreName === "string" ? inputRow.providerStoreName.trim() : "",
       siteCode: requiredText(inputRow?.siteCode, "siteCode"),
       platformSpu: requiredText(inputRow?.platformSpu, "platformSpu"),
+      productTitle: typeof inputRow?.productTitle === "string" ? inputRow.productTitle.trim() : "",
       sourceDate: normalizeDate(inputRow?.sourceDate, "sourceDate")
     };
     for (const field of METRIC_FIELDS) row[field] = nullableCount(inputRow?.[field], field);

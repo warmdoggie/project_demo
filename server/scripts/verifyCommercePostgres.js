@@ -45,6 +45,7 @@ async function main() {
         "commerce_sync_runs",
         "commerce_sync_run_errors",
         "commerce_traffic_import_batches",
+        "commerce_traffic_refresh_requests",
         "listing_supply_prices",
         "listing_daily_snapshots",
         "listing_traffic_daily_snapshots",

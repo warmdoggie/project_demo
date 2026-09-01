@@ -2,6 +2,7 @@ const assert = require("node:assert/strict");
 const express = require("express");
 const { sendError } = require("../utils/response");
 const { createCommerceRouter } = require("../routes/commerce");
+const { createCommerceTrafficRefreshService } = require("../services/commerceTrafficRefreshService");
 
 function buildApp(router) {
   const app = express();
@@ -21,18 +22,95 @@ function buildApp(router) {
 async function main() {
   process.env.AUTH_REQUIRED = "true";
   const calls = [];
+  const refreshCalls = [];
+  const targetedRequestCalls = [];
+  const targetedService = createCommerceTrafficRefreshService({
+    repository: {
+      async createTrafficRefreshRequest(input) {
+        targetedRequestCalls.push(input);
+        return { id: "targeted-refresh", status: "queued", ...input };
+      },
+      async importTrafficBatchForRefresh() {}
+    }
+  });
+  const targeted = await targetedService.request({
+    requestedBy: "designer-http",
+    platformSpus: [" 601099000001 ", "601099000001", "SPU-SECOND"],
+    requestedFrom: "2026-08-25",
+    requestedTo: "2026-09-01"
+  });
+  assert.deepEqual(targeted.platformSpus, ["601099000001", "SPU-SECOND"],
+    "targeted refresh must trim and deduplicate SPUs before persistence");
+  assert.deepEqual(targetedRequestCalls[0], {
+    requestedBy: "designer-http",
+    platformSpus: ["601099000001", "SPU-SECOND"],
+    requestedFrom: "2026-08-25",
+    requestedTo: "2026-09-01"
+  });
+  assert.throws(() => targetedService.request({
+    requestedBy: "designer-http",
+    platformSpus: Array.from({ length: 21 }, (_, index) => `SPU-${index}`),
+    requestedFrom: "2026-08-25",
+    requestedTo: "2026-09-01"
+  }), (error) => error.code === "VALIDATION_ERROR",
+  "one manual refresh must be limited to twenty SPUs");
+  assert.throws(() => targetedService.request({
+    requestedBy: "designer-http",
+    platformSpus: ["SPU-1"],
+    requestedFrom: "2026-09-01",
+    requestedTo: "2026-08-25"
+  }), (error) => error.code === "VALIDATION_ERROR",
+  "the requested date range must reject an inverted interval");
   const router = createCommerceRouter({
-    env: {},
+    env: { COMMERCE_TRAFFIC_COLLECTOR_TOKEN: "synthetic-fixed-collector-token-123456" },
     providerState: { mode: "disabled", isTestData: false },
     repository: {
       async listStores() { return []; },
       async listListings() { return []; },
-      async listSyncRuns() { return []; }
+      async listSyncRuns() { return []; },
+      async listProductPerformance(input) {
+        calls.push({ type: "performance", input });
+        return [{ listingId: "listing-1", platformSpu: "SPU-1", impressions: 100 }];
+      }
     },
     trafficImportService: {
       async importBatch(input) {
         calls.push(input);
         return { id: "traffic-batch-1", rowCount: 1, importedCount: 1, unchangedCount: 0 };
+      }
+    },
+    trafficRefreshService: {
+      async request(input) {
+        refreshCalls.push({ type: "request", input });
+        return { id: "refresh-1", status: "queued", requestedBy: input.requestedBy };
+      },
+      async latest() {
+        return {
+          id: "refresh-1",
+          status: "claimed",
+          requestedBy: "designer-http",
+          claimedBy: "operator-http",
+          collectorId: "collector-fixed-pc"
+        };
+      },
+      async get(input) {
+        refreshCalls.push({ type: "get", input });
+        return { id: input.requestId, status: "succeeded", collectorId: "collector-fixed-pc" };
+      },
+      async claim(input) {
+        refreshCalls.push({ type: "claim", input });
+        return { id: "refresh-1", status: "claimed", collectorId: input.collectorId };
+      },
+      async importClaimed(input) {
+        refreshCalls.push({ type: "import", input });
+        return {
+          request: { id: input.requestId, status: "succeeded" },
+          batch: { id: "traffic-batch-1", importedCount: 1, unchangedCount: 0 }
+        };
+      },
+      async fail(input) {
+        refreshCalls.push({ type: "fail", input });
+        return { id: input.requestId, status: "failed", errorCode: input.errorCode };
       }
     }
   });
@@ -49,7 +127,18 @@ async function main() {
     const status = await fetch(`${baseUrl}/api/commerce/status`, { headers: { "X-Test-Role": "designer" } });
     const statusPayload = await status.json();
     assert.equal(statusPayload.data.capabilities.trafficMetrics.available, true);
-    assert.equal(statusPayload.data.capabilities.trafficMetrics.mode, "browser_import");
+    assert.equal(statusPayload.data.capabilities.trafficMetrics.mode, "local_collector");
+
+    const performance = await fetch(`${baseUrl}/api/commerce/product-performance?from=2026-08-25&to=2026-09-01`, {
+      headers: { "X-Test-Role": "designer" }
+    });
+    const performancePayload = await performance.json();
+    assert.equal(performance.status, 200);
+    assert.equal(performancePayload.data.rows[0].platformSpu, "SPU-1");
+    assert.deepEqual(calls[0], {
+      type: "performance",
+      input: { from: "2026-08-25", to: "2026-09-01" }
+    });
 
     const forbidden = await fetch(`${baseUrl}/api/commerce/traffic-import/batches`, {
       method: "POST",
@@ -66,10 +155,117 @@ async function main() {
     const acceptedPayload = await accepted.json();
     assert.equal(accepted.status, 201);
     assert.equal(acceptedPayload.data.batch.importedCount, 1);
-    assert.equal(calls[0].actorId, "operator-http");
-    assert.deepEqual(calls[0].input, body);
+    assert.equal(calls[1].actorId, "operator-http");
+    assert.deepEqual(calls[1].input, body);
 
-    console.log(JSON.stringify({ ok: true, cases: 6 }, null, 2));
+    const requested = await fetch(`${baseUrl}/api/commerce/traffic-refresh-requests`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "X-Test-Role": "designer" },
+      body: "{}"
+    });
+    const requestedPayload = await requested.json();
+    assert.equal(requested.status, 202);
+    assert.equal(requestedPayload.data.refreshRequest.status, "queued");
+    assert.equal(refreshCalls[0].input.requestedBy, "designer-http");
+
+    const latest = await fetch(`${baseUrl}/api/commerce/traffic-refresh-requests/latest`, {
+      headers: { "X-Test-Role": "reviewer" }
+    });
+    assert.equal(latest.status, 200);
+    const latestPayload = await latest.json();
+    assert.equal("requestedBy" in latestPayload.data.refreshRequest, false);
+    assert.equal("claimedBy" in latestPayload.data.refreshRequest, false);
+    assert.equal("collectorId" in latestPayload.data.refreshRequest, false);
+
+    const specific = await fetch(`${baseUrl}/api/commerce/traffic-refresh-requests/refresh-1`, {
+      headers: { "X-Test-Role": "reviewer" }
+    });
+    const specificPayload = await specific.json();
+    assert.equal(specific.status, 200);
+    assert.equal(specificPayload.data.refreshRequest.id, "refresh-1");
+    assert.equal("collectorId" in specificPayload.data.refreshRequest, false);
+
+    const forbiddenClaim = await fetch(`${baseUrl}/api/commerce/traffic-refresh-requests/claim`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "X-Test-Role": "designer" },
+      body: JSON.stringify({ collectorId: "collector-fixed-pc" })
+    });
+    assert.equal(forbiddenClaim.status, 403);
+
+    const unregisteredCollector = await fetch(`${baseUrl}/api/commerce/traffic-refresh-requests/claim`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "X-Test-Role": "operator" },
+      body: JSON.stringify({ collectorId: "collector-fixed-pc" })
+    });
+    assert.equal(unregisteredCollector.status, 403);
+
+    const claimed = await fetch(`${baseUrl}/api/commerce/traffic-refresh-requests/claim`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "X-Test-Role": "operator",
+        "X-Frame-Collector-Token": "synthetic-fixed-collector-token-123456"
+      },
+      body: JSON.stringify({ collectorId: "collector-fixed-pc" })
+    });
+    assert.equal(claimed.status, 200);
+    assert.equal(refreshCalls.at(-1).input.claimedBy, "operator-http");
+
+    const imported = await fetch(`${baseUrl}/api/commerce/traffic-refresh-requests/refresh-1/import`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "X-Test-Role": "operator",
+        "X-Frame-Collector-Token": "synthetic-fixed-collector-token-123456"
+      },
+      body: JSON.stringify({ collectorId: "collector-fixed-pc", batch: body })
+    });
+    const importedPayload = await imported.json();
+    assert.equal(imported.status, 201);
+    assert.equal(importedPayload.data.refreshRequest.status, "succeeded");
+    assert.equal(refreshCalls.at(-1).input.actorId, "operator-http");
+
+    const forbiddenFail = await fetch(`${baseUrl}/api/commerce/traffic-refresh-requests/refresh-1/fail`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "X-Test-Role": "designer",
+        "X-Frame-Collector-Token": "synthetic-fixed-collector-token-123456"
+      },
+      body: JSON.stringify({ collectorId: "collector-fixed-pc", errorCode: "LINGXING_LOGIN_REQUIRED" })
+    });
+    assert.equal(forbiddenFail.status, 403);
+
+    const unregisteredFail = await fetch(`${baseUrl}/api/commerce/traffic-refresh-requests/refresh-1/fail`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "X-Test-Role": "operator" },
+      body: JSON.stringify({ collectorId: "collector-fixed-pc", errorCode: "LINGXING_LOGIN_REQUIRED" })
+    });
+    assert.equal(unregisteredFail.status, 403);
+
+    const acceptedFail = await fetch(`${baseUrl}/api/commerce/traffic-refresh-requests/refresh-1/fail`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "X-Test-Role": "operator",
+        "X-Frame-Collector-Token": "synthetic-fixed-collector-token-123456"
+      },
+      body: JSON.stringify({ collectorId: "collector-fixed-pc", errorCode: "LINGXING_LOGIN_REQUIRED" })
+    });
+    const acceptedFailPayload = await acceptedFail.json();
+    assert.equal(acceptedFail.status, 200);
+    assert.equal(acceptedFailPayload.data.refreshRequest.status, "failed");
+    assert.deepEqual(refreshCalls.at(-1), {
+      type: "fail",
+      input: {
+        requestId: "refresh-1",
+        collectorId: "collector-fixed-pc",
+        actorId: "operator-http",
+        errorCode: "LINGXING_LOGIN_REQUIRED"
+      }
+    });
+
+    console.log(JSON.stringify({ ok: true, cases: 21 }, null, 2));
   } finally {
     await new Promise((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
   }

@@ -12,7 +12,10 @@
       success: "同步成功",
       partial: "部分指标同步失败",
       failed: "同步失败",
-      running: "正在同步"
+      running: "正在同步",
+      queued: "等待固定采集机",
+      claimed: "固定采集机正在刷新",
+      succeeded: "数据刷新成功"
     })[status] || "尚未同步";
   }
 
@@ -22,6 +25,73 @@
 
   function canTriggerSync(user) {
     return user?.role === "admin";
+  }
+
+  function canRequestTrafficRefresh(user) {
+    return Boolean(user);
+  }
+
+  function shouldPollTrafficRefresh(status) {
+    return status === "queued" || status === "claimed";
+  }
+
+  function trafficRefreshStatusPath(requestId) {
+    return `/api/commerce/traffic-refresh-requests/${encodeURIComponent(requestId)}`;
+  }
+
+  function productPerformancePath(from, to) {
+    return `/api/commerce/product-performance?from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}`;
+  }
+
+  function normalizeSpuInput(value) {
+    return [...new Set(String(value || "").split(/[\s,，;；]+/).map((item) => item.trim()).filter(Boolean))];
+  }
+
+  function trafficRefreshRequestOptions(input) {
+    if (!input) return { method: "POST", body: {} };
+    const { spusText = "", from = null, to = null } = input;
+    return {
+      method: "POST",
+      body: {
+        platformSpus: normalizeSpuInput(spusText),
+        requestedFrom: from,
+        requestedTo: to
+      }
+    };
+  }
+
+  function buildProductPerformanceRows(rows = []) {
+    const rate = (numerator, denominator) => (
+      numerator === null || numerator === undefined || denominator === null
+      || denominator === undefined || Number(denominator) === 0
+        ? null
+        : Number(numerator) / Number(denominator)
+    );
+    return rows.map((row) => ({
+      ...row,
+      clickThroughRate: rate(row.clicks, row.impressions),
+      addToCartRate: rate(row.addToCartUsers, row.visitors),
+      visitorConversionRate: rate(row.allPaidBuyers, row.visitors)
+    }));
+  }
+
+  function shortProductTitle(value, limit = 10) {
+    const characters = Array.from(String(value || "").trim());
+    return characters.length > limit ? `${characters.slice(0, limit).join("")}…` : characters.join("");
+  }
+
+  function productPerformanceCellValues(row) {
+    return [
+      row.platformSpu,
+      shortProductTitle(row.title) || "—",
+      `${row.storeName || "—"} / ${row.siteCode || row.region || "—"}`,
+      formatMetric(row.impressions),
+      formatPercent(row.clickThroughRate),
+      formatMetric(row.visitors),
+      formatPercent(row.addToCartRate),
+      formatPercent(row.visitorConversionRate),
+      row.lastCapturedAt ? new Date(row.lastCapturedAt).toLocaleString("zh-CN", { hour12: false }) : "—"
+    ];
   }
 
   function canWrite(user) {
@@ -65,6 +135,36 @@
       addToCartRate: rate(addToCartUsers, visitors),
       visitorConversionRate: rate(allPaidBuyers, visitors)
     };
+  }
+
+  function buildTrafficTrendRows(rows = [], { siteCode = null, days = 30, endDate = null } = {}) {
+    const matching = rows.filter((row) => (
+      row?.sourceDate && (!siteCode || row.siteCode === siteCode)
+    ));
+    const lastDate = endDate || matching.map((row) => row.sourceDate).sort().at(-1) || null;
+    if (!lastDate) return [];
+    const end = new Date(`${lastDate}T00:00:00.000Z`);
+    if (Number.isNaN(end.getTime())) return [];
+    const start = new Date(end);
+    start.setUTCDate(start.getUTCDate() - Math.max(1, Number(days) || 30) + 1);
+    const startDate = start.toISOString().slice(0, 10);
+    const grouped = new Map();
+    for (const row of matching) {
+      if (row.sourceDate < startDate || row.sourceDate > lastDate) continue;
+      if (!grouped.has(row.sourceDate)) grouped.set(row.sourceDate, []);
+      grouped.get(row.sourceDate).push(row);
+    }
+    return [...grouped.entries()].sort(([left], [right]) => left.localeCompare(right)).map(([sourceDate, dailyRows]) => {
+      const summary = calculateTrafficSummary(dailyRows);
+      return {
+        sourceDate,
+        impressions: summary.impressions,
+        clickThroughRate: summary.clickThroughRate,
+        visitors: sum(dailyRows, "visitors"),
+        addToCartRate: summary.addToCartRate,
+        visitorConversionRate: summary.visitorConversionRate
+      };
+    });
   }
 
   function formatPercent(value) {
@@ -112,6 +212,87 @@
     }
   }
 
+  const trafficTrendMetrics = {
+    impressions: { label: "曝光量", percent: false },
+    clickThroughRate: { label: "点击率", percent: true },
+    visitors: { label: "访客数", percent: false },
+    addToCartRate: { label: "加购率", percent: true },
+    visitorConversionRate: { label: "支付转化率", percent: true }
+  };
+
+  function renderTrafficTrend(svg, rows, metricKey) {
+    const metric = trafficTrendMetrics[metricKey] || trafficTrendMetrics.impressions;
+    svg.replaceChildren();
+    svg.setAttribute("viewBox", "0 0 1120 360");
+    const values = rows.map((row) => row[metricKey]).filter((value) => value !== null && value !== undefined).map(Number);
+    if (!values.length) return false;
+
+    const ns = "http://www.w3.org/2000/svg";
+    const create = (name, attributes = {}) => {
+      const node = document.createElementNS(ns, name);
+      Object.entries(attributes).forEach(([key, value]) => node.setAttribute(key, String(value)));
+      return node;
+    };
+    const left = 78;
+    const right = 28;
+    const top = 30;
+    const bottom = 304;
+    const width = 1120 - left - right;
+    const height = bottom - top;
+    const maximum = Math.max(1e-9, ...values);
+    const chartMaximum = maximum * 1.12;
+    const formatAxis = (value) => metric.percent ? formatPercent(value) : formatMetric(value);
+
+    const defs = create("defs");
+    const gradient = create("linearGradient", { id: "commerceTrendArea", x1: "0", y1: "0", x2: "0", y2: "1" });
+    gradient.append(create("stop", { offset: "0%", "stop-color": "#657ed4", "stop-opacity": ".38" }));
+    gradient.append(create("stop", { offset: "100%", "stop-color": "#657ed4", "stop-opacity": ".02" }));
+    defs.append(gradient);
+    svg.append(defs);
+
+    for (let index = 0; index <= 4; index += 1) {
+      const y = top + height * index / 4;
+      svg.append(create("line", { x1: left, y1: y, x2: left + width, y2: y, class: "commerce-trend-gridline" }));
+      const label = create("text", { x: left - 16, y: y + 5, "text-anchor": "end", class: "commerce-trend-axis-label" });
+      label.textContent = formatAxis(chartMaximum * (1 - index / 4));
+      svg.append(label);
+    }
+
+    const points = rows.map((row, index) => ({
+      row,
+      x: left + (rows.length === 1 ? width / 2 : index * width / (rows.length - 1)),
+      y: row[metricKey] === null || row[metricKey] === undefined
+        ? null
+        : bottom - Number(row[metricKey]) / chartMaximum * height
+    }));
+    const visible = points.filter((point) => point.y !== null);
+    const linePath = visible.map((point, index) => {
+      if (index === 0) return `M ${point.x} ${point.y}`;
+      const previous = visible[index - 1];
+      const middle = (previous.x + point.x) / 2;
+      return `C ${middle} ${previous.y}, ${middle} ${point.y}, ${point.x} ${point.y}`;
+    }).join(" ");
+    const areaPath = `${linePath} L ${visible.at(-1).x} ${bottom} L ${visible[0].x} ${bottom} Z`;
+    svg.append(create("path", { d: areaPath, class: "commerce-traffic-area" }));
+    svg.append(create("path", { d: linePath, class: "commerce-traffic-line" }));
+
+    const labelEvery = rows.length <= 7 ? 1 : Math.ceil(rows.length / 6);
+    points.forEach((point, index) => {
+      if (index % labelEvery === 0 || index === points.length - 1) {
+        const label = create("text", { x: point.x, y: 338, "text-anchor": "middle", class: "commerce-trend-axis-label" });
+        label.textContent = point.row.sourceDate.slice(5).replace("-", "/");
+        svg.append(label);
+      }
+      if (point.y === null) return;
+      const circle = create("circle", { cx: point.x, cy: point.y, r: 5, class: "commerce-traffic-point" });
+      const title = create("title");
+      title.textContent = `${point.row.sourceDate} · ${metric.label} ${formatAxis(point.row[metricKey])}`;
+      circle.append(title);
+      svg.append(circle);
+    });
+    return true;
+  }
+
   function mount({ root, request, getCurrentUser = () => null }) {
     if (!root) throw new TypeError("Commerce dashboard root is required");
     const gate = createLatestRequestGate();
@@ -119,19 +300,24 @@
       fixture: root.querySelector("#commerceFixtureBanner"),
       store: root.querySelector("#commerceStoreFilter"),
       listing: root.querySelector("#commerceListingFilter"),
+      spuInput: root.querySelector("#commerceSpuInput"),
+      productTableBody: root.querySelector("#commerceProductTableBody"),
+      productTableSummary: root.querySelector("#commerceProductTableSummary"),
       from: root.querySelector("#commerceFromFilter"),
       to: root.querySelector("#commerceToFilter"),
       sync: root.querySelector("#commerceSyncNow"),
       status: root.querySelector("#commerceSyncStatus"),
-      price: root.querySelector("#commerceKpiPrice"),
-      units: root.querySelector("#commerceKpiUnits"),
-      orders: root.querySelector("#commerceKpiOrders"),
-      amount: root.querySelector("#commerceKpiAmount"),
       impressions: root.querySelector("#commerceKpiImpressions"),
       clickRate: root.querySelector("#commerceKpiClickRate"),
       cartRate: root.querySelector("#commerceKpiCartRate"),
       conversionRate: root.querySelector("#commerceKpiConversionRate"),
+      trendDetail: root.querySelector("#commerceTrendDetail"),
+      trendTitle: root.querySelector("#commerceTrendTitle"),
+      trendMetric: root.querySelector("#commerceTrendMetric"),
       trend: root.querySelector("#commerceTrendChart"),
+      trendEmpty: root.querySelector("#commerceTrendEmpty"),
+      trendMetricButtons: [...root.querySelectorAll("[data-commerce-trend-metric]")],
+      trendRangeButtons: [...root.querySelectorAll("[data-commerce-trend-days]")],
       timeline: root.querySelector("#commerceMainImageTimeline"),
       writePanel: root.querySelector("#commerceWritePanel"),
       deployForm: root.querySelector("#commerceDeploymentForm"),
@@ -141,6 +327,41 @@
     let status = null;
     let stores = [];
     let listings = [];
+    let selectedProduct = null;
+    let latestDashboard = null;
+    let trendDays = 30;
+    let trendMetricKey = "impressions";
+    const pollingRefreshRequests = new Set();
+
+    function startTrafficRefreshPolling(requestId) {
+      if (pollingRefreshRequests.has(requestId)) return;
+      pollingRefreshRequests.add(requestId);
+      void pollTrafficRefresh(requestId);
+    }
+
+    async function pollTrafficRefresh(requestId) {
+      await new Promise((resolve) => setTimeout(resolve, 3000));
+      try {
+        const data = await request(trafficRefreshStatusPath(requestId));
+        const refreshRequest = data.refreshRequest;
+        if (!refreshRequest || refreshRequest.id !== requestId) {
+          pollingRefreshRequests.delete(requestId);
+          return;
+        }
+        elements.status.textContent = statusCopy(refreshRequest.status);
+        if (shouldPollTrafficRefresh(refreshRequest.status)) {
+          void pollTrafficRefresh(requestId);
+        } else if (refreshRequest.status === "succeeded") {
+          pollingRefreshRequests.delete(requestId);
+          await open();
+        } else {
+          pollingRefreshRequests.delete(requestId);
+        }
+      } catch (error) {
+        elements.status.textContent = error?.message || "刷新状态读取失败";
+        void pollTrafficRefresh(requestId);
+      }
+    }
 
     function setDefaults() {
       const today = new Date();
@@ -172,20 +393,39 @@
         : (visible[0]?.id || "");
     }
 
+    function renderSelectedTrend() {
+      if (!selectedProduct || !latestDashboard) {
+        elements.trendDetail.hidden = true;
+        return;
+      }
+      const metric = trafficTrendMetrics[trendMetricKey];
+      const rows = buildTrafficTrendRows(latestDashboard.traffic || [], {
+        siteCode: selectedProduct.siteCode,
+        days: trendDays,
+        endDate: elements.to.value
+      });
+      elements.trendDetail.hidden = false;
+      elements.trendTitle.textContent = `${selectedProduct.platformSpu} · ${shortProductTitle(selectedProduct.title) || "商品趋势"}`;
+      elements.trendMetric.textContent = `${metric.label} · 近 ${trendDays} 天`;
+      elements.trendMetricButtons.forEach((button) => {
+        button.classList.toggle("is-active", button.dataset.commerceTrendMetric === trendMetricKey);
+      });
+      elements.trendRangeButtons.forEach((button) => {
+        button.classList.toggle("is-active", Number(button.dataset.commerceTrendDays) === trendDays);
+      });
+      const rendered = renderTrafficTrend(elements.trend, rows, trendMetricKey);
+      elements.trendEmpty.hidden = rendered;
+      elements.trend.hidden = !rendered;
+    }
+
     function renderDashboard(dashboard) {
-      const today = elements.to.value;
-      const price = currentPrice(dashboard.supplyPrices, today);
-      elements.price.textContent = price ? `${formatMetric(price.price)} ${price.currency}` : "—";
-      elements.units.textContent = formatMetric(sum(dashboard.daily, "unitSales"));
-      elements.orders.textContent = formatMetric(sum(dashboard.daily, "orderCount"));
-      const amount = sum(dashboard.daily, "salesAmount");
-      elements.amount.textContent = amount === null ? "—" : `${formatMetric(amount)} ${dashboard.daily.find((row) => row.currency)?.currency || ""}`.trim();
+      latestDashboard = dashboard;
       const traffic = calculateTrafficSummary(dashboard.traffic || []);
       elements.impressions.textContent = formatMetric(traffic.impressions);
       elements.clickRate.textContent = formatPercent(traffic.clickThroughRate);
       elements.cartRate.textContent = formatPercent(traffic.addToCartRate);
       elements.conversionRate.textContent = formatPercent(traffic.visitorConversionRate);
-      renderTrend(elements.trend, dashboard.daily || []);
+      renderSelectedTrend();
       elements.timeline.replaceChildren();
       for (const deployment of dashboard.deployments || []) {
         const item = document.createElement("li");
@@ -196,6 +436,61 @@
       if (!elements.timeline.children.length) {
         const empty = document.createElement("li"); empty.textContent = "尚未登记主图使用记录"; elements.timeline.append(empty);
       }
+    }
+
+    function selectProductRow(row) {
+      selectedProduct = row;
+      elements.store.value = row.storeId;
+      renderSelectors();
+      elements.listing.value = row.listingId;
+      void loadDashboard().then(() => {
+        elements.trendDetail.scrollIntoView?.({ behavior: "smooth", block: "center" });
+      });
+    }
+
+    function renderProductTable(sourceRows) {
+      const rows = buildProductPerformanceRows(sourceRows);
+      elements.productTableBody.replaceChildren();
+      elements.productTableSummary.textContent = `共 ${rows.length} 个商品 · 点击行查看详情`;
+      for (const row of rows) {
+        const item = document.createElement("tr");
+        item.tabIndex = 0;
+        item.title = "点击查看该商品趋势";
+        const values = productPerformanceCellValues(row);
+        for (const [index, value] of values.entries()) {
+          const cell = document.createElement("td");
+          cell.textContent = value;
+          if (index === 0) cell.className = "commerce-product-spu";
+          if (index === 1) {
+            cell.className = "commerce-product-title";
+            cell.title = row.title || "";
+          }
+          if (index === 2) cell.className = "commerce-product-store";
+          item.append(cell);
+        }
+        item.addEventListener("click", () => {
+          for (const sibling of elements.productTableBody.children) sibling.classList.remove("is-selected");
+          item.classList.add("is-selected");
+          selectProductRow(row);
+        });
+        item.addEventListener("keydown", (event) => {
+          if (event.key === "Enter" || event.key === " ") selectProductRow(row);
+        });
+        elements.productTableBody.append(item);
+      }
+      if (!rows.length) {
+        const item = document.createElement("tr");
+        const cell = document.createElement("td");
+        cell.colSpan = 9;
+        cell.textContent = "当前日期范围暂无商品数据，请输入 SPU 后导入";
+        item.append(cell);
+        elements.productTableBody.append(item);
+      }
+    }
+
+    async function loadProductPerformance() {
+      const response = await request(productPerformancePath(elements.from.value, elements.to.value));
+      renderProductTable(response.rows || []);
     }
 
     async function loadDashboard() {
@@ -217,36 +512,62 @@
     async function open() {
       setDefaults();
       elements.writePanel.hidden = !canWrite(getCurrentUser());
-      elements.sync.hidden = !canTriggerSync(getCurrentUser());
-      const [statusData, storeData, listingData] = await Promise.all([
+      elements.sync.hidden = !canRequestTrafficRefresh(getCurrentUser());
+      const [statusData, storeData, listingData, refreshData, performanceData] = await Promise.all([
         request("/api/commerce/status"),
         request("/api/commerce/stores"),
-        request("/api/commerce/listings")
+        request("/api/commerce/listings"),
+        request("/api/commerce/traffic-refresh-requests/latest"),
+        request(productPerformancePath(elements.from.value, elements.to.value))
       ]);
       status = statusData;
       stores = storeData.stores || [];
       listings = listingData.listings || [];
       elements.fixture.hidden = status.isTestData !== true;
       renderSelectors();
+      renderProductTable(performanceData.rows || []);
       elements.status.textContent = status.isTestData ? "测试数据 · 不代表真实店铺表现" : "等待选择商品";
       await loadDashboard();
+      if (refreshData.refreshRequest) {
+        elements.status.textContent = statusCopy(refreshData.refreshRequest.status);
+        if (shouldPollTrafficRefresh(refreshData.refreshRequest.status)) {
+          startTrafficRefreshPolling(refreshData.refreshRequest.id);
+        }
+      }
     }
 
     elements.store.addEventListener("change", () => { renderSelectors(); void loadDashboard(); });
-    elements.listing.addEventListener("change", () => void loadDashboard());
-    elements.from.addEventListener("change", () => void loadDashboard());
-    elements.to.addEventListener("change", () => void loadDashboard());
+    elements.listing.addEventListener("change", () => {
+      selectedProduct = null;
+      elements.trendDetail.hidden = true;
+      void loadDashboard();
+    });
+    elements.from.addEventListener("change", () => { void loadDashboard(); void loadProductPerformance(); });
+    elements.to.addEventListener("change", () => { void loadDashboard(); void loadProductPerformance(); });
+    elements.trendMetricButtons.forEach((button) => button.addEventListener("click", () => {
+      trendMetricKey = button.dataset.commerceTrendMetric;
+      renderSelectedTrend();
+    }));
+    elements.trendRangeButtons.forEach((button) => button.addEventListener("click", () => {
+      trendDays = Number(button.dataset.commerceTrendDays);
+      renderSelectedTrend();
+    }));
     elements.sync.addEventListener("click", async () => {
       elements.sync.disabled = true;
       try {
-        await request("/api/commerce/sync-runs", {
-          method: "POST",
-          body: JSON.stringify({ scope: "all", from: elements.from.value, to: elements.to.value })
+        const response = await request("/api/commerce/traffic-refresh-requests", {
+          ...trafficRefreshRequestOptions({
+            spusText: elements.spuInput.value,
+            from: elements.from.value,
+            to: elements.to.value
+          })
         });
-        elements.status.textContent = "同步完成";
-        await open();
+        elements.status.textContent = statusCopy(response.refreshRequest.status);
+        if (shouldPollTrafficRefresh(response.refreshRequest.status)) {
+          startTrafficRefreshPolling(response.refreshRequest.id);
+        }
       } catch (error) {
-        elements.status.textContent = error?.message || "同步失败";
+        elements.status.textContent = error?.message || "刷新请求失败";
       } finally {
         elements.sync.disabled = false;
       }
@@ -286,7 +607,26 @@
     return { open, loadDashboard };
   }
 
-  const api = { calculateTrafficSummary, canTriggerSync, createLatestRequestGate, formatMetric, mount, priceLabel, statusCopy };
+  const api = {
+    buildTrafficTrendRows,
+    buildProductPerformanceRows,
+    calculateTrafficSummary,
+    canRequestTrafficRefresh,
+    canTriggerSync,
+    createLatestRequestGate,
+    formatMetric,
+    mount,
+    normalizeSpuInput,
+    priceLabel,
+    productPerformanceCellValues,
+    productPerformancePath,
+    renderTrafficTrend,
+    shouldPollTrafficRefresh,
+    shortProductTitle,
+    statusCopy,
+    trafficRefreshRequestOptions,
+    trafficRefreshStatusPath
+  };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   if (globalScope) globalScope.FrameCommerceDashboard = api;
 })(typeof window !== "undefined" ? window : globalThis);

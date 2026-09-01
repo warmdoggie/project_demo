@@ -1,9 +1,10 @@
 const express = require("express");
+const crypto = require("node:crypto");
 const { requireAuth, requireRole } = require("../middleware/auth");
 const { createHttpError } = require("../utils/errors");
 const { sendSuccess } = require("../utils/response");
 
-const SENSITIVE_KEY = /secret|token|authorization|cookie/i;
+const SENSITIVE_KEY = /secret|token|authorization|cookie|requestedBy|claimedBy|collectorId/i;
 
 function publicData(value) {
   if (Array.isArray(value)) return value.map(publicData);
@@ -30,6 +31,12 @@ function safeCommerceError(error) {
   });
 }
 
+function sameSecret(left, right) {
+  const leftHash = crypto.createHash("sha256").update(String(left || "")).digest();
+  const rightHash = crypto.createHash("sha256").update(String(right || "")).digest();
+  return crypto.timingSafeEqual(leftHash, rightHash);
+}
+
 function createCommerceRouter({
   env = process.env,
   providerState,
@@ -37,11 +44,24 @@ function createCommerceRouter({
   syncService,
   catalogService,
   deploymentService,
-  trafficImportService
+  trafficImportService,
+  trafficRefreshService
 }) {
   const router = express.Router();
   const writers = requireRole(["admin", "operator"]);
   const administrators = requireRole(["admin"]);
+  const registeredCollector = (req, res, next) => {
+    const expected = String(env.COMMERCE_TRAFFIC_COLLECTOR_TOKEN || "").trim();
+    if (!expected) {
+      next(createHttpError(409, "TRAFFIC_COLLECTOR_NOT_CONFIGURED", "Fixed traffic collector is not configured"));
+      return;
+    }
+    if (!sameSecret(req.get("X-Frame-Collector-Token"), expected)) {
+      next(createHttpError(403, "TRAFFIC_COLLECTOR_FORBIDDEN", "Fixed traffic collector authorization failed"));
+      return;
+    }
+    next();
+  };
 
   router.get("/status", requireAuth, (req, res) => {
     sendSuccess(res, publicData({
@@ -54,7 +74,7 @@ function createCommerceRouter({
         salesMetrics: { available: Boolean(syncService) },
         trafficMetrics: {
           available: Boolean(trafficImportService),
-          mode: trafficImportService ? "browser_import" : null,
+          mode: trafficImportService ? "local_collector" : null,
           reason: trafficImportService
             ? null
             : "Lingxing public OpenAPI does not expose Temu product traffic metrics"
@@ -78,6 +98,18 @@ function createCommerceRouter({
   router.get("/listings", requireAuth, async (req, res, next) => {
     try {
       sendSuccess(res, publicData({ listings: await repository.listListings({ storeId: req.query.storeId }) }));
+    } catch (error) {
+      next(safeCommerceError(error));
+    }
+  });
+
+  router.get("/product-performance", requireAuth, async (req, res, next) => {
+    try {
+      const rows = await repository.listProductPerformance({
+        from: requiredText(req.query.from, "from"),
+        to: requiredText(req.query.to, "to")
+      });
+      sendSuccess(res, publicData({ rows }));
     } catch (error) {
       next(safeCommerceError(error));
     }
@@ -146,6 +178,85 @@ function createCommerceRouter({
         actorId: req.currentUser.id
       });
       sendSuccess(res, publicData({ batch }), 201);
+    } catch (error) {
+      next(safeCommerceError(error));
+    }
+  });
+
+  router.post("/traffic-refresh-requests", requireAuth, async (req, res, next) => {
+    try {
+      if (!trafficRefreshService) throw createHttpError(409, "TRAFFIC_REFRESH_DISABLED", "Traffic refresh is disabled");
+      const refreshRequest = await trafficRefreshService.request({
+        requestedBy: req.currentUser.id,
+        platformSpus: req.body?.platformSpus,
+        requestedFrom: req.body?.requestedFrom,
+        requestedTo: req.body?.requestedTo
+      });
+      sendSuccess(res, publicData({ refreshRequest }), 202);
+    } catch (error) {
+      next(safeCommerceError(error));
+    }
+  });
+
+  router.get("/traffic-refresh-requests/latest", requireAuth, async (req, res, next) => {
+    try {
+      const refreshRequest = trafficRefreshService ? await trafficRefreshService.latest() : null;
+      sendSuccess(res, publicData({ refreshRequest }));
+    } catch (error) {
+      next(safeCommerceError(error));
+    }
+  });
+
+  router.get("/traffic-refresh-requests/:id", requireAuth, async (req, res, next) => {
+    try {
+      if (!trafficRefreshService) throw createHttpError(409, "TRAFFIC_REFRESH_DISABLED", "Traffic refresh is disabled");
+      const refreshRequest = await trafficRefreshService.get({
+        requestId: requiredText(req.params.id, "requestId")
+      });
+      sendSuccess(res, publicData({ refreshRequest }));
+    } catch (error) {
+      next(safeCommerceError(error));
+    }
+  });
+
+  router.post("/traffic-refresh-requests/claim", writers, registeredCollector, async (req, res, next) => {
+    try {
+      if (!trafficRefreshService) throw createHttpError(409, "TRAFFIC_REFRESH_DISABLED", "Traffic refresh is disabled");
+      const refreshRequest = await trafficRefreshService.claim({
+        collectorId: requiredText(req.body?.collectorId, "collectorId"),
+        claimedBy: req.currentUser.id
+      });
+      sendSuccess(res, publicData({ refreshRequest }));
+    } catch (error) {
+      next(safeCommerceError(error));
+    }
+  });
+
+  router.post("/traffic-refresh-requests/:id/import", writers, registeredCollector, async (req, res, next) => {
+    try {
+      if (!trafficRefreshService) throw createHttpError(409, "TRAFFIC_REFRESH_DISABLED", "Traffic refresh is disabled");
+      const result = await trafficRefreshService.importClaimed({
+        requestId: requiredText(req.params.id, "requestId"),
+        collectorId: requiredText(req.body?.collectorId, "collectorId"),
+        actorId: req.currentUser.id,
+        batch: req.body?.batch
+      });
+      sendSuccess(res, publicData({ refreshRequest: result.request, batch: result.batch }), 201);
+    } catch (error) {
+      next(safeCommerceError(error));
+    }
+  });
+
+  router.post("/traffic-refresh-requests/:id/fail", writers, registeredCollector, async (req, res, next) => {
+    try {
+      if (!trafficRefreshService) throw createHttpError(409, "TRAFFIC_REFRESH_DISABLED", "Traffic refresh is disabled");
+      const refreshRequest = await trafficRefreshService.fail({
+        requestId: requiredText(req.params.id, "requestId"),
+        collectorId: requiredText(req.body?.collectorId, "collectorId"),
+        actorId: req.currentUser.id,
+        errorCode: requiredText(req.body?.errorCode, "errorCode")
+      });
+      sendSuccess(res, publicData({ refreshRequest }));
     } catch (error) {
       next(safeCommerceError(error));
     }

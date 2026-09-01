@@ -2,6 +2,7 @@ const statusNode = document.querySelector("#status");
 const syncButton = document.querySelector("#sync");
 const copyDiagnosticButton = document.querySelector("#copyDiagnostic");
 const frameUrlInput = document.querySelector("#frameUrl");
+const collectorTokenInput = document.querySelector("#collectorToken");
 let preview = null;
 
 function setStatus(text, type) {
@@ -10,17 +11,35 @@ function setStatus(text, type) {
 }
 
 async function activeTab() {
-  return (await chrome.tabs.query({ active: true, currentWindow: true }))[0];
+  const active = (await chrome.tabs.query({ active: true, currentWindow: true }))[0] || null;
+  const candidates = await chrome.tabs.query({ url: ["https://erp.lingxing.com/*"] });
+  return globalThis.FrameLingxingCollectorWorkflow.previewLingxingTab(active, candidates);
+}
+
+async function injectLingxingScripts(tabId) {
+  await chrome.scripting.executeScript({
+    target: { tabId },
+    files: ["diagnosticReport.js", "extractor.js", "contentScript.js"]
+  });
+  await chrome.scripting.executeScript({
+    target: { tabId },
+    world: "MAIN",
+    files: ["capturePolicy.js", "diagnostics.js", "extractor.js", "pageCapture.js"]
+  });
 }
 
 async function loadPreview() {
-  const saved = await chrome.storage.local.get("frameUrl");
+  const saved = await chrome.storage.local.get(["frameUrl", "collectorToken"]);
   if (saved.frameUrl) frameUrlInput.value = saved.frameUrl;
+  if (saved.collectorToken) collectorTokenInput.value = saved.collectorToken;
   const tab = await activeTab();
   if (!tab?.url?.startsWith("https://erp.lingxing.com/")) {
     throw new Error("请先打开领星 ERP 的 Temu 产品表现页面，再点击插件。");
   }
-  preview = await chrome.tabs.sendMessage(tab.id, { type: "FRAME_TRAFFIC_PREVIEW" });
+  preview = await globalThis.FrameLingxingPopupBridge.readPreview({
+    sendPreview: () => chrome.tabs.sendMessage(tab.id, { type: "FRAME_TRAFFIC_PREVIEW" }),
+    injectScripts: () => injectLingxingScripts(tab.id)
+  });
   if (!preview?.ok) throw new Error("无法读取当前领星页面，请刷新页面后重试。");
   const rows = preview.rows || [];
   const dates = rows.map((row) => row.sourceDate).sort();
@@ -70,6 +89,10 @@ copyDiagnosticButton.addEventListener("click", async () => {
   } catch {
     setStatus("复制失败，请重新打开插件后重试。", "error");
   }
+});
+
+collectorTokenInput.addEventListener("change", async () => {
+  await chrome.storage.local.set({ collectorToken: collectorTokenInput.value.trim() });
 });
 
 loadPreview().catch((error) => setStatus(error.message, "error"));

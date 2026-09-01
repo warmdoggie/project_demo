@@ -23,7 +23,7 @@
   function readVisibleTables() {
     const records = [];
     for (const table of document.querySelectorAll("table")) {
-      const headers = [...table.querySelectorAll("thead th")].map((cell) => cell.innerText.trim());
+      const headers = tableHeaders(table);
       if (!headers.length) continue;
       for (const row of table.querySelectorAll("tbody tr")) {
         const cells = [...row.querySelectorAll("td")];
@@ -34,8 +34,19 @@
     return globalThis.FrameLingxingTrafficExtractor.extractTrafficRows(records);
   }
 
+  function tableHeaders(table) {
+    const rows = [...table.querySelectorAll("thead tr")].map((row) =>
+      [...row.querySelectorAll("th")].map((cell) => ({
+        text: cell.innerText.trim(),
+        rowSpan: cell.rowSpan,
+        colSpan: cell.colSpan
+      }))
+    );
+    return globalThis.FrameLingxingTrafficExtractor.resolveLeafHeaders(rows);
+  }
+
   function visibleTableHeaders() {
-    return [...document.querySelectorAll("table thead th")].map((cell) => cell.innerText.trim()).filter(Boolean);
+    return [...document.querySelectorAll("table")].flatMap(tableHeaders).filter(Boolean);
   }
 
   chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {

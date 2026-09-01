@@ -17,10 +17,13 @@
       <div><dt>已扫描 JSON 响应</dt><dd id="responseCount">0</dd></div>
     </dl>
     <label>FRAME 地址<input id="frameUrl" type="url" value="https://frame.heciai.net"></label>
+    <label>固定采集机令牌<input id="collectorToken" type="password" autocomplete="off" placeholder="仅固定采集电脑配置"></label>
     <button id="sync" disabled>确认导入 FRAME</button>
     <button id="copyDiagnostic" class="secondary" disabled>复制脱敏诊断</button>
-    <p class="hint">只传输店铺ID、站点、SPU、日期和经营指标；不传输密码、Cookie 或原始网页响应。</p>
+    <p class="hint">只传输店铺ID、站点、SPU、日期和经营指标；不传输领星密码、Cookie、Token 或原始网页响应。固定采集机令牌仅用于 FRAME 识别本机。</p>
   </main>
+  <script src="collectorWorkflow.js"></script>
+  <script src="popupBridge.js"></script>
   <script src="popup.js"></script>
 </body>
 </html>

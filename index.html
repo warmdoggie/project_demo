@@ -1249,7 +1249,8 @@
       <section id="commerceView" class="view commerce-view" aria-labelledby="commerceHeading">
         <header class="commerce-heading">
           <div><p>LINGXING · TEMU</p><h2 id="commerceHeading">商品图与经营表现</h2></div>
-          <button type="button" class="primary-button" id="commerceSyncNow">立即同步</button>
+          <label><span>平台 SPU（每行一个，最多 20 个）</span><textarea id="commerceSpuInput" rows="2" placeholder="输入或粘贴平台 SPU"></textarea></label>
+          <button type="button" class="primary-button" id="commerceSyncNow">导入 / 刷新商品数据</button>
         </header>
         <div class="commerce-fixture-banner" id="commerceFixtureBanner" hidden>测试数据 · 仅用于验证流程，不代表真实店铺表现</div>
         <section class="commerce-filters" aria-label="经营数据筛选">
@@ -1259,20 +1260,34 @@
           <label><span>结束日期</span><input type="date" id="commerceToFilter"></label>
           <p id="commerceSyncStatus" aria-live="polite">等待加载</p>
         </section>
+        <section class="commerce-product-table" aria-label="商品经营数据表">
+          <header><div><p>PRODUCT PERFORMANCE</p><h3>商品经营数据</h3></div><span id="commerceProductTableSummary">加载商品数据…</span></header>
+          <div class="commerce-table-scroll"><table><thead><tr><th>平台 SPU</th><th>商品</th><th>店铺 / 区域</th><th>曝光量</th><th>点击率</th><th>访客数</th><th>加购率</th><th>支付转化率</th><th>最后刷新</th></tr></thead><tbody id="commerceProductTableBody"></tbody></table></div>
+        </section>
         <section class="commerce-kpis" aria-label="经营指标">
-          <article><span>当前供货价</span><strong id="commerceKpiPrice">—</strong><small>来自 supplyPriceList，不是消费者售价</small></article>
-          <article><span>近 30 天销量</span><strong id="commerceKpiUnits">—</strong><small>Temu SPU 维度</small></article>
-          <article><span>订单量</span><strong id="commerceKpiOrders">—</strong><small>支付订单统计</small></article>
-          <article><span>销售额</span><strong id="commerceKpiAmount">—</strong><small>按接口币种展示</small></article>
           <article><span>曝光量</span><strong id="commerceKpiImpressions">—</strong><small>领星产品表现采集</small></article>
           <article><span>点击率</span><strong id="commerceKpiClickRate">—</strong><small>点击量 ÷ 曝光量</small></article>
           <article><span>加购率</span><strong id="commerceKpiCartRate">—</strong><small>加购人数 ÷ 商品访客数</small></article>
           <article><span>访客支付转化率</span><strong id="commerceKpiConversionRate">—</strong><small>全部支付买家数 ÷ 商品访客数</small></article>
         </section>
         <div class="commerce-grid">
-          <section class="commerce-card commerce-trend-card">
-            <header><div><p>DAILY TREND</p><h3>按日销量趋势</h3></div><span>放大圆点表示当日更换主图</span></header>
-            <svg id="commerceTrendChart" role="img" aria-label="按日销量趋势和主图切换标记"></svg>
+          <section class="commerce-card commerce-trend-card" id="commerceTrendDetail" hidden>
+            <header><div><p>PRODUCT TREND</p><h3 id="commerceTrendTitle">商品趋势</h3></div><span id="commerceTrendMetric">曝光量 · 近 30 天</span></header>
+            <div class="commerce-trend-toolbar" aria-label="趋势图设置">
+              <div class="commerce-trend-metrics" role="group" aria-label="趋势指标">
+                <button type="button" class="is-active" data-commerce-trend-metric="impressions">曝光量</button>
+                <button type="button" data-commerce-trend-metric="clickThroughRate">点击率</button>
+                <button type="button" data-commerce-trend-metric="visitors">访客数</button>
+                <button type="button" data-commerce-trend-metric="addToCartRate">加购率</button>
+                <button type="button" data-commerce-trend-metric="visitorConversionRate">支付转化率</button>
+              </div>
+              <div class="commerce-trend-ranges" role="group" aria-label="趋势周期">
+                <button type="button" data-commerce-trend-days="7">近 7 天</button>
+                <button type="button" class="is-active" data-commerce-trend-days="30">近 30 天</button>
+              </div>
+            </div>
+            <svg id="commerceTrendChart" role="img" aria-label="所选商品的每日经营指标趋势"></svg>
+            <p class="commerce-trend-empty" id="commerceTrendEmpty" hidden>当前周期没有该指标的每日数据</p>
           </section>
           <section class="commerce-card">
             <header><div><p>MAIN IMAGE</p><h3>主图使用历史</h3></div></header>

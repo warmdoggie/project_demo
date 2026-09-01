@@ -8,6 +8,20 @@ function iso(value) {
   return value instanceof Date ? value.toISOString() : value ?? null;
 }
 
+function dateOnly(value) {
+  if (!value) return null;
+  if (typeof value === "string") return value.slice(0, 10);
+  if (value instanceof Date) {
+    const part = (number) => String(number).padStart(2, "0");
+    return `${value.getFullYear()}-${part(value.getMonth() + 1)}-${part(value.getDate())}`;
+  }
+  return String(value).slice(0, 10);
+}
+
+function optionalNumber(value) {
+  return value === null || value === undefined ? null : Number(value);
+}
+
 function hash(record) {
   return crypto.createHash("sha256").update(JSON.stringify(record)).digest("hex");
 }
@@ -106,6 +120,26 @@ function mapSyncRun(row, errors = []) {
   };
 }
 
+function mapTrafficRefreshRequest(row) {
+  if (!row) return null;
+  return {
+    id: row.id,
+    status: row.status,
+    requestedBy: row.requested_by,
+    requestedAt: iso(row.requested_at),
+    platformSpus: Array.isArray(row.platform_spus) ? row.platform_spus : [],
+    requestedFrom: dateOnly(row.requested_from),
+    requestedTo: dateOnly(row.requested_to),
+    collectorId: row.collector_id,
+    claimedBy: row.claimed_by,
+    claimedAt: iso(row.claimed_at),
+    claimExpiresAt: iso(row.claim_expires_at),
+    importBatchId: row.import_batch_id,
+    errorCode: row.error_code,
+    completedAt: iso(row.completed_at)
+  };
+}
+
 function createCommerceRepository({ pool, now = () => new Date(), idGenerator = () => crypto.randomUUID() }) {
   if (!pool || typeof pool.query !== "function") throw new TypeError("A PostgreSQL pool is required");
 
@@ -129,6 +163,111 @@ function createCommerceRepository({ pool, now = () => new Date(), idGenerator = 
     );
     if (!result.rowCount) throw notFound("COMMERCE_LISTING_NOT_FOUND", "Commerce listing was not found");
     return result.rows[0];
+  }
+
+  async function ensureTrafficIdentity(record, client) {
+    const timestamp = now();
+    const store = await client.query(
+      `INSERT INTO commerce_stores (
+         id, provider, provider_store_id, platform, name, region, timezone,
+         fulfillment_mode, status, source_updated_at, created_at, updated_at
+       ) VALUES ($1,'lingxing',$2,'temu',$3,$4,NULL,'unknown','active',NULL,$5,$5)
+       ON CONFLICT (provider, provider_store_id) DO UPDATE SET
+         name=CASE WHEN commerce_stores.name=commerce_stores.provider_store_id AND EXCLUDED.name<>EXCLUDED.provider_store_id
+                   THEN EXCLUDED.name ELSE commerce_stores.name END,
+         updated_at=EXCLUDED.updated_at
+       RETURNING id`,
+      [idGenerator(), record.providerStoreId, record.providerStoreName || record.providerStoreId, record.siteCode, timestamp]
+    );
+    await client.query(
+      `INSERT INTO commerce_listings (
+         id, store_id, platform_spu, title, source_image_url, status,
+         source_updated_at, created_at, updated_at
+       ) VALUES ($1,$2,$3,$4,NULL,'active',NULL,$5,$5)
+       ON CONFLICT (store_id, platform_spu) DO UPDATE SET
+         title=CASE WHEN commerce_listings.title=commerce_listings.platform_spu AND EXCLUDED.title<>EXCLUDED.platform_spu
+                    THEN EXCLUDED.title ELSE commerce_listings.title END,
+         updated_at=EXCLUDED.updated_at`,
+      [idGenerator(), store.rows[0].id, record.platformSpu, record.productTitle || record.platformSpu, timestamp]
+    );
+  }
+
+  async function createTrafficRefreshRequest({ requestedBy, platformSpus = [], requestedFrom = null, requestedTo = null }) {
+    const timestamp = now();
+    const result = await pool.query(
+       `INSERT INTO commerce_traffic_refresh_requests (
+          id, status, active_key, requested_by, requested_at,
+          platform_spus, requested_from, requested_to
+        ) VALUES ($1,'queued','traffic-refresh',$2,$3,$4::jsonb,$5,$6)
+       ON CONFLICT (active_key) DO UPDATE SET active_key=EXCLUDED.active_key
+       RETURNING *`,
+      [idGenerator(), requestedBy, timestamp, JSON.stringify(platformSpus), requestedFrom, requestedTo]
+    );
+    return mapTrafficRefreshRequest(result.rows[0]);
+  }
+
+  async function claimTrafficRefreshRequest({ collectorId, claimedBy, leaseMilliseconds }) {
+    const timestamp = now();
+    const expiresAt = new Date(timestamp.getTime() + leaseMilliseconds);
+    const result = await pool.query(
+      `WITH candidate AS (
+         SELECT id FROM commerce_traffic_refresh_requests
+          WHERE status='queued' OR (status='claimed' AND claim_expires_at <= $1)
+          ORDER BY requested_at, id
+          FOR UPDATE SKIP LOCKED LIMIT 1
+       )
+       UPDATE commerce_traffic_refresh_requests r SET
+         status='claimed', collector_id=$2, claimed_by=$3,
+         claimed_at=$1, claim_expires_at=$4
+       FROM candidate WHERE r.id=candidate.id RETURNING r.*`,
+      [timestamp, collectorId, claimedBy, expiresAt]
+    );
+    return mapTrafficRefreshRequest(result.rows[0]);
+  }
+
+  async function completeTrafficRefreshRequest({ requestId, collectorId, claimedBy, importBatchId }) {
+    const timestamp = now();
+    const result = await pool.query(
+      `UPDATE commerce_traffic_refresh_requests SET
+         status='succeeded', active_key=NULL, import_batch_id=$4,
+         claim_expires_at=NULL, completed_at=$5
+       WHERE id=$1 AND status='claimed' AND collector_id=$2 AND claimed_by=$3
+         AND claim_expires_at > $5
+       RETURNING *`,
+      [requestId, collectorId, claimedBy, importBatchId, timestamp]
+    );
+    if (!result.rowCount) throw conflict("TRAFFIC_REFRESH_CLAIM_INVALID", "Traffic refresh request is not claimed by this collector");
+    return mapTrafficRefreshRequest(result.rows[0]);
+  }
+
+  async function failTrafficRefreshRequest({ requestId, collectorId, claimedBy, errorCode }) {
+    const result = await pool.query(
+      `UPDATE commerce_traffic_refresh_requests SET
+         status='failed', active_key=NULL, error_code=$4,
+         claim_expires_at=NULL, completed_at=$5
+       WHERE id=$1 AND status='claimed' AND collector_id=$2 AND claimed_by=$3
+         AND claim_expires_at > $5
+       RETURNING *`,
+      [requestId, collectorId, claimedBy, errorCode, now()]
+    );
+    if (!result.rowCount) throw conflict("TRAFFIC_REFRESH_CLAIM_INVALID", "Traffic refresh request is not claimed by this collector");
+    return mapTrafficRefreshRequest(result.rows[0]);
+  }
+
+  async function latestTrafficRefreshRequest() {
+    const result = await pool.query(
+      "SELECT * FROM commerce_traffic_refresh_requests ORDER BY requested_at DESC, id DESC LIMIT 1"
+    );
+    return mapTrafficRefreshRequest(result.rows[0]);
+  }
+
+  async function getTrafficRefreshRequest(id) {
+    const result = await pool.query(
+      "SELECT * FROM commerce_traffic_refresh_requests WHERE id=$1",
+      [id]
+    );
+    if (!result.rowCount) throw notFound("TRAFFIC_REFRESH_REQUEST_NOT_FOUND", "Traffic refresh request was not found");
+    return mapTrafficRefreshRequest(result.rows[0]);
   }
 
   async function findVariantIdentity(record, client = pool) {
@@ -335,22 +474,20 @@ function createCommerceRepository({ pool, now = () => new Date(), idGenerator = 
     return output;
   }
 
-  async function importTrafficBatch(input) {
-    const client = await pool.connect();
+  async function importTrafficBatchWithClient(input, client) {
     const batchId = input.id || idGenerator();
     const timestamp = now();
     let importedCount = 0;
     let unchangedCount = 0;
-    try {
-      await client.query("BEGIN");
-      await client.query(
+    await client.query(
         `INSERT INTO commerce_traffic_import_batches (
            id, source_page_url, captured_at, imported_by, row_count,
            imported_count, unchanged_count, created_at
          ) VALUES ($1,$2,$3,$4,$5,0,0,$6)`,
         [batchId, input.sourcePageUrl, input.capturedAt, input.actorId, input.rows.length, timestamp]
-      );
-      for (const snapshot of input.rows) {
+    );
+    for (const snapshot of input.rows) {
+        await ensureTrafficIdentity(snapshot, client);
         const listing = await findListingIdentity(snapshot, client);
         const sourceHash = hash(snapshot);
         const existing = await client.query(
@@ -388,20 +525,61 @@ function createCommerceRepository({ pool, now = () => new Date(), idGenerator = 
           ]
         );
         importedCount += 1;
-      }
-      await client.query(
+    }
+    await client.query(
         `UPDATE commerce_traffic_import_batches
          SET imported_count=$2, unchanged_count=$3 WHERE id=$1`,
         [batchId, importedCount, unchangedCount]
+    );
+    return {
+      id: batchId,
+      rowCount: input.rows.length,
+      importedCount,
+      unchangedCount,
+      capturedAt: input.capturedAt
+    };
+  }
+
+  async function importTrafficBatch(input) {
+    const client = await pool.connect();
+    try {
+      await client.query("BEGIN");
+      const batch = await importTrafficBatchWithClient(input, client);
+      await client.query("COMMIT");
+      return batch;
+    } catch (error) {
+      await client.query("ROLLBACK").catch(() => undefined);
+      throw error;
+    } finally {
+      client.release();
+    }
+  }
+
+  async function importTrafficBatchForRefresh({ requestId, collectorId, claimedBy, input }) {
+    const client = await pool.connect();
+    const timestamp = now();
+    try {
+      await client.query("BEGIN");
+      const locked = await client.query(
+        `SELECT * FROM commerce_traffic_refresh_requests
+         WHERE id=$1 AND status='claimed' AND collector_id=$2 AND claimed_by=$3
+           AND claim_expires_at > $4
+         FOR UPDATE`,
+        [requestId, collectorId, claimedBy, timestamp]
+      );
+      if (!locked.rowCount) {
+        throw conflict("TRAFFIC_REFRESH_CLAIM_INVALID", "Traffic refresh request is not actively claimed by this collector");
+      }
+      const batch = await importTrafficBatchWithClient(input, client);
+      const completed = await client.query(
+        `UPDATE commerce_traffic_refresh_requests SET
+           status='succeeded', active_key=NULL, import_batch_id=$2,
+           claim_expires_at=NULL, completed_at=$3
+         WHERE id=$1 RETURNING *`,
+        [requestId, batch.id, timestamp]
       );
       await client.query("COMMIT");
-      return {
-        id: batchId,
-        rowCount: input.rows.length,
-        importedCount,
-        unchangedCount,
-        capturedAt: input.capturedAt
-      };
+      return { request: mapTrafficRefreshRequest(completed.rows[0]), batch };
     } catch (error) {
       await client.query("ROLLBACK").catch(() => undefined);
       throw error;
@@ -571,6 +749,65 @@ function createCommerceRepository({ pool, now = () => new Date(), idGenerator = 
     };
   }
 
+  async function listProductPerformance({ from, to }) {
+    const result = await pool.query(
+      `WITH product_sites AS (
+         SELECT listing_id, site_code FROM listing_traffic_daily_snapshots
+          WHERE source_date BETWEEN $1 AND $2
+         UNION
+         SELECT listing_id, site_code FROM listing_daily_snapshots
+          WHERE source_date BETWEEN $1 AND $2
+       )
+       SELECT l.id AS listing_id, l.platform_spu, l.title, l.source_image_url,
+              s.id AS store_id, s.name AS store_name, s.region,
+              ps.site_code,
+              sales.unit_sales, sales.order_count, sales.sales_amount, sales.currency,
+              traffic.impressions, traffic.clicks, traffic.visitors,
+              traffic.add_to_cart_users, traffic.all_paid_buyers,
+              traffic.last_captured_at
+         FROM product_sites ps
+         JOIN commerce_listings l ON l.id=ps.listing_id
+         JOIN commerce_stores s ON s.id=l.store_id
+         LEFT JOIN LATERAL (
+           SELECT SUM(unit_sales) AS unit_sales, SUM(order_count) AS order_count,
+                  SUM(sales_amount) AS sales_amount, MAX(currency) AS currency
+             FROM listing_daily_snapshots d
+            WHERE d.listing_id=ps.listing_id AND d.site_code=ps.site_code
+              AND d.source_date BETWEEN $1 AND $2
+         ) sales ON TRUE
+         LEFT JOIN LATERAL (
+           SELECT SUM(impressions) AS impressions, SUM(clicks) AS clicks,
+                  SUM(visitors) AS visitors, SUM(add_to_cart_users) AS add_to_cart_users,
+                  SUM(all_paid_buyers) AS all_paid_buyers, MAX(captured_at) AS last_captured_at
+             FROM listing_traffic_daily_snapshots t
+            WHERE t.listing_id=ps.listing_id AND t.site_code=ps.site_code
+              AND t.source_date BETWEEN $1 AND $2
+         ) traffic ON TRUE
+        ORDER BY l.platform_spu, s.name, ps.site_code`,
+      [from, to]
+    );
+    return result.rows.map((row) => ({
+      listingId: row.listing_id,
+      platformSpu: row.platform_spu,
+      title: row.title,
+      sourceImageUrl: row.source_image_url,
+      storeId: row.store_id,
+      storeName: row.store_name,
+      region: row.region,
+      siteCode: row.site_code,
+      unitSales: optionalNumber(row.unit_sales),
+      orderCount: optionalNumber(row.order_count),
+      salesAmount: optionalNumber(row.sales_amount),
+      currency: row.currency,
+      impressions: optionalNumber(row.impressions),
+      clicks: optionalNumber(row.clicks),
+      visitors: optionalNumber(row.visitors),
+      addToCartUsers: optionalNumber(row.add_to_cart_users),
+      allPaidBuyers: optionalNumber(row.all_paid_buyers),
+      lastCapturedAt: iso(row.last_captured_at)
+    }));
+  }
+
   async function listSyncRuns({ limit = 50 } = {}) {
     const runs = await pool.query(
       "SELECT * FROM commerce_sync_runs ORDER BY created_at DESC, id DESC LIMIT $1",
@@ -599,15 +836,23 @@ function createCommerceRepository({ pool, now = () => new Date(), idGenerator = 
 
   return {
     appendSyncError,
+    claimTrafficRefreshRequest,
+    completeTrafficRefreshRequest,
+    createTrafficRefreshRequest,
     createMainImageDeployment,
     createSyncRun,
     finishSyncRun,
     getDashboard,
     getListing,
+    getTrafficRefreshRequest,
     importTrafficBatch,
+    importTrafficBatchForRefresh,
+    failTrafficRefreshRequest,
     listListings,
+    listProductPerformance,
     listStores,
     listSyncRuns,
+    latestTrafficRefreshRequest,
     mapListing,
     upsertDailySnapshots,
     upsertListings,

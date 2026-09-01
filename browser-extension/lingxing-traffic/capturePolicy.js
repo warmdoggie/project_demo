@@ -7,7 +7,9 @@
     try {
       const url = new URL(String(value));
       return url.protocol === "https:"
-        && (url.hostname === "lingxing.com" || url.hostname.endsWith(".lingxing.com"))
+        && (url.hostname === "lingxing.com"
+          || url.hostname.endsWith(".lingxing.com")
+          || url.hostname === "gw.lingxingerp.com")
         ? url
         : null;
     } catch {

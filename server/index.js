@@ -54,6 +54,7 @@ const { createCommerceSyncScheduler } = require("./services/commerceSyncSchedule
 const { createCommerceCatalogService } = require("./services/commerceCatalogService");
 const { createMainImageDeploymentService } = require("./services/mainImageDeploymentService");
 const { createCommerceTrafficImportService } = require("./services/commerceTrafficImportService");
+const { createCommerceTrafficRefreshService } = require("./services/commerceTrafficRefreshService");
 const {
   createSessionOptions,
   createSessionStore,
@@ -82,6 +83,9 @@ commerceRuntime.deploymentService = createMainImageDeploymentService({
   commerceRepository: commerceRuntime.repository
 });
 commerceRuntime.trafficImportService = createCommerceTrafficImportService({
+  repository: commerceRuntime.repository
+});
+commerceRuntime.trafficRefreshService = createCommerceTrafficRefreshService({
   repository: commerceRuntime.repository
 });
 if (commerceProviderState.provider) {
@@ -194,7 +198,8 @@ app.use("/api/commerce", createCommerceRouter({
   syncService: commerceRuntime.syncService,
   catalogService: commerceRuntime.catalogService,
   deploymentService: commerceRuntime.deploymentService,
-  trafficImportService: commerceRuntime.trafficImportService
+  trafficImportService: commerceRuntime.trafficImportService,
+  trafficRefreshService: commerceRuntime.trafficRefreshService
 }));
 
 app.get(["/", "/index.html"], (req, res) => {
