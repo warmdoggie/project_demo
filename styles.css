@@ -11684,12 +11684,6 @@ body[data-view="commerce"] .main {
 .commerce-filters label span, .commerce-action-form label span { font-size:13px; color:var(--muted); }
 .commerce-filters select, .commerce-filters input, .commerce-action-form input, .commerce-action-form select { min-height:48px; border:1px solid var(--line); border-radius:11px; padding:0 13px; background:var(--surface); color:var(--text); font-size:14px; }
 #commerceSyncStatus { grid-column:1/-1; margin:0; color:var(--muted); }
-.commerce-kpis { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:16px; }
-.commerce-kpis article { display:grid; gap:9px; min-height:144px; padding:22px; border:1px solid var(--line); border-radius:18px; background:var(--surface); }
-.commerce-kpis span, .commerce-kpis small { color:var(--muted); }
-.commerce-kpis span { font-size:15px; }
-.commerce-kpis strong { font-size:32px; }
-.commerce-kpis small { font-size:13px; }
 .commerce-grid { display:grid; grid-template-columns:minmax(0,1.7fr) minmax(300px,.8fr); gap:18px; }
 .commerce-card { padding:22px; border:1px solid var(--line); border-radius:18px; background:var(--surface); }
 .commerce-card header > span { color:var(--muted); font-size:12px; }
@@ -11741,8 +11735,8 @@ body[data-view="commerce"] .main {
 .commerce-action-form h3 { margin:0; }
 .commerce-confirm { grid-template-columns:auto 1fr; align-items:center; }
 #commerceActionFeedback { grid-column:1/-1; margin:0; color:var(--muted); }
-@media (max-width: 980px) { .commerce-heading { align-items:stretch; flex-wrap:wrap; } .commerce-heading > label { order:3; min-width:100%; } .commerce-filters, .commerce-kpis { grid-template-columns:1fr 1fr; } .commerce-grid, .commerce-write-panel { grid-template-columns:1fr; } .commerce-trend-toolbar { align-items:flex-start; flex-direction:column; } }
-@media (max-width: 620px) { .commerce-filters, .commerce-kpis { grid-template-columns:1fr; } }
+@media (max-width: 980px) { .commerce-heading { align-items:stretch; flex-wrap:wrap; } .commerce-heading > label { order:3; min-width:100%; } .commerce-filters { grid-template-columns:1fr 1fr; } .commerce-grid, .commerce-write-panel { grid-template-columns:1fr; } .commerce-trend-toolbar { align-items:flex-start; flex-direction:column; } }
+@media (max-width: 620px) { .commerce-filters { grid-template-columns:1fr; } }
 
 .image-model-control {
   display: inline-flex;

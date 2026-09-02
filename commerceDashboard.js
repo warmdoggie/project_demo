@@ -313,10 +313,6 @@
       to: root.querySelector("#commerceToFilter"),
       sync: root.querySelector("#commerceSyncNow"),
       status: root.querySelector("#commerceSyncStatus"),
-      impressions: root.querySelector("#commerceKpiImpressions"),
-      clickRate: root.querySelector("#commerceKpiClickRate"),
-      cartRate: root.querySelector("#commerceKpiCartRate"),
-      conversionRate: root.querySelector("#commerceKpiConversionRate"),
       trendDetail: root.querySelector("#commerceTrendDetail"),
       trendTitle: root.querySelector("#commerceTrendTitle"),
       trendMetric: root.querySelector("#commerceTrendMetric"),
@@ -396,7 +392,7 @@
       ));
       elements.listing.value = visible.some((listing) => listing.id === listingValue)
         ? listingValue
-        : (visible[0]?.id || "");
+        : "";
     }
 
     function renderSelectedTrend() {
@@ -426,11 +422,6 @@
 
     function renderDashboard(dashboard) {
       latestDashboard = dashboard;
-      const traffic = calculateTrafficSummary(dashboard.traffic || []);
-      elements.impressions.textContent = formatMetric(traffic.impressions);
-      elements.clickRate.textContent = formatPercent(traffic.clickThroughRate);
-      elements.cartRate.textContent = formatPercent(traffic.addToCartRate);
-      elements.conversionRate.textContent = formatPercent(traffic.visitorConversionRate);
       renderSelectedTrend();
       elements.timeline.replaceChildren();
       for (const deployment of dashboard.deployments || []) {
@@ -536,7 +527,6 @@
       renderSelectors();
       await loadProductPerformance();
       elements.status.textContent = status.isTestData ? "测试数据 · 不代表真实店铺表现" : "等待选择商品";
-      await loadDashboard();
       if (refreshData.refreshRequest) {
         elements.status.textContent = statusCopy(refreshData.refreshRequest.status);
         if (shouldPollTrafficRefresh(refreshData.refreshRequest.status)) {

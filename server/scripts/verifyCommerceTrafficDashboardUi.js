@@ -113,7 +113,8 @@ for (const id of [
   "commerceKpiCartRate",
   "commerceKpiConversionRate"
 ]) {
-  assert.equal(html.includes(`id="${id}"`), true, `${id} must be visible in the dashboard`);
+  assert.equal(html.includes(`id="${id}"`), false,
+    `${id} must not show a misleading cross-product summary before a product is selected`);
 }
 for (const id of ["commerceSpuInput", "commerceProductTableBody"]) {
   assert.equal(html.includes(`id="${id}"`), true, `${id} must be visible in the dashboard`);
@@ -129,8 +130,8 @@ for (const days of [7, 30]) {
   assert.equal(html.includes(`data-commerce-trend-days="${days}"`), true,
     `${days}-day trend switching must be available`);
 }
-assert.equal(html.indexOf("commerceProductTableBody") < html.indexOf("commerceKpiImpressions"), true,
-  "the product table must be the primary content before summary cards and detail charts");
+assert.equal(html.indexOf("commerceProductTableBody") < html.indexOf("commerceTrendDetail"), true,
+  "the product table must remain the primary content before product details");
 for (const id of ["commerceKpiPrice", "commerceKpiUnits", "commerceKpiOrders", "commerceKpiAmount"]) {
   assert.equal(html.includes(`id="${id}"`), false,
     `${id} must stay hidden until its data source is connected`);
