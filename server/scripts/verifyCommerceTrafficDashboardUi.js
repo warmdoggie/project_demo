@@ -5,6 +5,7 @@ const {
   buildTrafficTrendRows,
   buildProductPerformanceRows,
   calculateTrafficSummary,
+  filterProductPerformanceRows,
   normalizeSpuInput,
   productPerformanceCellValues,
   productPerformancePath,
@@ -35,6 +36,13 @@ assert.equal(shortProductTitle("短商品名"), "短商品名");
 
 assert.deepEqual(normalizeSpuInput(" SPU-1\nSPU-2, SPU-1 "), ["SPU-1", "SPU-2"],
   "the import box must support newline/comma-separated SPUs without duplicates");
+const historicalProducts = [{ platformSpu: "SPU-1" }, { platformSpu: "SPU-2" }, { platformSpu: "SPU-3" }];
+assert.deepEqual(filterProductPerformanceRows(historicalProducts, ""), [],
+  "an empty import box must not surface every previously imported product");
+assert.deepEqual(filterProductPerformanceRows(historicalProducts, " SPU-2\nSPU-1 "), [
+  { platformSpu: "SPU-1" },
+  { platformSpu: "SPU-2" }
+], "the product table must only show explicitly entered SPUs");
 assert.deepEqual(trafficRefreshRequestOptions({
   spusText: "SPU-1\nSPU-2",
   from: "2026-08-25",

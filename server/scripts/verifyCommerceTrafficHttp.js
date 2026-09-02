@@ -49,6 +49,13 @@ async function main() {
   });
   assert.throws(() => targetedService.request({
     requestedBy: "designer-http",
+    platformSpus: [],
+    requestedFrom: "2026-08-25",
+    requestedTo: "2026-09-01"
+  }), (error) => error.code === "VALIDATION_ERROR",
+  "an empty targeted refresh must be rejected before it can become a full collection");
+  assert.throws(() => targetedService.request({
+    requestedBy: "designer-http",
     platformSpus: Array.from({ length: 21 }, (_, index) => `SPU-${index}`),
     requestedFrom: "2026-08-25",
     requestedTo: "2026-09-01"
@@ -81,8 +88,7 @@ async function main() {
     },
     trafficRefreshService: {
       async request(input) {
-        refreshCalls.push({ type: "request", input });
-        return { id: "refresh-1", status: "queued", requestedBy: input.requestedBy };
+        return targetedService.request(input);
       },
       async latest() {
         return {
@@ -158,15 +164,27 @@ async function main() {
     assert.equal(calls[1].actorId, "operator-http");
     assert.deepEqual(calls[1].input, body);
 
-    const requested = await fetch(`${baseUrl}/api/commerce/traffic-refresh-requests`, {
+    const emptyRequest = await fetch(`${baseUrl}/api/commerce/traffic-refresh-requests`, {
       method: "POST",
       headers: { "Content-Type": "application/json", "X-Test-Role": "designer" },
       body: "{}"
     });
+    const emptyRequestPayload = await emptyRequest.json();
+    assert.equal(emptyRequest.status, 400);
+    assert.equal(emptyRequestPayload.error.code, "VALIDATION_ERROR");
+    assert.equal(targetedRequestCalls.length, 1,
+      "an empty HTTP request must not create a collector task");
+
+    const requested = await fetch(`${baseUrl}/api/commerce/traffic-refresh-requests`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "X-Test-Role": "designer" },
+      body: JSON.stringify({ platformSpus: ["SPU-1"] })
+    });
     const requestedPayload = await requested.json();
     assert.equal(requested.status, 202);
     assert.equal(requestedPayload.data.refreshRequest.status, "queued");
-    assert.equal(refreshCalls[0].input.requestedBy, "designer-http");
+    assert.equal(targetedRequestCalls.length, 2);
+    assert.equal(targetedRequestCalls[1].requestedBy, "designer-http");
 
     const latest = await fetch(`${baseUrl}/api/commerce/traffic-refresh-requests/latest`, {
       headers: { "X-Test-Role": "reviewer" }

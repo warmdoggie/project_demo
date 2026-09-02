@@ -19,9 +19,9 @@ function validation(message) {
 }
 
 function normalizePlatformSpus(value) {
-  if (value === undefined || value === null) return [];
   if (!Array.isArray(value)) throw validation("platformSpus must be an array");
   const output = [...new Set(value.map((item) => String(item || "").trim()).filter(Boolean))];
+  if (!output.length) throw validation("platformSpus must contain at least one value");
   if (output.length > 20) throw validation("platformSpus may contain at most 20 values");
   if (output.some((item) => item.length > 128 || !/^[A-Za-z0-9._:-]+$/.test(item))) {
     throw validation("platformSpus contains an invalid value");

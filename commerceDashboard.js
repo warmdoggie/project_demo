@@ -47,6 +47,12 @@
     return [...new Set(String(value || "").split(/[\s,，;；]+/).map((item) => item.trim()).filter(Boolean))];
   }
 
+  function filterProductPerformanceRows(rows = [], spusText = "") {
+    const platformSpus = new Set(normalizeSpuInput(spusText));
+    if (!platformSpus.size) return [];
+    return rows.filter((row) => platformSpus.has(String(row.platformSpu || "").trim()));
+  }
+
   function trafficRefreshRequestOptions(input) {
     if (!input) return { method: "POST", body: {} };
     const { spusText = "", from = null, to = null } = input;
@@ -449,7 +455,7 @@
     }
 
     function renderProductTable(sourceRows) {
-      const rows = buildProductPerformanceRows(sourceRows);
+      const rows = buildProductPerformanceRows(filterProductPerformanceRows(sourceRows, elements.spuInput.value));
       elements.productTableBody.replaceChildren();
       elements.productTableSummary.textContent = `共 ${rows.length} 个商品 · 点击行查看详情`;
       for (const row of rows) {
@@ -489,6 +495,10 @@
     }
 
     async function loadProductPerformance() {
+      if (!normalizeSpuInput(elements.spuInput.value).length) {
+        renderProductTable([]);
+        return;
+      }
       const response = await request(productPerformancePath(elements.from.value, elements.to.value));
       renderProductTable(response.rows || []);
     }
@@ -513,19 +523,18 @@
       setDefaults();
       elements.writePanel.hidden = !canWrite(getCurrentUser());
       elements.sync.hidden = !canRequestTrafficRefresh(getCurrentUser());
-      const [statusData, storeData, listingData, refreshData, performanceData] = await Promise.all([
+      const [statusData, storeData, listingData, refreshData] = await Promise.all([
         request("/api/commerce/status"),
         request("/api/commerce/stores"),
         request("/api/commerce/listings"),
-        request("/api/commerce/traffic-refresh-requests/latest"),
-        request(productPerformancePath(elements.from.value, elements.to.value))
+        request("/api/commerce/traffic-refresh-requests/latest")
       ]);
       status = statusData;
       stores = storeData.stores || [];
       listings = listingData.listings || [];
       elements.fixture.hidden = status.isTestData !== true;
       renderSelectors();
-      renderProductTable(performanceData.rows || []);
+      await loadProductPerformance();
       elements.status.textContent = status.isTestData ? "测试数据 · 不代表真实店铺表现" : "等待选择商品";
       await loadDashboard();
       if (refreshData.refreshRequest) {
@@ -544,6 +553,11 @@
     });
     elements.from.addEventListener("change", () => { void loadDashboard(); void loadProductPerformance(); });
     elements.to.addEventListener("change", () => { void loadDashboard(); void loadProductPerformance(); });
+    elements.spuInput.addEventListener("input", () => {
+      selectedProduct = null;
+      elements.trendDetail.hidden = true;
+      renderProductTable([]);
+    });
     elements.trendMetricButtons.forEach((button) => button.addEventListener("click", () => {
       trendMetricKey = button.dataset.commerceTrendMetric;
       renderSelectedTrend();
@@ -553,6 +567,10 @@
       renderSelectedTrend();
     }));
     elements.sync.addEventListener("click", async () => {
+      if (!normalizeSpuInput(elements.spuInput.value).length) {
+        elements.status.textContent = "请至少输入一个平台 SPU";
+        return;
+      }
       elements.sync.disabled = true;
       try {
         const response = await request("/api/commerce/traffic-refresh-requests", {
@@ -614,6 +632,7 @@
     canRequestTrafficRefresh,
     canTriggerSync,
     createLatestRequestGate,
+    filterProductPerformanceRows,
     formatMetric,
     mount,
     normalizeSpuInput,
