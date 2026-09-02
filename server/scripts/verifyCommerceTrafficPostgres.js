@@ -164,6 +164,8 @@ async function main() {
       to: "2026-08-19"
     });
     assert.equal(dashboard.traffic.length, 1);
+    assert.equal(dashboard.traffic[0].sourceDate, "2026-08-19",
+      "daily traffic dates must be JSON-safe YYYY-MM-DD strings for trend charts");
     assert.equal(dashboard.traffic[0].clicks, 125);
     assert.equal(dashboard.traffic[0].paidUnits, null, "a corrected missing value must stay null");
     assert.equal(dashboard.traffic[0].clickThroughRate, 0.125);
@@ -208,7 +210,7 @@ async function main() {
     assert.equal(performanceRow.visitors, 80);
     assert.equal(performanceRow.lastCapturedAt, "2026-08-20T10:00:00.000Z");
 
-    console.log(JSON.stringify({ ok: true, cases: 28 }, null, 2));
+    console.log(JSON.stringify({ ok: true, cases: 29 }, null, 2));
   } finally {
     if (postgresRepository) {
       await endPostgresPoolFully(postgresRepository.getPool()).catch(() => undefined);

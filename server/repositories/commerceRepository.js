@@ -696,7 +696,7 @@ function createCommerceRepository({ pool, now = () => new Date(), idGenerator = 
     return {
       listing,
       daily: daily.rows.map((row) => ({
-        sourceDate: row.source_date,
+        sourceDate: dateOnly(row.source_date),
         siteCode: row.site_code,
         unitSales: row.unit_sales,
         orderCount: row.order_count,
@@ -705,7 +705,7 @@ function createCommerceRepository({ pool, now = () => new Date(), idGenerator = 
         syncRunId: row.sync_run_id
       })),
       traffic: traffic.rows.map((row) => ({
-        sourceDate: row.source_date,
+        sourceDate: dateOnly(row.source_date),
         siteCode: row.site_code,
         impressions: row.impressions,
         clicks: row.clicks,

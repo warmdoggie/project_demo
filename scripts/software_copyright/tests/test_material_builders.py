@@ -25,6 +25,7 @@ from reportlab.platypus import SimpleDocTemplate, Table
 import scripts.software_copyright.verify_materials as materials_verifier
 
 from scripts.software_copyright.build_text_materials import (
+    ManualFigure,
     ManualSection,
     build_application_fields,
     build_manual_sections,
@@ -214,15 +215,12 @@ class MetadataValidationTests(unittest.TestCase):
         self.assertEqual(metadata["development_method"], "独立开发")
         self.assertEqual(metadata["rights_acquisition"], "原始取得")
 
-    def test_tentative_future_completion_date_blocks_submission(self):
+    def test_confirmed_completion_date_does_not_block_submission(self):
         metadata = load_metadata(METADATA_PATH)
 
-        messages = validate_metadata(metadata, date(2026, 8, 14))
+        messages = validate_metadata(metadata, date(2026, 8, 31))
 
-        self.assertIn(
-            "开发完成日期2026-08-31尚未到达，正式提交前必须复核",
-            messages,
-        )
+        self.assertEqual(messages, [])
 
 
 class SourceMaterialTests(unittest.TestCase):
@@ -727,12 +725,12 @@ class TextMaterialTests(unittest.TestCase):
             )
             self.assertEqual(verification.returncode, 0, verification.stderr)
             self.assertIn("技术错误: 0", verification.stdout)
-            self.assertIn("业务提交阻断项: 1", verification.stdout)
+            self.assertIn("业务提交阻断项: 0", verification.stdout)
             manifest = json.loads(
                 (first / "BUILD-MANIFEST.json").read_text(encoding="utf-8")
             )
             self.assertEqual(manifest["errors"], [])
-            self.assertEqual(len(manifest["submission_blockers"]), 1)
+            self.assertEqual(len(manifest["submission_blockers"]), 0)
             self.assertEqual(
                 [item["filename"] for item in manifest["files"]],
                 list(EXPECTED_BUNDLE_FILENAMES),
@@ -750,18 +748,18 @@ class TextMaterialTests(unittest.TestCase):
             "申请人根据营业执照填写",
         )
 
-    def test_checklist_blocks_early_submission(self):
+    def test_checklist_has_no_completion_date_blocker(self):
         with tempfile.TemporaryDirectory() as temp_dir:
             output = Path(temp_dir) / "checklist.md"
             render_submission_checklist(load_metadata(METADATA_PATH), output)
             text = output.read_text(encoding="utf-8")
 
-        self.assertIn("2026年8月31日后再次确认实际开发完成日期", text)
+        self.assertIn("当前无提交前阻断项", text)
         self.assertIn("签章后上传申请确认签章页PDF", text)
         blocker_section = text.split("## 提交前阻断项", 1)[1].split("## ", 1)[0]
-        self.assertEqual(blocker_section.count("- [ ]"), 1)
+        self.assertEqual(blocker_section.count("- [ ]"), 0)
 
-    def test_checklist_verifier_reports_one_active_blocker(self):
+    def test_checklist_verifier_reports_no_active_blocker(self):
         with tempfile.TemporaryDirectory() as temp_dir:
             output = Path(temp_dir) / "checklist.md"
             metadata = load_metadata(METADATA_PATH)
@@ -770,7 +768,7 @@ class TextMaterialTests(unittest.TestCase):
 
         self.assertTrue(report.identity_valid)
         self.assertTrue(report.signature_upload_present)
-        self.assertEqual(report.active_submission_blockers, 1)
+        self.assertEqual(report.active_submission_blockers, 0)
 
     def test_generated_application_pdf_retains_required_fields(self):
         repo = Path(__file__).resolve().parents[3]
@@ -937,7 +935,6 @@ class TextMaterialTests(unittest.TestCase):
         source_count = _independent_manifest_line_count(repo)
         applicant_actions = (
             "软件分类",
-            "开发完成日期",
             "统一社会信用代码",
             "注册地址",
             "法定代表人",
@@ -1123,7 +1120,7 @@ class ManualTests(unittest.TestCase):
             for text in (section.title, *section.paragraphs, *section.steps)
         )
 
-    def test_manual_has_required_text_only_sections(self):
+    def test_manual_has_required_sections_and_real_screenshots(self):
         sections = build_manual_sections(load_metadata(METADATA_PATH))
 
         self.assertEqual(
@@ -1140,9 +1137,12 @@ class ManualTests(unittest.TestCase):
         )
         self.assertEqual(
             [field.name for field in fields(ManualSection)],
-            ["title", "paragraphs", "steps"],
+            ["title", "paragraphs", "steps", "figures"],
         )
-        self.assertTrue(all(not hasattr(section, "images") for section in sections))
+        figures = [figure for section in sections for figure in section.figures]
+        self.assertGreaterEqual(len(figures), 8)
+        self.assertTrue(all(isinstance(figure, ManualFigure) for figure in figures))
+        self.assertTrue(all(figure.path.is_file() for figure in figures))
 
     def test_manual_uses_exact_identity_and_supported_workflow(self):
         sections = build_manual_sections(load_metadata(METADATA_PATH))
@@ -1169,7 +1169,7 @@ class ManualTests(unittest.TestCase):
         self.assertIn("单个服务进程", text)
         self.assertIn("人工复核", text)
 
-    def test_manual_docx_uses_a4_preset_real_lists_and_zero_images(self):
+    def test_manual_docx_uses_a4_preset_real_lists_and_screenshots(self):
         from docx import Document
         from docx.oxml.ns import qn
 
@@ -1235,9 +1235,9 @@ class ManualTests(unittest.TestCase):
         self.assertEqual(document.paragraphs[0].text, "FRAME电商商品图智能制作系统 V1.0")
         self.assertEqual(document.paragraphs[0].style.name, "Title")
         self.assertIsNone(document.paragraphs[0]._p.pPr.find(qn("w:pBdr")))
-        self.assertIn("纯文字版软件说明书", document.paragraphs[1].text)
+        self.assertIn("软件操作说明书", document.paragraphs[1].text)
         self.assertEqual(document.paragraphs[2].text, "著作权人：杭州悠觅科技有限公司")
-        self.assertIn("开发完成日期状态：暂定", document.paragraphs[3].text)
+        self.assertEqual("开发完成日期：2026年8月31日", document.paragraphs[3].text)
 
         headings = [
             paragraph.text
@@ -1292,8 +1292,8 @@ class ManualTests(unittest.TestCase):
             (spacing.get(qn("w:after")), spacing.get(qn("w:line"))),
             ("80", "300"),
         )
-        self.assertFalse(any(name.startswith("word/media/") for name in members))
-        self.assertNotIn("/relationships/image", relationships)
+        self.assertGreaterEqual(sum(name.startswith("word/media/") for name in members), 8)
+        self.assertIn("/relationships/image", relationships)
 
     def test_manual_verifier_accepts_final_artifacts(self):
         report = inspect_manual_materials(
@@ -1303,16 +1303,15 @@ class ManualTests(unittest.TestCase):
         )
 
         self.assertTrue(report.required_headings_present)
-        self.assertTrue(report.zero_images)
-        self.assertTrue(report.docx_zero_images)
-        self.assertTrue(report.pdf_zero_images)
+        self.assertGreaterEqual(report.docx_image_count, 8)
+        self.assertGreaterEqual(report.pdf_image_count, 8)
         self.assertTrue(report.pdf_sections_exact)
         self.assertTrue(report.body_equivalent)
         self.assertTrue(report.a4_portrait_valid)
         self.assertTrue(report.identity_valid)
         self.assertTrue(report.forbidden_content_clean)
         self.assertTrue(report.text_within_page_bounds)
-        self.assertGreater(report.page_count, 1)
+        self.assertGreaterEqual(report.page_count, 10)
         self.assertEqual(report.blank_pages, [])
 
     def test_manual_verifier_rejects_vendor_name_and_header_footer_only_page(self):
@@ -1426,7 +1425,7 @@ class ManualTests(unittest.TestCase):
                 metadata,
             )
 
-        self.assertTrue(report.docx_zero_images)
+        self.assertGreaterEqual(report.docx_image_count, 8)
         self.assertFalse(report.pdf_zero_images)
         self.assertFalse(report.zero_images)
         self.assertFalse(report.pdf_sections_exact)
@@ -1545,10 +1544,7 @@ class BundleTests(unittest.TestCase):
 
         self.assertTrue(all(item["sha256"] for item in manifest["files"]))
         self.assertEqual(manifest["errors"], [])
-        self.assertEqual(
-            manifest["submission_blockers"],
-            ["开发完成日期需在2026-08-31后复核"],
-        )
+        self.assertEqual(manifest["submission_blockers"], [])
         by_name = {item["filename"]: item for item in manifest["files"]}
         self.assertEqual(list(by_name), list(EXPECTED_BUNDLE_FILENAMES))
         self.assertEqual(by_name["01-申请信息表.pdf"]["page_count"], 3)
@@ -1557,8 +1553,8 @@ class BundleTests(unittest.TestCase):
             by_name["02-源代码鉴别材料.pdf"]["source_line_count"],
             3000,
         )
-        self.assertEqual(by_name["03-软件说明书.pdf"]["page_count"], 5)
-        self.assertEqual(by_name["03-软件说明书.docx"]["embedded_images"], 0)
+        self.assertGreaterEqual(by_name["03-软件说明书.pdf"]["page_count"], 10)
+        self.assertGreaterEqual(by_name["03-软件说明书.docx"]["embedded_images"], 8)
 
         with tempfile.TemporaryDirectory() as temp_dir:
             first = Path(temp_dir) / "first.json"
@@ -1637,7 +1633,7 @@ class BundleTests(unittest.TestCase):
             self.assertEqual(completed.returncode, 0, completed.stderr)
             self.assertTrue((bundle / "BUILD-MANIFEST.json").is_file())
         self.assertIn("技术错误: 0", completed.stdout)
-        self.assertIn("业务提交阻断项: 1", completed.stdout)
+        self.assertIn("业务提交阻断项: 0", completed.stdout)
 
 
 if __name__ == "__main__":

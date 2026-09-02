@@ -110,6 +110,7 @@ class ManualMaterialReport:
     zero_images: bool
     docx_zero_images: bool
     pdf_zero_images: bool
+    docx_image_count: int
     pdf_image_count: int
     pdf_sections_exact: bool
     body_equivalent: bool
@@ -501,8 +502,8 @@ def verify_bundle(output_dir: Path, metadata: dict) -> VerificationReport:
             )
             manual_checks = {
                 "标题层级不完整": manual_report.required_headings_present,
-                "DOCX必须为零图片": manual_report.docx_zero_images,
-                "PDF必须为零图片": manual_report.pdf_zero_images,
+                "DOCX至少需要8张界面截图": manual_report.docx_image_count >= 8,
+                "PDF至少需要8张界面截图": manual_report.pdf_image_count >= 8,
                 "PDF章节必须为七个规定章节": manual_report.pdf_sections_exact,
                 "DOCX与PDF正文不一致": manual_report.body_equivalent,
                 "PDF页面必须为A4纵向且CropBox和旋转有效": manual_report.a4_portrait_valid,
@@ -511,7 +512,7 @@ def verify_bundle(output_dir: Path, metadata: dict) -> VerificationReport:
                 "页眉不一致": manual_report.header_valid,
                 "页码不连续": manual_report.page_numbering_valid,
                 "文字超出页面边界": manual_report.text_within_page_bounds,
-                "页数必须为5": manual_report.page_count == 5,
+                "页数必须不少于10": manual_report.page_count >= 10,
                 "存在空白正文页": manual_report.blank_pages == [],
             }
             errors.extend(
@@ -528,8 +529,8 @@ def verify_bundle(output_dir: Path, metadata: dict) -> VerificationReport:
             checklist_text = checklist.read_text(encoding="utf-8")
             if not checklist_report.identity_valid:
                 errors.append("04-提交检查清单.md身份信息不一致")
-            if checklist_report.active_submission_blockers != 1:
-                errors.append("04-提交检查清单.md必须恰有一个活动提交阻断项")
+            if checklist_report.active_submission_blockers != 0:
+                errors.append("04-提交检查清单.md不得保留活动提交阻断项")
             if not checklist_report.signature_upload_present:
                 errors.append("04-提交检查清单.md缺少签章上传检查")
             if MANUAL_FORBIDDEN_VENDOR_PATTERN.search(checklist_text):
@@ -971,6 +972,7 @@ def inspect_manual_materials(
             for name in members
             if name.endswith(".rels")
         )
+    docx_image_count = _docx_image_count(docx_path)
     docx_zero_images = (
         not any(name.startswith("word/media/") for name in members)
         and "/relationships/image" not in relationship_xml
@@ -1027,6 +1029,7 @@ def inspect_manual_materials(
         zero_images=docx_zero_images and pdf_zero_images,
         docx_zero_images=docx_zero_images,
         pdf_zero_images=pdf_zero_images,
+        docx_image_count=docx_image_count,
         pdf_image_count=pdf_image_count,
         pdf_sections_exact=pdf_sections_exact,
         body_equivalent=body_equivalent,
@@ -1149,7 +1152,7 @@ def main() -> None:
             and application_report.header_valid
             and application_report.forbidden_content_clean
             and checklist_report.identity_valid
-            and checklist_report.active_submission_blockers == 1
+            and checklist_report.active_submission_blockers == 0
             and checklist_report.signature_upload_present
         )
         if not valid:
@@ -1159,7 +1162,7 @@ def main() -> None:
             )
         print(
             "application identity/version valid; required fields present; "
-            "one active submission blocker; signature upload check present"
+            "no active submission blockers; signature upload check present"
         )
 
     if bool(args.manual_docx) != bool(args.manual_pdf):
@@ -1174,9 +1177,8 @@ def main() -> None:
         )
         valid = (
             report.required_headings_present
-            and report.zero_images
-            and report.docx_zero_images
-            and report.pdf_zero_images
+            and report.docx_image_count >= 8
+            and report.pdf_image_count >= 8
             and report.pdf_sections_exact
             and report.body_equivalent
             and report.a4_portrait_valid
@@ -1185,14 +1187,14 @@ def main() -> None:
             and report.header_valid
             and report.page_numbering_valid
             and report.text_within_page_bounds
-            and report.page_count > 1
+            and report.page_count >= 10
             and report.blank_pages == []
         )
         if not valid:
             raise SystemExit(f"软件说明书校验失败: {report}")
         print(
-            f"{report.page_count} pages; required headings present; zero embedded "
-            "images; identity/header/page numbering/text bounds valid; "
+            f"{report.page_count} pages; required headings present; embedded "
+            "screenshots valid; identity/header/page numbering/text bounds valid; "
             "forbidden-content scan clean"
         )
 

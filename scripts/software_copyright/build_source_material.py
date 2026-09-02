@@ -158,7 +158,7 @@ def _find_chinese_font() -> Path:
 def _register_font() -> str:
     font_name = "CopyrightSourceFont"
     if font_name not in pdfmetrics.getRegisteredFontNames():
-        pdfmetrics.registerFont(TTFont(font_name, _find_chinese_font(), subfontIndex=0))
+        pdfmetrics.registerFont(TTFont(font_name, _find_chinese_font(), subfontIndex=1))
     return font_name
 
 

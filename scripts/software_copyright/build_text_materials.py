@@ -1,5 +1,5 @@
 import argparse
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import date, datetime
 from html import escape
 from pathlib import Path
@@ -21,7 +21,9 @@ from reportlab.lib.colors import HexColor
 from reportlab.lib.enums import TA_CENTER, TA_LEFT
 from reportlab.lib.pagesizes import A4 as REPORTLAB_A4, letter
 from reportlab.lib.styles import ParagraphStyle
+from reportlab.lib.utils import ImageReader
 from reportlab.pdfgen import canvas as pdf_canvas
+from reportlab.platypus import Image as PdfImage
 from reportlab.platypus import PageBreak, Paragraph, SimpleDocTemplate, Spacer, Table, TableStyle
 
 from scripts.software_copyright.build_source_material import (
@@ -44,10 +46,17 @@ class FieldRow:
 
 
 @dataclass(frozen=True)
+class ManualFigure:
+    path: Path
+    caption: str
+
+
+@dataclass(frozen=True)
 class ManualSection:
     title: str
     paragraphs: list[str]
     steps: list[str]
+    figures: list[ManualFigure] = field(default_factory=list)
 
 
 TABLE_WIDTH_DXA = 9360
@@ -57,8 +66,15 @@ TABLE_CELL_MARGINS_DXA = {"top": 80, "bottom": 80, "start": 120, "end": 120}
 HEADER_FILL = "E8EEF5"
 MANUAL_HEADER = "FRAME电商商品图智能制作系统 V1.0"
 MANUAL_OWNER = "杭州悠觅科技有限公司"
-MANUAL_SUBTITLE = "纯文字版软件说明书"
-MANUAL_COMPLETION_STATUS = "开发完成日期状态：暂定2026年8月31日，正式提交前须复核"
+MANUAL_SUBTITLE = "软件操作说明书（含界面截图）"
+MANUAL_COMPLETION_STATUS = "开发完成日期：2026年8月31日"
+MANUAL_ASSET_DIR = (
+    Path(__file__).resolve().parents[2]
+    / "docs"
+    / "software-copyright"
+    / "frame-v1.0"
+    / "assets"
+)
 
 
 def _confirmed(label: str, value: str, note: str = "来源：已确认信息") -> FieldRow:
@@ -96,11 +112,7 @@ def build_application_fields(
         _confirmed("发表状态", metadata["publication_status"]),
         _confirmed("开发方式", metadata["development_method"]),
         _confirmed("权利取得方式", metadata["rights_acquisition"]),
-        _applicant_action(
-            "开发完成日期",
-            f"暂定{completion_date}",
-            f"须在{completion_date}后按实际情况再次确认，确认前不得提交",
-        ),
+        _confirmed("开发完成日期", completion_date),
         _applicant_action(
             "统一社会信用代码",
             "申请人根据营业执照填写",
@@ -169,9 +181,17 @@ def build_application_fields(
 def build_manual_sections(metadata: dict) -> list[ManualSection]:
     identity = f'{metadata["software_name"]} {metadata["version"]}'
     completion_date = _format_chinese_date(metadata["completion_date"])
-    completion_status = (
-        f"开发完成日期为暂定{completion_date}，正式提交前须由申请人按实际情况复核。"
-    )
+    completion_status = f"开发完成日期为{completion_date}。"
+    figures = {
+        "home": ManualFigure(MANUAL_ASSET_DIR / "01-home.png", "图1 系统首页与制作方式入口"),
+        "suite": ManualFigure(MANUAL_ASSET_DIR / "02-suite-workspace.png", "图2 AI 套图策划工作区"),
+        "single": ManualFigure(MANUAL_ASSET_DIR / "03-single-workspace.png", "图3 AI 单张制作工作区"),
+        "sku": ManualFigure(MANUAL_ASSET_DIR / "04-sku-workspace.png", "图4 AI SKU 图工作区"),
+        "precision": ManualFigure(MANUAL_ASSET_DIR / "05-precision-workspace.png", "图5 精确需求制作工作区"),
+        "product": ManualFigure(MANUAL_ASSET_DIR / "06-product-library.png", "图6 商品库管理界面"),
+        "history": ManualFigure(MANUAL_ASSET_DIR / "07-history.png", "图7 保存历史界面"),
+        "designer": ManualFigure(MANUAL_ASSET_DIR / "08-designer-workbench.png", "图8 美工工作台"),
+    }
     return [
         ManualSection(
             title="1 软件概述",
@@ -181,6 +201,7 @@ def build_manual_sections(metadata: dict) -> list[ManualSection]:
                 "当前版本为内部 Alpha 系统，已实现主要业务链路，但不表述为已经完成全部生产加固，也不对外部图片生成结果作自动视觉质量保证。" + completion_status,
             ],
             steps=[],
+            figures=[figures["home"]],
         ),
         ManualSection(
             title="2 运行环境",
@@ -215,6 +236,13 @@ def build_manual_sections(metadata: dict) -> list[ManualSection]:
                 "版本返修与审核：美工可基于已有版本提交返修，审核人员可执行通过、小修、重做或拒绝，系统保存版本、审核记录和审计事件。",
                 "历史与下载：历史服务按登录用户的工作区读取已保存版本，下载接口在授权后从受控存储、服务端文件或外部地址读取图片并返回附件。",
             ],
+            figures=[
+                figures["suite"],
+                figures["single"],
+                figures["sku"],
+                figures["precision"],
+                figures["product"],
+            ],
         ),
         ManualSection(
             title="5 操作流程",
@@ -231,6 +259,7 @@ def build_manual_sections(metadata: dict) -> list[ManualSection]:
                 "查看历史记录：进入历史页面读取已保存版本，按任务、状态或其他可用条件定位记录。",
                 "下载结果：选择有读取权限的历史版本并执行下载；若文件不可用或读取失败，根据错误提示处理后重试。",
             ],
+            figures=[figures["history"], figures["designer"]],
         ),
         ManualSection(
             title="6 数据与安全",
@@ -556,6 +585,14 @@ def render_manual_docx(sections: list[ManualSection], output: Path) -> None:
             number_id = _add_manual_numbering(document)
             for step in section.steps:
                 _add_numbered_paragraph(document, step, number_id)
+        for figure in section.figures:
+            if not figure.path.is_file():
+                raise FileNotFoundError(f"说明书截图不存在：{figure.path}")
+            document.add_page_break()
+            picture = document.add_picture(str(figure.path), width=Inches(6.4))
+            picture.alignment = WD_ALIGN_PARAGRAPH.CENTER
+            caption = document.add_paragraph(figure.caption, style="Normal")
+            caption.alignment = WD_ALIGN_PARAGRAPH.CENTER
 
     output.parent.mkdir(parents=True, exist_ok=True)
     document.save(output)
@@ -969,6 +1006,16 @@ def render_manual_pdf(sections: list[ManualSection], output: Path) -> None:
             spaceAfter=4,
             wordWrap="CJK",
         ),
+        "caption": ParagraphStyle(
+            "ManualPdfCaption",
+            fontName=font_name,
+            fontSize=9,
+            leading=12,
+            textColor=HexColor("#475569"),
+            alignment=TA_CENTER,
+            spaceBefore=6,
+            wordWrap="CJK",
+        ),
     }
     document = SimpleDocTemplate(
         str(output),
@@ -998,6 +1045,26 @@ def render_manual_pdf(sections: list[ManualSection], output: Path) -> None:
             _pdf_text(f"{index}. {text}", styles["step"])
             for index, text in enumerate(section.steps, start=1)
         )
+        for figure in section.figures:
+            if not figure.path.is_file():
+                raise FileNotFoundError(f"说明书截图不存在：{figure.path}")
+            width, height = ImageReader(str(figure.path)).getSize()
+            display_width = 450
+            display_height = display_width * height / width
+            if display_height > 610:
+                display_height = 610
+                display_width = display_height * width / height
+            story.extend(
+                [
+                    PageBreak(),
+                    PdfImage(
+                        str(figure.path),
+                        width=display_width,
+                        height=display_height,
+                    ),
+                    _pdf_text(figure.caption, styles["caption"]),
+                ]
+            )
     document.build(
         story,
         onFirstPage=_draw_manual_pdf_page,
@@ -1034,6 +1101,7 @@ def render_submission_checklist(metadata: dict, output: Path) -> None:
             "- [ ] 核对并填写法定代表人。",
             "- [ ] 填写实际经办联系人、联系电话和联系邮箱。",
             "- [ ] 根据登记系统的实际可选项确认软件分类。",
+            "- [ ] 按真实开发关系准备职务开发说明、委托开发合同、合作开发协议或著作权转让协议之一。",
             "",
             "## 材料一致性检查",
             "",
@@ -1054,7 +1122,8 @@ def render_submission_checklist(metadata: dict, output: Path) -> None:
             "",
             "## 范围提示",
             "",
-            "本清单不代替申请人对企业证照、联系人、实际完成日期及在线登记信息的最终确认，也不包含代签章或代提交服务。",
+            "本轮材料以2026年8月31日当前工作区作为临时V1.0基线；代码更新后需重新生成并复核。",
+            "本清单不代替申请人对企业证照、联系人、权属依据及在线登记信息的最终确认，也不包含代签章或代提交服务。",
             "",
         ]
     )

@@ -1,0 +1,35 @@
+{
+  "include": [
+    "server/services/promptSuiteGenerationService.js",
+    "server/services/promptSuiteTaskView.js",
+    "server/services/promptPlanningRun.js",
+    "server/services/identityCreativePromptCompiler.js",
+    "server/services/promptFactRegistry.js",
+    "server/services/promptClaimRegistry.js",
+    "server/services/promptQualityGate.js",
+    "singleConversationContext.js",
+    "singleOutputState.js",
+    "workspaceCoordinator.js",
+    "workspaceDraftModel.js",
+    "workspaceDraftStore.js",
+    "assetLibrarySelection.js",
+    "productCardSelection.js",
+    "server/services/productCardDomain.js",
+    "server/services/productCardService.js",
+    "server/services/assetService.js",
+    "server/services/generationScheduler.js",
+    "precisionRegionSelection.js",
+    "precisionSourceMetadata.js",
+    "server/services/productRetouchPromptCompiler.js",
+    "server/services/skuImageService.js",
+    "server/services/skuImagePromptCompiler.js"
+  ],
+  "exclude_globs": [
+    "**/tests/**",
+    "**/scripts/**",
+    "deploy/**",
+    "node_modules/**",
+    "tmp/**",
+    "outputs/**"
+  ]
+}

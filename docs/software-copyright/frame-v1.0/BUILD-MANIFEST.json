@@ -5,52 +5,50 @@
       "embedded_images": 0,
       "filename": "01-申请信息表.docx",
       "page_count": null,
-      "sha256": "411b62bf0adebe98e2318c752ac49e23340fdc6b1ab97640bd9f9e2189c34c60",
-      "size_bytes": 40634,
+      "sha256": "0edf2f12321a7a43e874ab552b270393b5a7a5ab02b2743427457a0d516619d0",
+      "size_bytes": 40587,
       "source_line_count": null
     },
     {
       "embedded_images": null,
       "filename": "01-申请信息表.pdf",
       "page_count": 3,
-      "sha256": "17eaff4b805a77ac6543c930d49644778d3fc92f56aaa33f798c3e659aae528e",
-      "size_bytes": 80155,
-      "source_line_count": 3930
+      "sha256": "93389a2419f90dfe133f922a684aa664b04ace85795926e17ffa10fe023519c0",
+      "size_bytes": 78852,
+      "source_line_count": 4382
     },
     {
       "embedded_images": null,
       "filename": "02-源代码鉴别材料.pdf",
       "page_count": 60,
-      "sha256": "f6f748822984de79c1faa480ebe0631b3d827a7be23142c3ac6d2a5097b5cec5",
-      "size_bytes": 222653,
+      "sha256": "beab666992ca1d6f2ad07a2a7d53f1cb87edebad15570af04be8fc3c82031f39",
+      "size_bytes": 210606,
       "source_line_count": 3000
     },
     {
-      "embedded_images": 0,
+      "embedded_images": 8,
       "filename": "03-软件说明书.docx",
       "page_count": null,
-      "sha256": "87ecc97dc4740a12e9abc98416edfec9015504ba9a2ffba7ada9f97d7e73ce39",
-      "size_bytes": 42627,
+      "sha256": "e71f1959cb989d31db44830160127bf62f370f3134e77e2b331ce00d8009416d",
+      "size_bytes": 558696,
       "source_line_count": null
     },
     {
-      "embedded_images": 0,
+      "embedded_images": 8,
       "filename": "03-软件说明书.pdf",
-      "page_count": 5,
-      "sha256": "c5a050c117c8dfe94b0755540bad436555809a4b390b9e2b70105a51b099f260",
-      "size_bytes": 123112,
+      "page_count": 13,
+      "sha256": "b792a0ac6cd51e3d7b3c1af9a5a27a63afcc1f219c3028b150ef8fde63a365b4",
+      "size_bytes": 825108,
       "source_line_count": null
     },
     {
       "embedded_images": null,
       "filename": "04-提交检查清单.md",
       "page_count": null,
-      "sha256": "98a17d60ada165ec746ac812bf8df85079b7380aa7488c0e76fbb70b81234a65",
-      "size_bytes": 1672,
+      "sha256": "e63984d741ce37d31b6f462942eaa377d1d0c4ed64a9e7da11237689cddef59f",
+      "size_bytes": 1809,
       "source_line_count": null
     }
   ],
-  "submission_blockers": [
-    "开发完成日期需在2026-08-31后复核"
-  ]
+  "submission_blockers": []
 }

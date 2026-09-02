@@ -1,0 +1,5 @@
+
+> dev
+> node server/index.js
+
+Backend server listening on http://localhost:3000
