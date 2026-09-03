@@ -88,6 +88,9 @@ async function main() {
       const authorizedRoute = await request("/api/precision-items/missing/exact-edits", "POST", {});
       assert.equal(authorizedRoute.status, 404, `${role} must pass the exact-edit role gate`);
       assert.equal(authorizedRoute.body.error.code, "NOT_FOUND");
+      const authorizedSourceRoute = await request("/api/precision-items/missing/source-versions", "POST", {});
+      assert.equal(authorizedSourceRoute.status, 404, `${role} must pass the source-version role gate required before exact edit`);
+      assert.equal(authorizedSourceRoute.body.error.code, "NOT_FOUND");
       cookie = adminCookie;
     }
     cookie = "";
@@ -239,7 +242,7 @@ async function main() {
       assert.ok(database.auditLogs.some((entry) => entry.action === action), `Missing audit action: ${action}`);
     }
 
-    console.log(JSON.stringify({ ok: true, cases: 48, storageDir: process.env.STORAGE_DIR }, null, 2));
+    console.log(JSON.stringify({ ok: true, cases: 51, storageDir: process.env.STORAGE_DIR }, null, 2));
   } finally {
     await new Promise((resolve) => server.close(resolve));
     const postgresRepository = require("../repositories/postgresRepository");

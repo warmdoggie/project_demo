@@ -6,7 +6,7 @@ This is the fixed non-secret inventory for the single Ubuntu 24.04 ECS. It is a 
 
 | Item | Value |
 | --- | --- |
-| Current production SHA | `2f8ef906f10e0648e40fde8301e68656ea661a37` |
+| Current production SHA | `d4b70ce088005cf515e66680b08b7f4f784a4271` |
 | Approved application rollback SHA | `6918f33ad3f9e445b70d97a078d7b7c4efdb876e` |
 | FRAME domain | `frame.heciai.net` |
 | GitLab domain | `gitlab.heciai.net` |

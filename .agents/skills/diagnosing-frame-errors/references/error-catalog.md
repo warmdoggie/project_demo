@@ -5,14 +5,14 @@ Search by the visible message first, then by module, workflow, status code, or s
 ## 精修提交显示 `You do not have permission for this action`
 
 - Module: `server/routes/precisionWorkflows.js`, `server/middleware/auth.js`, `precisionWorkspace.js`, `server/scripts/verifyPrecisionHttp.js`
-- Trigger: 已登录的 `operator` 或 `reviewer` 在精修对照画布提交严格精修。
-- Error signature: `POST /api/precision-items/:itemId/exact-edits` 返回 HTTP 403、错误码 `FORBIDDEN` 和消息 `You do not have permission for this action`。
-- Misleading wrapper: 页面允许用户进入精修画布并点击提交，随后才显示“精修失败”，容易被误判为模型或图片处理失败。
-- Root cause: 精修提交路由的角色门禁只允许 `admin` 和 `designer`，与所有已登录用户均可提交精修的产品权限要求不一致；拒绝发生在 Provider 和精修服务执行之前。
-- Fix: 精修提交路由允许全部已登录角色 `admin`、`operator`、`designer`、`reviewer`，同时保留登录校验和服务层资源归属写权限校验。
-- Regression test: `server/scripts/verifyPrecisionHttp.js` 使用真实 HTTP 会话证明 `operator`、`designer`、`reviewer` 均能越过路由角色门禁，而未登录请求仍返回 `UNAUTHORIZED`；旧代码下首先观察到 `operator` 返回 403，修复后各角色请求均进入服务层并按测试夹具返回 404。
-- Verification: `npm.cmd run verify:precision-http`; `npm.cmd run verify:precision-ui`; `npm.cmd run encoding:check`; `git diff --check`
-- Evidence: `2026-09-03` 隔离热修复工作树中的 HTTP RED/GREEN 结果。
+- Trigger: 已登录的 `operator` 或 `reviewer` 在精修对照画布登记原稿并提交严格精修。
+- Error signature: `POST /api/precision-items/:itemId/exact-edits` 或其前置的 `POST /api/precision-items/:itemId/source-versions` 返回 HTTP 403、错误码 `FORBIDDEN` 和消息 `You do not have permission for this action`。
+- Misleading wrapper: 页面把前置原稿登记失败也显示为整体“精修失败”；即使最终 `exact-edits` 已放开，用户仍可能在真正提交精修前被拦截，容易误判为模型或图片处理失败。
+- Root cause: 精修的最终提交和必经的原稿版本登记使用了两套不一致的角色门禁；第一次修复只放开 `exact-edits`，但 `source-versions` 仍只允许 `admin` 和 `designer`，导致 `operator` 在 `resolveLibrarySelections()` 或原稿登记阶段提前返回 403。
+- Fix: 让 `exact-edits` 及其 `source-versions` 前置接口一致允许全部已登录角色 `admin`、`operator`、`designer`、`reviewer`，同时保留登录校验和服务层资源归属写权限校验。
+- Regression test: `server/scripts/verifyPrecisionHttp.js` 使用真实 HTTP 会话证明 `operator`、`designer`、`reviewer` 均能越过 source-version 与 exact-edit 两个路由门禁，而未登录请求仍返回 `UNAUTHORIZED`；source-version 新断言在修复前以 `operator: 403 !== 404` RED，修改后 51 项 HTTP 检查 GREEN。
+- Verification: `npm.cmd run verify:precision-http`; `npm.cmd run verify:precision-domain`; `npm.cmd run verify:precision-ui`; `npm.cmd run verify:workspace-isolation`; `npm.cmd run encoding:check`; `git diff --check`
+- Evidence: `2026-09-03` 线上脱敏错误事件及隔离热修复工作树中的 HTTP RED/GREEN 结果。
 - Confirmed: `2026-09-03`
 - Supersedes: None
 
