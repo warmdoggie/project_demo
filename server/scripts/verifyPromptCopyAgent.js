@@ -152,14 +152,25 @@ async function main() {
   expect(forbiddenCalls === 1 && forbidden.failureCategory === "authentication", "Copy authorization failure bypasses repair");
   expect(forbidden.provider === "apimart", "Copy errors retain the configured provider");
 
-  await expectReject(() => Promise.resolve(validateCopySuggestions({ items: [
+  const reviewableRegulatedCopy = validateCopySuggestions({ items: [
     { claimId: "claim_001", copyId: "copy_bad", text: "CLINICALLY PROVEN SHINE" },
     { claimId: "claim_002", copyId: "copy_claim_002_01", text: "CLEAR BOTTLE DESIGN" }
-  ] }, claims)), "VALIDATION_ERROR", "Unfounded medical copy is rejected");
-  await expectReject(() => Promise.resolve(validateCopySuggestions({ items: [
+  ] }, claims);
+  expect(reviewableRegulatedCopy.items[0].text === "CLINICALLY PROVEN SHINE", "Regulated language remains an unapproved user-review candidate");
+  const localizedNumericClaims = [
+    { claimId: "claim_three_in_one", value: "三合一多用途腮红棒", status: "pending", source: "user_submitted" },
+    { claimId: "claim_two_in_one", value: "二合一产品", status: "pending", source: "user_submitted" }
+  ];
+  const localizedNumericCopy = validateCopySuggestions({ items: [
+    { claimId: "claim_three_in_one", copyId: "copy_three_in_one", text: "3-in-1 Multi-Use Blush Stick" },
+    { claimId: "claim_two_in_one", copyId: "copy_two_in_one", text: "2-in-1 Multi-Use Product" }
+  ] }, localizedNumericClaims);
+  expect(localizedNumericCopy.items.map((item) => item.text).join("|") === "3-in-1 Multi-Use Blush Stick|2-in-1 Multi-Use Product", "Localized numeric copy remains available for user review");
+  const reviewableNumericCopy = validateCopySuggestions({ items: [
     { claimId: "claim_001", copyId: "copy_bad", text: "10X MORE SHINE" },
     { claimId: "claim_002", copyId: "copy_claim_002_01", text: "CLEAR BOTTLE DESIGN" }
-  ] }, claims)), "VALIDATION_ERROR", "Unfounded digits and comparison are rejected");
+  ] }, claims);
+  expect(reviewableNumericCopy.items[0].text === "10X MORE SHINE", "Numeric and comparative language remains an unapproved user-review candidate");
   const numericClaim = [{ claimId: "claim_numeric", value: "11", status: "pending", source: "user_submitted" }];
   const preservedNumericCopy = validateCopySuggestions({ items: [
     { claimId: "claim_numeric", copyId: "copy_numeric", text: "11" }

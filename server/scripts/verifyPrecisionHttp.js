@@ -62,7 +62,39 @@ async function main() {
     });
     assert.equal(login.status, 200);
     cookie = login.headers.get("set-cookie")?.split(";")[0] || "";
+    const adminCookie = cookie;
     const actor = { id: login.body.data.user.id, role: login.body.data.user.role };
+
+    const precisionRoles = ["operator", "designer", "reviewer"];
+    for (const role of precisionRoles) {
+      const password = `Precision${role}Password-2026!`;
+      const createdUser = await request("/api/auth/users", "POST", {
+        name: `Precision ${role}`,
+        email: `precision-${role}@example.com`,
+        password,
+        role
+      });
+      assert.equal(createdUser.status, 201);
+    }
+    for (const role of precisionRoles) {
+      const password = `Precision${role}Password-2026!`;
+      cookie = "";
+      const roleLogin = await request("/api/auth/login", "POST", {
+        email: `precision-${role}@example.com`,
+        password
+      });
+      assert.equal(roleLogin.status, 200);
+      cookie = roleLogin.headers.get("set-cookie")?.split(";")[0] || "";
+      const authorizedRoute = await request("/api/precision-items/missing/exact-edits", "POST", {});
+      assert.equal(authorizedRoute.status, 404, `${role} must pass the exact-edit role gate`);
+      assert.equal(authorizedRoute.body.error.code, "NOT_FOUND");
+      cookie = adminCookie;
+    }
+    cookie = "";
+    const unauthenticatedRoute = await request("/api/precision-items/missing/exact-edits", "POST", {});
+    assert.equal(unauthenticatedRoute.status, 401, "Unauthenticated visitors remain blocked from exact edit");
+    assert.equal(unauthenticatedRoute.body.error.code, "UNAUTHORIZED");
+    cookie = adminCookie;
 
     const createdTask = await request("/api/tasks", "POST", {
       title: "Precision HTTP task", workflowType: "precision", imageTypes: ["main"],
@@ -207,7 +239,7 @@ async function main() {
       assert.ok(database.auditLogs.some((entry) => entry.action === action), `Missing audit action: ${action}`);
     }
 
-    console.log(JSON.stringify({ ok: true, cases: 34, storageDir: process.env.STORAGE_DIR }, null, 2));
+    console.log(JSON.stringify({ ok: true, cases: 48, storageDir: process.env.STORAGE_DIR }, null, 2));
   } finally {
     await new Promise((resolve) => server.close(resolve));
     const postgresRepository = require("../repositories/postgresRepository");

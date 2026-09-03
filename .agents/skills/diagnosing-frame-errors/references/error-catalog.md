@@ -2,6 +2,20 @@
 
 Search by the visible message first, then by module, workflow, status code, or symptom. Treat every entry as versioned evidence, not a substitute for reproducing the current failure.
 
+## 精修提交显示 `You do not have permission for this action`
+
+- Module: `server/routes/precisionWorkflows.js`, `server/middleware/auth.js`, `precisionWorkspace.js`, `server/scripts/verifyPrecisionHttp.js`
+- Trigger: 已登录的 `operator` 或 `reviewer` 在精修对照画布提交严格精修。
+- Error signature: `POST /api/precision-items/:itemId/exact-edits` 返回 HTTP 403、错误码 `FORBIDDEN` 和消息 `You do not have permission for this action`。
+- Misleading wrapper: 页面允许用户进入精修画布并点击提交，随后才显示“精修失败”，容易被误判为模型或图片处理失败。
+- Root cause: 精修提交路由的角色门禁只允许 `admin` 和 `designer`，与所有已登录用户均可提交精修的产品权限要求不一致；拒绝发生在 Provider 和精修服务执行之前。
+- Fix: 精修提交路由允许全部已登录角色 `admin`、`operator`、`designer`、`reviewer`，同时保留登录校验和服务层资源归属写权限校验。
+- Regression test: `server/scripts/verifyPrecisionHttp.js` 使用真实 HTTP 会话证明 `operator`、`designer`、`reviewer` 均能越过路由角色门禁，而未登录请求仍返回 `UNAUTHORIZED`；旧代码下首先观察到 `operator` 返回 403，修复后各角色请求均进入服务层并按测试夹具返回 404。
+- Verification: `npm.cmd run verify:precision-http`; `npm.cmd run verify:precision-ui`; `npm.cmd run encoding:check`; `git diff --check`
+- Evidence: `2026-09-03` 隔离热修复工作树中的 HTTP RED/GREEN 结果。
+- Confirmed: `2026-09-03`
+- Supersedes: None
+
 ## 商品事实输入框同时弹出系统历史和浏览器自动填充记录
 
 - Module: `inputHistory.js`, `promptOptimizationWorkspace.js`, `server/scripts/verifyPromptOptimizationUi.js`
