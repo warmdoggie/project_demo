@@ -43,7 +43,13 @@ const { resolvePlanningStyleIr } = require("./styleIrRecoveryService");
 const identityCreativePlanner = require("../agents/identityCreativePlanner");
 const identityCreativeLayoutPlanner = require("../agents/identityCreativeLayoutPlanner");
 const { nanoNegativeInstructionTexts } = require("../providers/nanoBananaRequestCompiler");
-const { GPT_IMAGE_MODEL_ID, NANO_BANANA_MODEL_ID, assertSelectableImageModel } = require("../config/imageModelCatalog");
+const {
+  DEFAULT_IMAGE_MODEL_ID,
+  GPT_IMAGE_MODEL_ID,
+  NANO_BANANA_MODEL_ID,
+  TOS_GPT_IMAGE_MODEL_ID,
+  assertSelectableImageModel
+} = require("../config/imageModelCatalog");
 const { assertCanonicalIdentityPromptItem, compileIdentityExecutionPackage } = require("./canonicalIdentityExecutionPackage");
 const { IDENTITY_PLANNING_LEASE_MS, getIdentityPlanningLeaseMs, getPromptExecutionLeaseMs } = require("./promptExecutionLease");
 const { validateConceptSet } = identityCreativePlanner;
@@ -1664,12 +1670,15 @@ async function startLegacyItemGeneration({ itemId, input = {}, actorInput }) {
   const item = itemForAccess(db, itemId, actor, "write");
   const plan = db.promptOptimizationPlans.find((candidate) => candidate.id === item.planId);
   if (!plan || plan.status !== "confirmed") throw createHttpError(409, "PLAN_NOT_CONFIRMED", "Prompt plan must be confirmed before generation");
+  const requestedProvider = text(input.modelConfig?.provider);
   const selectedModel = assertSelectableImageModel({
-    provider: input.modelConfig?.provider || "apimart",
-    model: input.modelConfig?.model || GPT_IMAGE_MODEL_ID
+    provider: requestedProvider || undefined,
+    model: input.modelConfig?.model || (requestedProvider === "apimart"
+      ? GPT_IMAGE_MODEL_ID
+      : requestedProvider === "tos" ? TOS_GPT_IMAGE_MODEL_ID : DEFAULT_IMAGE_MODEL_ID)
   });
-  if (selectedModel.id !== GPT_IMAGE_MODEL_ID) {
-    throw createHttpError(409, "IMAGE_MODEL_WORKFLOW_UNSUPPORTED", "legacy_v5 Prompt suites require GPT Image 2");
+  if (![GPT_IMAGE_MODEL_ID, TOS_GPT_IMAGE_MODEL_ID].includes(selectedModel.id)) {
+    throw createHttpError(409, "IMAGE_MODEL_WORKFLOW_UNSUPPORTED", "legacy_v5 Prompt suites require a reviewed GPT Image 2 route");
   }
   assertPromptContractCompatible(item);
   const registry = buildFactRegistry(plan.factsSnapshot);

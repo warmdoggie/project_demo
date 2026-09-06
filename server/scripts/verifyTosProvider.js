@@ -80,8 +80,8 @@ async function main() {
     );
     assert.equal(
       JSON.stringify(controller.resolveModelConfig("tos:gpt-image-2", "legacy_v5")),
-      JSON.stringify({ provider: "apimart", model: "gpt-image-2" }),
-      "the legacy pipeline remains locked to APIMart GPT Image 2"
+      JSON.stringify({ provider: "tos", model: "tos:gpt-image-2" }),
+      "the legacy pipeline submits TOS GPT Image 2 when selected"
     );
     assert.equal(
       JSON.stringify(controller.resolveModelConfig("tos:gpt-image-2", "identity_creative_v1")),

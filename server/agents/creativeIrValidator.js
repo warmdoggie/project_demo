@@ -1,5 +1,5 @@
 const { createHttpError } = require("../utils/errors");
-const { getSlotSkill } = require("../services/temuSlotSkills");
+const { getContextualSlotSkill, getSlotSkill } = require("../services/temuSlotSkills");
 const { findCommercialCopySemantics } = require("../services/commercialCopySemantics");
 const { reusesVisualIdentityText } = require("../services/visualIdentityCopyAuthorization");
 
@@ -247,7 +247,7 @@ function validateCreativeItem(item, slot, factRegistry, context = {}) {
       received: { slotInstanceId: item.slotInstanceId, slotIndex: item.slotIndex }
     });
   }
-  const skill = getSlotSkill(slotType);
+  const skill = getContextualSlotSkill(slotType, context.productVisualIr, slot.userDirection);
   const composition = object(item.composition, `${slot.id}.composition`);
   const camera = object(item.camera, `${slot.id}.camera`);
   const lighting = object(item.lighting, `${slot.id}.lighting`);

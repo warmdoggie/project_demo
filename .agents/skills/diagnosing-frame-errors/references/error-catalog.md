@@ -1,6 +1,34 @@
 # FRAME Error Catalog
 
+## `hero.composition.productCount is outside the allowed range` after reviewing multiple products
+
+- Module: `server/services/temuSlotSkills.js`, `server/agents/openaiCompatibleTemuPromptAgent.js`, `server/agents/creativeIrValidator.js`, `server/scripts/verifyPromptAgentProvider.js`
+- Trigger: Analyze and review a product identity image containing multiple products, then generate a legacy Creative IR plan containing a `hero` slot.
+- Error signature: HTTP 400 `VALIDATION_ERROR` with `hero.composition.productCount is outside the allowed range`; the creative-planning stage records one failed attempt and later compilation and quality stages are skipped.
+- Misleading wrapper: The model response looks inconsistent with the static hero schema, but its multi-product count matches the previously analyzed and reviewed product identity.
+- Root cause: The planner received verified `productVisualIr.productCount` separately while the hero slot skill, diversity directive, output example, and final validator still enforced the static `1..1` range. The planner policy allowed verified product facts to override diversity guidance, but the server validator did not use the same contextual contract.
+- Fix: Resolve a contextual hero slot skill from the validated Product Visual IR. Ordinary hero planning allows `1..verified product count` and removes the fixed count from the diversity directive; an explicit all-products or all-shades slot direction binds the exact verified count. Use the same contextual range in planner context, output example, and final validation, while preserving static rules for non-hero slots.
+- Regression test: `server/scripts/verifyPromptAgentProvider.js` proves that a three-product Product Visual IR accepts a two-product hero with a `1..3` range and no hidden diversity pin, while an explicit `展示全部色号` direction produces an exact `3..3` planner contract. Both assertions were observed RED before their respective repairs and GREEN afterward.
+- Verification: `node server/scripts/verifyPromptAgentProvider.js`; `node server/scripts/verifyPromptOptimization.js`; `node server/scripts/verifyPromptSuiteDiversity.js`
+- Evidence: `2026-09-02` PostgreSQL execution `prompt_execution_1788345954793_409433785d9f` plus working-tree RED/GREEN verification.
+- Confirmed: `2026-09-02`
+- Supersedes: None
+
 Search by the visible message first, then by module, workflow, status code, or symptom. Treat every entry as versioned evidence, not a substitute for reproducing the current failure.
+
+## 套图第一步只显示 GPT Image 2 / Nano Banana Pro，看不到 TOS
+
+- Module: `index.html`, `server/scripts/verifyPromptOptimizationUi.js`, `server/scripts/verifyImageModelSelectionUi.js`
+- Trigger: 打开套图页面第一步并查找图片生成供应商或 `tos.run` 选项。
+- Error signature: 页面中标为“生成模型”的可见控件只有“GPT Image 2”和“Nano Banana Pro”；实际的 `#temuImageModelSelect` 位于带有 `hidden` 属性的 `#temuGenerateBar` 中。
+- Misleading wrapper: 可见控件看起来像模型/供应商选择器，容易误判为 3001 端口运行了旧代码或 TOS 模型目录没有加载。
+- Root cause: `#temuPromptPipelineVersion` 是传统套图与身份创意之间的流程选择器，却被标为“生成模型”；真正承载 APIMart/TOS 选项的图片模型选择器只在后续隐藏生成栏里渲染。
+- Fix: 将流程控件明确标为“生成流程”，把 `#temuImageModelSelect` 移到第一步可见区域并标为“生图模型”，同时从隐藏生成栏移除原位置。
+- Regression test: 浏览器断言在修复前明确失败并报告 `TOS provider selector is still inside the hidden generation bar`；`server/scripts/verifyPromptOptimizationUi.js` 增加相同结构断言并经历 RED/GREEN，图片模型 UI 验证器确认 TOS 选项仍由模型目录提供。
+- Verification: `npm.cmd run verify:prompt-optimization-ui`; `npm.cmd run verify:image-model-selection-ui`; `npm.cmd run encoding:check`; `git diff --check`
+- Evidence: Observed working-tree browser assertion and verifier RED/GREEN evidence on `2026-09-02`.
+- Confirmed: `2026-09-02`
+- Supersedes: None
 
 ## 商品事实输入框同时弹出系统历史和浏览器自动填充记录
 

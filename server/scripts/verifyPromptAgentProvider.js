@@ -1089,6 +1089,59 @@ async function main() {
   expect(result.meta.contractVersion === "creative_ir.v2" && result.meta.attempts.length === 1, "Planner result retains current contract provenance");
   expect(result.meta.attempts[0].providerRequestId === "request-test-001", "Planner attempt retains its provider request id");
 
+  const flexibleHeroInput = input();
+  flexibleHeroInput.productVisualIr = { productCount: 3 };
+  let flexibleHeroCalls = 0;
+  let flexibleHeroRequest;
+  const flexibleHero = await planSlotsWithConfig(flexibleHeroInput, {
+    baseUrl: "https://example.com/v1", apiKey: "secret", model: "qwen3.7-plus",
+    fetchImpl: async (url, options) => {
+      flexibleHeroCalls += 1;
+      flexibleHeroRequest = JSON.parse(options.body);
+      return response({
+        model: "qwen3.7-plus",
+        choices: [{ message: { content: JSON.stringify({ items: [creativeItem({
+          composition: { ...creativeItem().composition, productCount: 2 },
+          productPresentation: { grouping: "paired", occlusion: "partial", contactSurface: "stone surface" }
+        })] }) }, finish_reason: "stop" }]
+      });
+    }
+  });
+  const flexibleHeroContext = JSON.parse(flexibleHeroRequest.messages[1].content);
+  expect(flexibleHeroCalls === 1 && flexibleHero.items[0].composition.productCount === 2,
+    "A hero may choose a subset of the verified products without a repair round trip");
+  expect(flexibleHeroContext.selectedSlots[0].skill.compositionRules.productCount.min === 1
+    && flexibleHeroContext.selectedSlots[0].skill.compositionRules.productCount.max === 3,
+  "The planner receives the verified product count as the flexible hero upper bound");
+  expect(!Object.hasOwn(flexibleHeroContext.selectedSlots[0].diversityDirective, "productCount"),
+    "The hero diversity directive does not silently pin a flexible product count");
+
+  const fullLineupHeroInput = input();
+  fullLineupHeroInput.productVisualIr = { productCount: 3 };
+  fullLineupHeroInput.slots[0].userDirection = "展示全部色号";
+  let fullLineupHeroRequest;
+  await planSlotsWithConfig(fullLineupHeroInput, {
+    baseUrl: "https://example.com/v1", apiKey: "secret", model: "qwen3.7-plus",
+    fetchImpl: async (url, options) => {
+      fullLineupHeroRequest = JSON.parse(options.body);
+      return response({
+        model: "qwen3.7-plus",
+        choices: [{ message: { content: JSON.stringify({ items: [creativeItem({
+          composition: { ...creativeItem().composition, productCount: 3 },
+          productPresentation: { grouping: "series", occlusion: "partial", contactSurface: "stone surface" }
+        })] }) }, finish_reason: "stop" }]
+      });
+    }
+  });
+  const fullLineupHeroContext = JSON.parse(fullLineupHeroRequest.messages[1].content);
+  expect(fullLineupHeroContext.selectedSlots[0].skill.compositionRules.productCount.min === 3
+    && fullLineupHeroContext.selectedSlots[0].skill.compositionRules.productCount.max === 3,
+  "An explicit all-shades hero direction requires every verified product");
+  expect(fullLineupHeroContext.selectedSlots[0].diversityDirective.productCount === 3,
+    "The full-lineup hero diversity directive binds the verified product count");
+  expect(fullLineupHeroRequest.messages[0].content.includes('"productCount":3'),
+    "The full-lineup hero output contract demonstrates the exact verified count");
+
   const claimFilterInput = input();
   claimFilterInput.claimRegistry = [
     { claimId: "claim_verified", value: "waterproof", status: "verified", source: "user_verified", copyCandidates: [] },

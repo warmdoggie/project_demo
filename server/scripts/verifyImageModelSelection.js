@@ -18,6 +18,12 @@ async function request(baseUrl, pathname, options = {}) {
   return { response, payload: await response.json() };
 }
 
+function loadImageModelCatalog() {
+  const modulePath = require.resolve("../config/imageModelCatalog");
+  delete require.cache[modulePath];
+  return require("../config/imageModelCatalog");
+}
+
 function verifyCatalog() {
   const {
     DEFAULT_IMAGE_MODEL_ID,
@@ -26,8 +32,9 @@ function verifyCatalog() {
   } = require("../config/imageModelCatalog");
   const gemini = "gemini-3-pro-image-preview-official";
   const gpt = "gpt-image-2";
+  const tosGpt = "tos:gpt-image-2";
 
-  assert.equal(DEFAULT_IMAGE_MODEL_ID, gpt, "GPT Image 2 is the system default");
+  assert.equal(DEFAULT_IMAGE_MODEL_ID, tosGpt, "TOS GPT Image 2 is the system default when tos.run is configured");
   assert.deepEqual(listPublicImageModels(), [
     { id: gemini, label: "Nano Banana Pro", provider: "apimart" },
     { id: gpt, label: "GPT Image 2", provider: "apimart" },
@@ -101,7 +108,7 @@ async function verifyPreferences() {
   await writeDatabase({ users: [{ ...storedUser, preferences: { ...storedUser.preferences, imageModelId: "retired-model" } }] });
   assert.deepEqual(
     await preferenceService.getImageModelPreferences(actor),
-    { defaultModelId: "gpt-image-2" },
+    { defaultModelId: tosGpt },
     "a stale stored preference falls back without breaking catalog reads"
   );
   await assert.rejects(
@@ -139,7 +146,7 @@ async function verifyHttp() {
         { id: "tos:gemini-3-pro-image", label: "Nano Banana Pro · tos.run", provider: "tos" },
         { id: "tos:gemini-3.1-flash-lite-image", label: "Nano Banana 2 Lite · tos.run", provider: "tos" }
       ],
-      defaultModelId: "gpt-image-2"
+      defaultModelId: "tos:gpt-image-2"
     });
     const invalid = await request(baseUrl, "/api/image-model-preferences", {
       method: "PUT",
@@ -216,7 +223,14 @@ async function verifyServerPreflight() {
 async function main() {
   process.env.STORAGE_DIR = await fs.mkdtemp(path.join(os.tmpdir(), "frame-image-model-selection-"));
   process.env.STORAGE_DRIVER = "json";
+  delete process.env.TOS_API_KEY;
+  assert.equal(
+    loadImageModelCatalog().DEFAULT_IMAGE_MODEL_ID,
+    "gpt-image-2",
+    "APIMart GPT Image 2 remains the safe default when tos.run is not configured"
+  );
   process.env.TOS_API_KEY = "image-model-selection-contract-key";
+  loadImageModelCatalog();
   verifyCatalog();
   await verifyPreferences();
   await verifyHttp();

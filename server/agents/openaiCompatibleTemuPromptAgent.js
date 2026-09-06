@@ -1,5 +1,5 @@
 const { buildFactRegistry } = require("../services/promptFactRegistry");
-const { getSlotSkill } = require("../services/temuSlotSkills");
+const { getContextualSlotSkill, getSlotSkill } = require("../services/temuSlotSkills");
 const { CREATIVE_IR_ENUMS, normalizeCreativeIrFactReferences, validateCreativeIr } = require("./creativeIrValidator");
 const { ProxyAgent, fetch: undiciFetch } = require("undici");
 const { assertLocalProxyAvailable, classifyTransportError } = require("../providers/providerTransport");
@@ -340,7 +340,7 @@ function plannerInput(input, factRegistry) {
       description: slot.description,
       userDirection: String(slot.userDirection || ""),
       diversityDirective: slot.diversityDirective || input.diversityBlueprint?.[slot.slotInstanceId || slot.id] || null,
-      skill: getSlotSkill(slot.slotType || slot.id)
+      skill: getContextualSlotSkill(slot.slotType || slot.id, input.productVisualIr, slot.userDirection)
     })),
     creativeFieldEnums: CREATIVE_IR_ENUMS,
     visualStyle: String(input.visualStyle || ""),
@@ -360,7 +360,7 @@ function plannerInput(input, factRegistry) {
       items: input.slots.map((slot) => {
         const slotType = slot.slotType || slot.id;
         const slotInstanceId = slot.slotInstanceId || slot.id;
-        const skill = getSlotSkill(slotType);
+        const skill = getContextualSlotSkill(slotType, input.productVisualIr, slot.userDirection);
         const diversityDirective = slot.diversityDirective || input.diversityBlueprint?.[slotInstanceId] || null;
         return {
         objective: "简短创意意图",
@@ -468,13 +468,27 @@ function creativeSummary(item) {
   };
 }
 
+function contextualizeDiversityDirective(slot, directive, productVisualIr) {
+  if (!directive || String(slot.slotType || slot.id || "") !== "hero") return directive;
+  const productCountRange = getContextualSlotSkill("hero", productVisualIr, slot.userDirection).compositionRules.productCount;
+  if (productCountRange.min !== productCountRange.max) {
+    const { productCount, ...flexibleDirective } = directive;
+    return flexibleDirective;
+  }
+  return directive.productCount === productCountRange.min ? directive : { ...directive, productCount: productCountRange.min };
+}
+
 async function planSlotsWithConfig(input, config = {}) {
   const provider = String(config.provider || "openai-compatible").trim().toLowerCase();
   const sourceSlots = Array.isArray(input?.slots) ? input.slots : [];
   const diversityBlueprint = input.diversityBlueprint || buildSuiteDiversityBlueprint(sourceSlots);
   const slots = sourceSlots.map((slot) => ({
     ...slot,
-    diversityDirective: slot.diversityDirective || diversityBlueprint[slot.slotInstanceId || slot.id] || null
+    diversityDirective: contextualizeDiversityDirective(
+      slot,
+      slot.diversityDirective || diversityBlueprint[slot.slotInstanceId || slot.id] || null,
+      input.productVisualIr
+    )
   }));
   input = { ...input, slots, diversityBlueprint };
   const maxSlotsPerRequest = plannerBatchSize(config);
