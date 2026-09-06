@@ -13,8 +13,10 @@
   ]);
   const DEFAULT_MODEL_ID = GPT_MODEL_ID;
   const PIPELINE_MODEL_IDS = Object.freeze({
-    legacy_v5: GPT_MODEL_ID,
     identity_creative_v1: NANO_MODEL_ID
+  });
+  const PIPELINE_ALLOWED_MODEL_IDS = Object.freeze({
+    legacy_v5: Object.freeze([GPT_MODEL_ID, TOS_GPT_MODEL_ID])
   });
   const REVIEWED_MODELS = Object.freeze([
     Object.freeze({ id: NANO_MODEL_ID, label: "Nano Banana Pro", provider: "apimart" }),
@@ -34,6 +36,15 @@
     const listeners = new Set();
     const mountedSelectors = new Map();
     const isSelectable = (id) => models.some((model) => model.id === id);
+    const modelsForPipeline = (pipelineVersion) => {
+      const allowed = PIPELINE_ALLOWED_MODEL_IDS[pipelineVersion];
+      return allowed ? models.filter((model) => allowed.includes(model.id)) : models;
+    };
+    const pipelineDefaultModelId = (pipelineVersion) => {
+      const available = modelsForPipeline(pipelineVersion);
+      if (available.some((model) => model.id === defaultModelId)) return defaultModelId;
+      return available.find((model) => model.id === TOS_GPT_MODEL_ID)?.id || available[0]?.id || defaultModelId;
+    };
     const storageKey = (user = getCurrentUser()) => `frame-image-model-default:${user?.id || "guest"}`;
     const listModels = () => models.map((model) => ({ ...model }));
     const notify = () => {
@@ -62,16 +73,19 @@
       if (!select) return select;
       const pipelineModelId = PIPELINE_MODEL_IDS[pipelineVersion];
       const locked = Boolean(pipelineModelId);
-      const selected = pipelineModelId || (useDefaultModel ? defaultModelId : select.value);
+      const availableModels = modelsForPipeline(pipelineVersion);
+      const effectiveDefaultModelId = pipelineDefaultModelId(pipelineVersion);
+      const selected = pipelineModelId || (useDefaultModel ? effectiveDefaultModelId : select.value);
       const items = [
-        ...(includeFollowDefault ? [option("", `跟随默认（${models.find((model) => model.id === defaultModelId)?.label || defaultModelId}）`)] : []),
-        ...models.map((model) => option(model.id, model.label))
+        ...(includeFollowDefault ? [option("", `跟随默认（${models.find((model) => model.id === effectiveDefaultModelId)?.label || effectiveDefaultModelId}）`)] : []),
+        ...availableModels.map((model) => option(model.id, model.label))
       ];
       select.replaceChildren(...items);
       select.disabled = locked;
       const selectedLabel = models.find((model) => model.id === pipelineModelId)?.label || pipelineModelId;
       select.title = locked ? `当前生成链路固定使用 ${selectedLabel}` : "";
-      select.value = locked ? pipelineModelId : (isSelectable(selected) || (includeFollowDefault && selected === "") ? selected : "");
+      select.value = locked ? pipelineModelId : (availableModels.some((model) => model.id === selected)
+        || (includeFollowDefault && selected === "") ? selected : "");
       return select;
     }
 
@@ -124,7 +138,9 @@
     function resolveModelId(select, pipelineVersion) {
       if (PIPELINE_MODEL_IDS[pipelineVersion]) return PIPELINE_MODEL_IDS[pipelineVersion];
       const selected = typeof select === "string" ? select : select?.value;
-      return isSelectable(selected) ? selected : defaultModelId;
+      return modelsForPipeline(pipelineVersion).some((model) => model.id === selected)
+        ? selected
+        : pipelineDefaultModelId(pipelineVersion);
     }
 
     return {

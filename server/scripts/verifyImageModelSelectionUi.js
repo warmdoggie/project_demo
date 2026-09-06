@@ -6,6 +6,7 @@ const vm = require("node:vm");
 const root = path.join(__dirname, "..", "..");
 const GEMINI = "gemini-3-pro-image-preview-official";
 const GPT = "gpt-image-2";
+const TOS_GPT = "tos:gpt-image-2";
 const catalog = [
   { id: GEMINI, label: "Nano Banana Pro", provider: "apimart" },
   { id: GPT, label: "GPT Image 2", provider: "apimart" },
@@ -115,9 +116,17 @@ async function main() {
   await pipelineMapping.load();
   const legacySelector = createSelect();
   pipelineMapping.mountSelector(legacySelector, { pipelineVersion: "legacy_v5" });
-  assert.equal(legacySelector.disabled, true, "the legacy suite pipeline fixes generation to GPT Image 2");
-  assert.equal(pipelineMapping.resolveModelId(legacySelector, "legacy_v5"), GPT,
-    "the legacy suite pipeline resolves GPT even when the account default is Nano Banana Pro");
+  assert.equal(legacySelector.disabled, false, "the legacy suite pipeline allows choosing a reviewed GPT Image 2 provider");
+  assert.equal(Array.from(legacySelector.options, (option) => option.value).join(","), `,${GPT},${TOS_GPT}`,
+    "the legacy suite selector offers TOS and APIMart GPT Image 2 without incompatible Nano models");
+  assert.equal(pipelineMapping.resolveModelId(legacySelector, "legacy_v5"), TOS_GPT,
+    "the legacy suite pipeline falls back to TOS GPT Image 2 when the account default is incompatible");
+  legacySelector.value = GPT;
+  assert.equal(JSON.stringify(pipelineMapping.resolveModelConfig(legacySelector, "legacy_v5")),
+    JSON.stringify({ provider: "apimart", model: GPT }), "the legacy suite keeps APIMart as a selectable backup");
+  legacySelector.value = TOS_GPT;
+  assert.equal(JSON.stringify(pipelineMapping.resolveModelConfig(legacySelector, "legacy_v5")),
+    JSON.stringify({ provider: "tos", model: TOS_GPT }), "the legacy suite submits the selected TOS provider");
 
   const identitySelector = createSelect();
   pipelineMapping.mountSelector(identitySelector, { pipelineVersion: "identity_creative_v1" });

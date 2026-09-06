@@ -8,7 +8,9 @@ const TOS_NANO_BANANA_MODEL_IDS = Object.freeze([
   "tos:gemini-3-pro-image",
   "tos:gemini-3.1-flash-lite-image"
 ]);
-const DEFAULT_IMAGE_MODEL_ID = GPT_IMAGE_MODEL_ID;
+const DEFAULT_IMAGE_MODEL_ID = String(process.env.TOS_API_KEY || "").trim()
+  ? TOS_GPT_IMAGE_MODEL_ID
+  : GPT_IMAGE_MODEL_ID;
 const PIPELINE_IMAGE_MODEL_IDS = Object.freeze({
   identity_creative_v1: NANO_BANANA_MODEL_ID
 });

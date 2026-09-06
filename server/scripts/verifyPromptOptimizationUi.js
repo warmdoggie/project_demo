@@ -220,9 +220,13 @@ for (const stage of ["facts", "prompts", "results"]) {
   expect(html.includes(`data-temu-stage-panel="${stage}"`), `Unified workspace exposes ${stage} panel`);
 }
 expect(html.includes('id="temuSuiteResults"'), "Unified workspace keeps a persistent suite result pane");
-expect(html.includes('<span>生成模型</span>'), "Suite mode selector is labelled as a model selector");
-expect(html.includes('value="legacy_v5" selected>GPT Image 2</option>'), "Legacy suite pipeline shows its concrete model name");
-expect(html.includes('value="identity_creative_v1">Nano Banana Pro</option>'), "Identity suite pipeline shows its concrete model name");
+expect(html.includes('<span>生成流程</span>'), "Suite pipeline selector is distinguished from the image provider selector");
+expect(html.includes('value="legacy_v5" selected>传统套图 · GPT Image 2</option>'), "Legacy suite pipeline has an explicit workflow label");
+expect(html.includes('value="identity_creative_v1">身份创意 · Nano Banana Pro</option>'), "Identity suite pipeline has an explicit workflow label");
+const factsStageMarkup = html.slice(html.indexOf('data-temu-stage-panel="facts"'), html.indexOf('data-temu-stage-panel="prompts"'));
+expect(factsStageMarkup.includes('id="temuImageModelSelect"'), "Image provider selection is visible in the initial facts stage");
+const generateBarMarkup = html.slice(html.indexOf('id="temuGenerateBar"'), html.indexOf('</div>', html.indexOf('id="temuGenerateBar"')));
+expect(!generateBarMarkup.includes('id="temuImageModelSelect"'), "The image provider selector is not hidden inside the later generation bar");
 expect(html.includes('id="temuImageModelCompatibility" hidden>Nano Banana Pro</small>'),
   "Identity compatibility copy shows only the concrete model name");
 expect(!html.includes("经典保底"), "Suite UI must not restore the removed abstract legacy label");

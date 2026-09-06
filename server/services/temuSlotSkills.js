@@ -77,7 +77,28 @@ function getSlotSkill(slotId) {
   return skill;
 }
 
+function requestsCompleteHeroLineup(userDirection) {
+  const direction = String(userDirection || "").normalize("NFKC");
+  return /(?:all\s+(?:products?|skus?|shades?|colou?r(?:ways?)?)|(?:展示|呈现|陈列)(?:全部|所有)(?:产品|商品|色号)|(?:全部|所有)(?:产品|商品|色号)(?:都|全部)?(?:展示|呈现|陈列))/iu.test(direction);
+}
+
+function getContextualSlotSkill(slotId, productVisualIr, userDirection = "") {
+  const skill = getSlotSkill(slotId);
+  const productCount = productVisualIr?.productCount;
+  if (skill.slotId !== "hero" || !Number.isInteger(productCount) || productCount < 1 || productCount > 20
+    || productCount === skill.compositionRules.productCount.min) return skill;
+  const minimumCount = requestsCompleteHeroLineup(userDirection) ? productCount : 1;
+  return deepFreeze({
+    ...skill,
+    compositionRules: {
+      ...skill.compositionRules,
+      productCount: { min: minimumCount, max: productCount }
+    }
+  });
+}
+
 module.exports = {
   TEMU_SKILL_CATALOG_VERSION,
+  getContextualSlotSkill,
   getSlotSkill
 };

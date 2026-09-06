@@ -29,6 +29,7 @@ async function main() {
   process.env.CREATIVE_PLANNER_PROVIDER = "mock";
   process.env.COPY_AGENT_PROVIDER = "mock";
   process.env.AI_PROVIDER = "mock";
+  process.env.TOS_API_KEY = "prompt-suite-tos-contract-key";
   process.env.PROMPT_PIPELINE_DEFAULT = "legacy_v5";
   process.env.PROMPT_PIPELINE_IDENTITY_CREATIVE_ENABLED = "false";
 
@@ -249,8 +250,9 @@ async function main() {
   );
   const result = await startPromptSuiteGeneration(created.plan.id, {}, "designer_1");
   expect(result.jobs.length === 6, "Confirmed suite must start six jobs");
-  expect(result.jobs.every((entry) => entry.job.modelConfig.model === "gpt-image-2"),
-    "Legacy Prompt suite jobs persist GPT Image 2 as the pipeline-owned model");
+  expect(result.jobs.every((entry) => entry.job.modelConfig.provider === "tos"
+    && entry.job.modelConfig.model === "tos:gpt-image-2"),
+  "Legacy Prompt suite jobs use TOS GPT Image 2 by default when tos.run is configured");
   expect(result.jobs.every((entry) => entry.job.requestedCount === 1), "Each slot job must request exactly one output");
   expect(new Set(result.jobs.map((entry) => entry.job.id)).size === 6, "Slots must not share a Generation Job");
   expect(new Set(result.jobs.map((entry) => entry.job.canvasSlotId)).size === 6, "Jobs must bind to distinct slot instances");
