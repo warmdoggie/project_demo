@@ -103,6 +103,27 @@ function createCommerceRouter({
     }
   });
 
+  router.get("/my-spus", requireAuth, async (req, res, next) => {
+    try {
+      sendSuccess(res, publicData({ spus: await repository.listUserSpus(req.currentUser.id) }));
+    } catch (error) { next(safeCommerceError(error)); }
+  });
+
+  router.post("/my-spus", requireAuth, async (req, res, next) => {
+    try {
+      const spus = [...new Set((Array.isArray(req.body?.platformSpus) ? req.body.platformSpus : [])
+        .map((spu) => String(spu || "").trim()).filter(Boolean))];
+      if (!spus.length || spus.length > 20) throw createHttpError(400, "VALIDATION_ERROR", "platformSpus must contain between 1 and 20 items");
+      sendSuccess(res, publicData({ spus: await repository.saveUserSpus(req.currentUser.id, spus) }), 201);
+    } catch (error) { next(safeCommerceError(error)); }
+  });
+
+  router.delete("/my-spus/:spu", requireAuth, async (req, res, next) => {
+    try {
+      sendSuccess(res, publicData({ spu: await repository.deleteUserSpu(req.currentUser.id, requiredText(req.params.spu, "spu")) }));
+    } catch (error) { next(safeCommerceError(error)); }
+  });
+
   router.get("/product-performance", requireAuth, async (req, res, next) => {
     try {
       const rows = await repository.listProductPerformance({

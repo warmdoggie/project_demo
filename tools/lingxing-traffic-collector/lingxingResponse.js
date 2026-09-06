@@ -14,7 +14,11 @@ const FIELD_ALIASES = {
   paidOrders: ["paidOrders", "payOrderCnt", "paidOrderCnt", "支付订单数", "支付单量"],
   paidUnits: ["paidUnits", "payPieceCnt", "paidPieceCnt", "支付件数"],
   allPaidBuyers: ["allPaidBuyers", "payBuyerCnt", "paidBuyerCnt", "全部支付买家数"],
-  detailPaidBuyers: ["detailPaidBuyers", "detailPayBuyerCnt", "goodsDetailPayBuyerCnt", "商详支付买家数"]
+  detailPaidBuyers: ["detailPaidBuyers", "detailPayBuyerCnt", "goodsDetailPayBuyerCnt", "商详支付买家数"],
+  activityPrice: ["activityPrice", "activity_price", "promotionPrice", "promotion_price", "salePrice", "sale_price", "活动价"],
+  declaredPrice: ["declaredPrice", "declared_price", "declare_price", "declarationPrice", "declaration_price", "supply_price", "申报价"],
+  supplyPrice: ["supplyPrice", "supply_price_amount", "供货价"],
+  priceCurrency: ["priceCurrency", "currencyCode", "currency_code", "currency", "币种"]
 };
 
 const LINGXING_DETAIL_ALIASES = {
@@ -47,6 +51,13 @@ function read(record, aliases) {
   return undefined;
 }
 
+function readExact(record, aliases) {
+  for (const alias of aliases) {
+    if (Object.prototype.hasOwnProperty.call(record, alias)) return record[alias];
+  }
+  return undefined;
+}
+
 function identity(value) {
   return value === undefined || value === null ? "" : String(value).trim();
 }
@@ -62,6 +73,24 @@ function count(value) {
   if (!/^\d+$/.test(normalized)) return null;
   const result = Number(normalized);
   return Number.isSafeInteger(result) ? result : null;
+}
+
+function price(value) {
+  if (Array.isArray(value)) return price(value[0]?.price);
+  if (value && typeof value === "object") return price(value.price);
+  if (value === undefined || value === null || value === "" || value === "-") return null;
+  const normalized = String(value).replace(/,/g, "").trim();
+  if (!/^\d+(?:\.\d+)?$/.test(normalized) || !Number.isFinite(Number(normalized))) return null;
+  return normalized;
+}
+
+function extractPriceFields(record) {
+  return {
+    activityPrice: price(readExact(record, FIELD_ALIASES.activityPrice)),
+    declaredPrice: price(readExact(record, FIELD_ALIASES.declaredPrice)),
+    supplyPrice: price(readExact(record, FIELD_ALIASES.supplyPrice)),
+    priceCurrency: identity(read(record, FIELD_ALIASES.priceCurrency))
+  };
 }
 
 function normalizeRecord(record) {
@@ -83,6 +112,7 @@ function normalizeRecord(record) {
   ]) {
     normalized[field] = count(read(record, FIELD_ALIASES[field]));
   }
+  Object.assign(normalized, extractPriceFields(record));
   if (normalized.impressions === null && normalized.clicks === null && normalized.visitors === null) return null;
   return normalized;
 }
@@ -131,4 +161,4 @@ function safeReportUrl(value) {
   }
 }
 
-module.exports = { extractTrafficRows, isEligibleJsonResponse, safeReportUrl };
+module.exports = { extractPriceFields, extractTrafficRows, isEligibleJsonResponse, safeReportUrl };

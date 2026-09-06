@@ -33,6 +33,15 @@ function nullableCount(value, field) {
   return number;
 }
 
+function nullablePrice(value, field) {
+  if (value === null || value === undefined || value === "") return null;
+  const normalized = String(value).trim();
+  if (!/^\d+(?:\.\d{1,6})?$/.test(normalized) || !Number.isFinite(Number(normalized))) {
+    throw validationError("TRAFFIC_IMPORT_INVALID_METRIC", `${field} must be a non-negative decimal or null`);
+  }
+  return normalized;
+}
+
 function ratio(numerator, denominator) {
   if (numerator === null || denominator === null || denominator === 0) return null;
   return numerator / denominator;
@@ -81,12 +90,18 @@ function normalizeTrafficImport(input) {
       sourceDate: normalizeDate(inputRow?.sourceDate, "sourceDate")
     };
     for (const field of METRIC_FIELDS) row[field] = nullableCount(inputRow?.[field], field);
+    row.activityPrice = nullablePrice(inputRow?.activityPrice, "activityPrice");
+    row.declaredPrice = nullablePrice(inputRow?.declaredPrice, "declaredPrice");
+    row.supplyPrice = nullablePrice(inputRow?.supplyPrice, "supplyPrice");
+    row.priceCurrency = typeof inputRow?.priceCurrency === "string" ? inputRow.priceCurrency.trim() : "";
     return {
       ...row,
       clickThroughRate: ratio(row.clicks, row.impressions),
       addToCartRate: ratio(row.addToCartUsers, row.visitors),
       visitorConversionRate: ratio(row.allPaidBuyers, row.visitors),
-      detailConversionRate: ratio(row.detailPaidBuyers, row.visitors)
+      detailConversionRate: ratio(row.detailPaidBuyers, row.visitors),
+      clickOrderConversionRate: ratio(row.paidOrders, row.clicks),
+      exposureOrderConversionRate: ratio(row.paidOrders, row.impressions)
     };
   });
   return {

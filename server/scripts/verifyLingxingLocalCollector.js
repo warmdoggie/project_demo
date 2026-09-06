@@ -205,7 +205,9 @@ async function main() {
         currency_code: "USD",
         store_name: "Temu US",
         area: "US",
-        platform_product_name: "Product detail one"
+        platform_product_name: "Product detail one",
+        activity_price: [{ seller_sku: "SKU-1", price: "19.99", currency_code: "USD" }],
+        supply_price: [{ seller_sku: "SKU-1", price: "22.50", currency_code: "USD" }]
       }, {
         sid: "store-detail-2",
         spu_id: "spu-detail-2",
@@ -227,6 +229,10 @@ async function main() {
     platformSpu: "spu-detail-1",
     productTitle: "Product detail one",
     currencyCode: "USD",
+    activityPrice: "19.99",
+    declaredPrice: "22.50",
+    supplyPrice: null,
+    priceCurrency: "USD",
     startDate: "2026-08-25",
     endDate: "2026-09-01",
     summaryField: 1
@@ -326,7 +332,11 @@ async function main() {
     paidOrders: 3,
     paidUnits: 5,
     allPaidBuyers: 3,
-    detailPaidBuyers: 2
+    detailPaidBuyers: 2,
+    activityPrice: "19.99",
+    declaredPrice: "22.50",
+    supplyPrice: null,
+    priceCurrency: "USD"
   });
 
   const responseListeners = new Set();

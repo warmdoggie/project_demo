@@ -107,7 +107,11 @@ async function main() {
         paidOrders: 8,
         paidUnits: 9,
         allPaidBuyers: 8,
-        detailPaidBuyers: 6
+        detailPaidBuyers: 6,
+        activityPrice: "19.99",
+        declaredPrice: "22.50",
+        supplyPrice: "12.30",
+        priceCurrency: "USD"
       }]
     });
     const atomic = await repository.importTrafficBatchForRefresh({
@@ -172,6 +176,12 @@ async function main() {
     assert.equal(dashboard.traffic[0].addToCartRate, 0.2);
     assert.equal(dashboard.traffic[0].visitorConversionRate, 0.1);
     assert.equal(dashboard.traffic[0].detailConversionRate, 0.075);
+    assert.equal(dashboard.traffic[0].clickOrderConversionRate, 0.064);
+    assert.equal(dashboard.traffic[0].exposureOrderConversionRate, 0.008);
+    assert.equal(dashboard.traffic[0].activityPrice, "19.990000");
+    assert.equal(dashboard.traffic[0].declaredPrice, "22.500000");
+    assert.equal(dashboard.traffic[0].supplyPrice, "12.300000");
+    assert.equal(dashboard.traffic[0].priceCurrency, "USD");
 
     const persistedUrl = await pool.query("SELECT source_page_url FROM commerce_traffic_import_batches LIMIT 1");
     assert.equal(persistedUrl.rows[0].source_page_url.includes("token="), false);

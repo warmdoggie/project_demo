@@ -130,6 +130,9 @@
     const visitors = sum(rows, "visitors");
     const addToCartUsers = sum(rows, "addToCartUsers");
     const allPaidBuyers = sum(rows, "allPaidBuyers");
+    const paidOrders = sum(rows, "paidOrders");
+    const paidUnits = sum(rows, "paidUnits");
+    const detailPaidBuyers = sum(rows, "detailPaidBuyers");
     const rate = (numerator, denominator) => (
       numerator === null || denominator === null || denominator === 0
         ? null
@@ -139,7 +142,11 @@
       impressions,
       clickThroughRate: rate(clicks, impressions),
       addToCartRate: rate(addToCartUsers, visitors),
-      visitorConversionRate: rate(allPaidBuyers, visitors)
+      visitorConversionRate: rate(allPaidBuyers, visitors),
+      paidUnits,
+      clickOrderConversionRate: rate(paidOrders, clicks),
+      exposureOrderConversionRate: rate(paidOrders, impressions),
+      detailConversionRate: rate(detailPaidBuyers, visitors)
     };
   }
 
@@ -168,9 +175,30 @@
         clickThroughRate: summary.clickThroughRate,
         visitors: sum(dailyRows, "visitors"),
         addToCartRate: summary.addToCartRate,
-        visitorConversionRate: summary.visitorConversionRate
+        visitorConversionRate: summary.visitorConversionRate,
+        paidUnits: summary.paidUnits,
+        clickOrderConversionRate: summary.clickOrderConversionRate,
+        exposureOrderConversionRate: summary.exposureOrderConversionRate,
+        detailConversionRate: summary.detailConversionRate
       };
     });
+  }
+
+  function selectLatestProductPrices(rows = [], siteCode = null, supplyPrices = []) {
+    const matching = rows
+      .filter((row) => !siteCode || row.siteCode === siteCode)
+      .sort((left, right) => String(right.sourceDate || "").localeCompare(String(left.sourceDate || "")));
+    const latestValue = (field) => matching.find((row) => row[field] !== null && row[field] !== undefined && row[field] !== "")?.[field] ?? null;
+    const latestSupplyPrice = [...supplyPrices]
+      .filter((item) => item?.price !== null && item?.price !== undefined && item?.price !== "")
+      .sort((left, right) => String(right.effectiveFrom || "").localeCompare(String(left.effectiveFrom || "")))[0];
+    return {
+      activityPrice: latestValue("activityPrice"),
+      declaredPrice: latestValue("declaredPrice"),
+      supplyPrice: latestValue("supplyPrice") ?? latestSupplyPrice?.price ?? null,
+      priceCurrency: latestValue("priceCurrency") || "",
+      supplyPriceCurrency: latestSupplyPrice?.currency || latestValue("priceCurrency") || ""
+    };
   }
 
   function formatPercent(value) {
@@ -223,7 +251,11 @@
     clickThroughRate: { label: "点击率", percent: true },
     visitors: { label: "访客数", percent: false },
     addToCartRate: { label: "加购率", percent: true },
-    visitorConversionRate: { label: "支付转化率", percent: true }
+    visitorConversionRate: { label: "支付转化率", percent: true },
+    paidUnits: { label: "销量", percent: false },
+    clickOrderConversionRate: { label: "点击订单转化率", percent: true },
+    exposureOrderConversionRate: { label: "曝光订单转化率", percent: true },
+    detailConversionRate: { label: "商详支付转化率", percent: true }
   };
 
   function renderTrafficTrend(svg, rows, metricKey) {
@@ -315,6 +347,7 @@
       status: root.querySelector("#commerceSyncStatus"),
       trendDetail: root.querySelector("#commerceTrendDetail"),
       trendTitle: root.querySelector("#commerceTrendTitle"),
+      trendPrices: root.querySelector("#commerceTrendPrices"),
       trendMetric: root.querySelector("#commerceTrendMetric"),
       trend: root.querySelector("#commerceTrendChart"),
       trendEmpty: root.querySelector("#commerceTrendEmpty"),
@@ -331,6 +364,7 @@
     let listings = [];
     let selectedProduct = null;
     let latestDashboard = null;
+    let savedSpus = [];
     let trendDays = 30;
     let trendMetricKey = "impressions";
     const pollingRefreshRequests = new Set();
@@ -408,6 +442,19 @@
       });
       elements.trendDetail.hidden = false;
       elements.trendTitle.textContent = `${selectedProduct.platformSpu} · ${shortProductTitle(selectedProduct.title) || "商品趋势"}`;
+      const prices = selectLatestProductPrices(
+        latestDashboard.traffic || [],
+        selectedProduct.siteCode,
+        latestDashboard.supplyPrices || []
+      );
+      elements.trendPrices.replaceChildren();
+      for (const [label, field] of [["活动价", "activityPrice"], ["申报价", "declaredPrice"], ["供货价", "supplyPrice"]]) {
+        const item = document.createElement("span");
+        const priceCurrency = field === "supplyPrice" ? prices.supplyPriceCurrency : prices.priceCurrency;
+        const currency = prices[field] === null || !priceCurrency ? "" : `${priceCurrency} `;
+        item.textContent = `${label} ${currency}${formatMetric(prices[field])}`;
+        elements.trendPrices.append(item);
+      }
       elements.trendMetric.textContent = `${metric.label} · 近 ${trendDays} 天`;
       elements.trendMetricButtons.forEach((button) => {
         button.classList.toggle("is-active", button.dataset.commerceTrendMetric === trendMetricKey);
@@ -465,6 +512,22 @@
           if (index === 2) cell.className = "commerce-product-store";
           item.append(cell);
         }
+        const actionCell = document.createElement("td");
+        const remove = document.createElement("button");
+        remove.type = "button";
+        remove.className = "commerce-product-remove";
+        remove.textContent = "删除";
+        remove.addEventListener("click", async (event) => {
+          event.stopPropagation();
+          try {
+            await request(`/api/commerce/my-spus/${encodeURIComponent(row.platformSpu)}`, { method: "DELETE" });
+            savedSpus = savedSpus.filter((spu) => spu !== row.platformSpu);
+            elements.spuInput.value = savedSpus.join("\n");
+            renderProductTable(sourceRows);
+          } catch (error) { elements.status.textContent = error?.message || "删除 SPU 失败"; }
+        });
+        actionCell.append(remove);
+        item.append(actionCell);
         item.addEventListener("click", () => {
           for (const sibling of elements.productTableBody.children) sibling.classList.remove("is-selected");
           item.classList.add("is-selected");
@@ -478,7 +541,7 @@
       if (!rows.length) {
         const item = document.createElement("tr");
         const cell = document.createElement("td");
-        cell.colSpan = 9;
+        cell.colSpan = 10;
         cell.textContent = "当前日期范围暂无商品数据，请输入 SPU 后导入";
         item.append(cell);
         elements.productTableBody.append(item);
@@ -514,15 +577,18 @@
       setDefaults();
       elements.writePanel.hidden = !canWrite(getCurrentUser());
       elements.sync.hidden = !canRequestTrafficRefresh(getCurrentUser());
-      const [statusData, storeData, listingData, refreshData] = await Promise.all([
+      const [statusData, storeData, listingData, refreshData, savedSpuData] = await Promise.all([
         request("/api/commerce/status"),
         request("/api/commerce/stores"),
         request("/api/commerce/listings"),
-        request("/api/commerce/traffic-refresh-requests/latest")
+        request("/api/commerce/traffic-refresh-requests/latest"),
+        request("/api/commerce/my-spus")
       ]);
       status = statusData;
       stores = storeData.stores || [];
       listings = listingData.listings || [];
+      savedSpus = (savedSpuData.spus || []).map((item) => item.platformSpu);
+      elements.spuInput.value = savedSpus.join("\n");
       elements.fixture.hidden = status.isTestData !== true;
       renderSelectors();
       await loadProductPerformance();
@@ -563,6 +629,9 @@
       }
       elements.sync.disabled = true;
       try {
+        const spus = normalizeSpuInput(elements.spuInput.value);
+        await request("/api/commerce/my-spus", { method: "POST", body: JSON.stringify({ platformSpus: spus }) });
+        savedSpus = [...new Set([...savedSpus, ...spus])];
         const response = await request("/api/commerce/traffic-refresh-requests", {
           ...trafficRefreshRequestOptions({
             spusText: elements.spuInput.value,
@@ -630,6 +699,7 @@
     productPerformanceCellValues,
     productPerformancePath,
     renderTrafficTrend,
+    selectLatestProductPrices,
     shouldPollTrafficRefresh,
     shortProductTitle,
     statusCopy,

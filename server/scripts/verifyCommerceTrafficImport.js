@@ -20,7 +20,11 @@ async function main() {
       paidOrders: 8,
       paidUnits: null,
       allPaidBuyers: 10,
-      detailPaidBuyers: 6
+      detailPaidBuyers: 6,
+      activityPrice: "19.99",
+      declaredPrice: "22.50",
+      supplyPrice: "12.30",
+      priceCurrency: "USD"
     }]
   });
 
@@ -28,6 +32,12 @@ async function main() {
   assert.equal(normalized.rows[0].addToCartRate, 0.2);
   assert.equal(normalized.rows[0].visitorConversionRate, 0.1);
   assert.equal(normalized.rows[0].detailConversionRate, 0.06);
+  assert.equal(normalized.rows[0].clickOrderConversionRate, 0.064);
+  assert.equal(normalized.rows[0].exposureOrderConversionRate, 0.008);
+  assert.equal(normalized.rows[0].activityPrice, "19.99");
+  assert.equal(normalized.rows[0].declaredPrice, "22.50");
+  assert.equal(normalized.rows[0].supplyPrice, "12.30");
+  assert.equal(normalized.rows[0].priceCurrency, "USD");
   assert.equal(normalized.rows[0].paidUnits, null, "missing metrics must remain null");
 
   const zeroDenominators = normalizeTrafficImport({
@@ -52,6 +62,8 @@ async function main() {
   assert.equal(zeroDenominators.rows[0].addToCartRate, null);
   assert.equal(zeroDenominators.rows[0].visitorConversionRate, null);
   assert.equal(zeroDenominators.rows[0].detailConversionRate, null);
+  assert.equal(zeroDenominators.rows[0].clickOrderConversionRate, null);
+  assert.equal(zeroDenominators.rows[0].exposureOrderConversionRate, null);
 
   assert.throws(() => normalizeTrafficImport({
     sourcePageUrl: "https://evil.example/capture",
@@ -63,6 +75,12 @@ async function main() {
     sourcePageUrl: "https://erp.lingxing.com/erp/temu/product-analysis",
     capturedAt: "2026-08-20T10:00:00.000Z",
     rows: [{ ...normalized.rows[0], impressions: -1 }]
+  }), (error) => error.code === "TRAFFIC_IMPORT_INVALID_METRIC");
+
+  assert.throws(() => normalizeTrafficImport({
+    sourcePageUrl: "https://erp.lingxing.com/erp/temu/product-analysis",
+    capturedAt: "2026-08-20T10:00:00.000Z",
+    rows: [{ ...normalized.rows[0], supplyPrice: "-0.01" }]
   }), (error) => error.code === "TRAFFIC_IMPORT_INVALID_METRIC");
 
   const calls = [];

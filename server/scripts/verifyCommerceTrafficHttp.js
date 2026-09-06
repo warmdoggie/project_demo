@@ -19,6 +19,15 @@ function buildApp(router) {
   return app;
 }
 
+async function request(baseUrl, path, { role, method = "GET", body } = {}) {
+  const response = await fetch(`${baseUrl}${path}`, {
+    method,
+    headers: { "Content-Type": "application/json", "X-Test-Role": role },
+    ...(body === undefined ? {} : { body: JSON.stringify(body) })
+  });
+  return { status: response.status, body: await response.json() };
+}
+
 async function main() {
   process.env.AUTH_REQUIRED = "true";
   const calls = [];
@@ -78,6 +87,18 @@ async function main() {
       async listProductPerformance(input) {
         calls.push({ type: "performance", input });
         return [{ listingId: "listing-1", platformSpu: "SPU-1", impressions: 100 }];
+      },
+      async listUserSpus(userId) {
+        calls.push({ type: "list-spus", userId });
+        return [{ platformSpu: "SPU-1" }];
+      },
+      async saveUserSpus(userId, spus) {
+        calls.push({ type: "save-spus", userId, spus });
+        return spus.map((platformSpu) => ({ platformSpu }));
+      },
+      async deleteUserSpu(userId, platformSpu) {
+        calls.push({ type: "delete-spu", userId, platformSpu });
+        return { platformSpu };
       }
     },
     trafficImportService: {
@@ -124,6 +145,17 @@ async function main() {
     const value = buildApp(router).listen(0, "127.0.0.1", () => resolve(value));
   });
   const baseUrl = `http://127.0.0.1:${server.address().port}`;
+  const savedSpus = await request(baseUrl, "/api/commerce/my-spus", { role: "designer" });
+  assert.deepEqual(savedSpus.body.data.spus, [{ platformSpu: "SPU-1" }]);
+  const saved = await request(baseUrl, "/api/commerce/my-spus", {
+    role: "designer", method: "POST", body: { platformSpus: [" SPU-2 ", "SPU-2"] }
+  });
+  assert.deepEqual(saved.body.data.spus, [{ platformSpu: "SPU-2" }]);
+  await request(baseUrl, "/api/commerce/my-spus/SPU-2", { role: "designer", method: "DELETE" });
+  assert.deepEqual(calls.slice(-2), [
+    { type: "save-spus", userId: "designer-http", spus: ["SPU-2"] },
+    { type: "delete-spu", userId: "designer-http", platformSpu: "SPU-2" }
+  ]);
   const body = {
     sourcePageUrl: "https://erp.lingxing.com/erp/temu/product-analysis",
     capturedAt: "2026-08-20T10:00:00.000Z",
@@ -141,7 +173,7 @@ async function main() {
     const performancePayload = await performance.json();
     assert.equal(performance.status, 200);
     assert.equal(performancePayload.data.rows[0].platformSpu, "SPU-1");
-    assert.deepEqual(calls[0], {
+    assert.deepEqual(calls.find((call) => call.type === "performance"), {
       type: "performance",
       input: { from: "2026-08-25", to: "2026-09-01" }
     });
@@ -161,8 +193,9 @@ async function main() {
     const acceptedPayload = await accepted.json();
     assert.equal(accepted.status, 201);
     assert.equal(acceptedPayload.data.batch.importedCount, 1);
-    assert.equal(calls[1].actorId, "operator-http");
-    assert.deepEqual(calls[1].input, body);
+    const importedCall = calls.find((call) => call.actorId === "operator-http");
+    assert.equal(importedCall.actorId, "operator-http");
+    assert.deepEqual(importedCall.input, body);
 
     const emptyRequest = await fetch(`${baseUrl}/api/commerce/traffic-refresh-requests`, {
       method: "POST",

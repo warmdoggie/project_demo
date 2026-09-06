@@ -4,7 +4,6 @@ const path = require("node:path");
 
 const root = path.join(__dirname, "..", "..");
 const html = fs.readFileSync(path.join(root, "index.html"), "utf8");
-const source = fs.readFileSync(path.join(root, "commerceDashboard.js"), "utf8");
 const {
   canRequestTrafficRefresh,
   canTriggerSync,
@@ -39,8 +38,6 @@ for (const label of ["当前供货价", "近 30 天销量", "订单量", "销售
 assert.equal(html.includes("自有店铺流量可通过只读采集插件导入"), true);
 assert.equal(html.includes("测试数据"), true, "fixture mode needs an explicit test-data banner");
 assert.equal(html.includes("已在 Temu 后台完成主图更换"), true, "deployment form needs explicit live confirmation");
-assert.equal(source.includes("活动价"), false, "Temu supply price must never be labeled as activity price");
-
 assert.equal(formatMetric(null), "—");
 assert.equal(formatMetric(0), "0");
 assert.equal(statusCopy("permission_missing"), "缺少接口权限");

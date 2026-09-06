@@ -153,6 +153,10 @@ const COMMERCE_SCHEMA_SQL = `
     paid_units INTEGER,
     all_paid_buyers INTEGER,
     detail_paid_buyers INTEGER,
+    activity_price NUMERIC(20,6),
+    declared_price NUMERIC(20,6),
+    supply_price NUMERIC(20,6),
+    price_currency TEXT,
     source_record_hash TEXT NOT NULL,
     captured_at TIMESTAMPTZ NOT NULL,
     import_batch_id TEXT NOT NULL REFERENCES commerce_traffic_import_batches(id),
@@ -160,6 +164,24 @@ const COMMERCE_SCHEMA_SQL = `
     updated_at TIMESTAMPTZ NOT NULL,
     UNIQUE(store_id, listing_id, source_date, site_code)
   );
+
+  ALTER TABLE listing_traffic_daily_snapshots
+    ADD COLUMN IF NOT EXISTS activity_price NUMERIC(20,6);
+  ALTER TABLE listing_traffic_daily_snapshots
+    ADD COLUMN IF NOT EXISTS declared_price NUMERIC(20,6);
+  ALTER TABLE listing_traffic_daily_snapshots
+    ADD COLUMN IF NOT EXISTS supply_price NUMERIC(20,6);
+  ALTER TABLE listing_traffic_daily_snapshots
+    ADD COLUMN IF NOT EXISTS price_currency TEXT;
+
+  CREATE TABLE IF NOT EXISTS commerce_user_spus (
+    user_id TEXT NOT NULL,
+    platform_spu TEXT NOT NULL,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY (user_id, platform_spu)
+  );
+  CREATE INDEX IF NOT EXISTS idx_commerce_user_spus_user
+    ON commerce_user_spus(user_id, created_at DESC);
 
   CREATE TABLE IF NOT EXISTS commerce_sync_run_errors (
     id TEXT PRIMARY KEY,

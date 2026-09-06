@@ -503,9 +503,10 @@ function createCommerceRepository({ pool, now = () => new Date(), idGenerator = 
           `INSERT INTO listing_traffic_daily_snapshots (
              id, store_id, listing_id, source_date, site_code, impressions, clicks,
              visitors, page_views, add_to_cart_users, favorite_users, paid_orders,
-             paid_units, all_paid_buyers, detail_paid_buyers, source_record_hash,
+             paid_units, all_paid_buyers, detail_paid_buyers, activity_price,
+             declared_price, supply_price, price_currency, source_record_hash,
              captured_at, import_batch_id, created_at, updated_at
-           ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$19)
+           ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$23)
            ON CONFLICT (store_id, listing_id, source_date, site_code) DO UPDATE SET
              impressions=EXCLUDED.impressions, clicks=EXCLUDED.clicks,
              visitors=EXCLUDED.visitors, page_views=EXCLUDED.page_views,
@@ -513,6 +514,10 @@ function createCommerceRepository({ pool, now = () => new Date(), idGenerator = 
              favorite_users=EXCLUDED.favorite_users, paid_orders=EXCLUDED.paid_orders,
              paid_units=EXCLUDED.paid_units, all_paid_buyers=EXCLUDED.all_paid_buyers,
              detail_paid_buyers=EXCLUDED.detail_paid_buyers,
+             activity_price=COALESCE(EXCLUDED.activity_price, listing_traffic_daily_snapshots.activity_price),
+             declared_price=COALESCE(EXCLUDED.declared_price, listing_traffic_daily_snapshots.declared_price),
+             supply_price=COALESCE(EXCLUDED.supply_price, listing_traffic_daily_snapshots.supply_price),
+             price_currency=COALESCE(NULLIF(EXCLUDED.price_currency, ''), listing_traffic_daily_snapshots.price_currency),
              source_record_hash=EXCLUDED.source_record_hash,
              captured_at=EXCLUDED.captured_at, import_batch_id=EXCLUDED.import_batch_id,
              updated_at=EXCLUDED.updated_at`,
@@ -521,7 +526,9 @@ function createCommerceRepository({ pool, now = () => new Date(), idGenerator = 
             value(snapshot.impressions), value(snapshot.clicks), value(snapshot.visitors),
             value(snapshot.pageViews), value(snapshot.addToCartUsers), value(snapshot.favoriteUsers),
             value(snapshot.paidOrders), value(snapshot.paidUnits), value(snapshot.allPaidBuyers),
-            value(snapshot.detailPaidBuyers), sourceHash, input.capturedAt, batchId, timestamp
+            value(snapshot.detailPaidBuyers), value(snapshot.activityPrice), value(snapshot.declaredPrice),
+            value(snapshot.supplyPrice), value(snapshot.priceCurrency), sourceHash,
+            input.capturedAt, batchId, timestamp
           ]
         );
         importedCount += 1;
@@ -591,6 +598,31 @@ function createCommerceRepository({ pool, now = () => new Date(), idGenerator = 
   async function listStores() {
     const result = await pool.query("SELECT * FROM commerce_stores ORDER BY name, id");
     return result.rows.map(mapStore);
+  }
+
+  async function listUserSpus(userId) {
+    const result = await pool.query(
+      "SELECT platform_spu FROM commerce_user_spus WHERE user_id=$1 ORDER BY created_at DESC, platform_spu",
+      [String(userId || "")]
+    );
+    return result.rows.map((row) => ({ platformSpu: row.platform_spu }));
+  }
+
+  async function saveUserSpus(userId, spus = []) {
+    const normalized = [...new Set(spus.map((spu) => String(spu || "").trim()).filter(Boolean))];
+    if (!normalized.length) return [];
+    await pool.query(
+      `INSERT INTO commerce_user_spus (user_id, platform_spu)
+       SELECT $1, UNNEST($2::text[])
+       ON CONFLICT (user_id, platform_spu) DO NOTHING`,
+      [String(userId || ""), normalized]
+    );
+    return listUserSpus(userId);
+  }
+
+  async function deleteUserSpu(userId, platformSpu) {
+    await pool.query("DELETE FROM commerce_user_spus WHERE user_id=$1 AND platform_spu=$2", [String(userId || ""), String(platformSpu || "").trim()]);
+    return { platformSpu: String(platformSpu || "").trim() };
   }
 
   async function listListings({ storeId } = {}) {
@@ -717,10 +749,16 @@ function createCommerceRepository({ pool, now = () => new Date(), idGenerator = 
         paidUnits: row.paid_units,
         allPaidBuyers: row.all_paid_buyers,
         detailPaidBuyers: row.detail_paid_buyers,
+        activityPrice: row.activity_price,
+        declaredPrice: row.declared_price,
+        supplyPrice: row.supply_price,
+        priceCurrency: row.price_currency,
         clickThroughRate: ratio(row.clicks, row.impressions),
         addToCartRate: ratio(row.add_to_cart_users, row.visitors),
         visitorConversionRate: ratio(row.all_paid_buyers, row.visitors),
         detailConversionRate: ratio(row.detail_paid_buyers, row.visitors),
+        clickOrderConversionRate: ratio(row.paid_orders, row.clicks),
+        exposureOrderConversionRate: ratio(row.paid_orders, row.impressions),
         capturedAt: iso(row.captured_at),
         importBatchId: row.import_batch_id
       })),
@@ -849,8 +887,11 @@ function createCommerceRepository({ pool, now = () => new Date(), idGenerator = 
     importTrafficBatchForRefresh,
     failTrafficRefreshRequest,
     listListings,
+    listUserSpus,
     listProductPerformance,
     listStores,
+    saveUserSpus,
+    deleteUserSpu,
     listSyncRuns,
     latestTrafficRefreshRequest,
     mapListing,

@@ -9,6 +9,7 @@ const {
   normalizeSpuInput,
   productPerformanceCellValues,
   productPerformancePath,
+  selectLatestProductPrices,
   shortProductTitle,
   trafficRefreshRequestOptions
 } = require("../../commerceDashboard");
@@ -17,7 +18,11 @@ const trendRows = buildTrafficTrendRows([
   { sourceDate: "2026-08-20", siteCode: "US", impressions: 10, clicks: 1, visitors: 5, addToCartUsers: 1, allPaidBuyers: 1 },
   { sourceDate: "2026-08-27", siteCode: "US", impressions: 100, clicks: 8, visitors: 40, addToCartUsers: 4, allPaidBuyers: 2 },
   { sourceDate: "2026-08-27", siteCode: "CA", impressions: 999, clicks: 999, visitors: 999, addToCartUsers: 999, allPaidBuyers: 999 },
-  { sourceDate: "2026-09-01", siteCode: "US", impressions: 200, clicks: 20, visitors: 50, addToCartUsers: 10, allPaidBuyers: 5 }
+  {
+    sourceDate: "2026-09-01", siteCode: "US", impressions: 200, clicks: 20,
+    visitors: 50, addToCartUsers: 10, paidOrders: 5, paidUnits: 7,
+    allPaidBuyers: 5, detailPaidBuyers: 4
+  }
 ], { siteCode: "US", days: 7, endDate: "2026-09-01" });
 assert.deepEqual(trendRows.map((row) => row.sourceDate), ["2026-08-27", "2026-09-01"],
   "seven-day trends must exclude older and other-site data");
@@ -27,8 +32,27 @@ assert.deepEqual(trendRows[1], {
   clickThroughRate: 0.1,
   visitors: 50,
   addToCartRate: 0.2,
-  visitorConversionRate: 0.1
+  visitorConversionRate: 0.1,
+  paidUnits: 7,
+  clickOrderConversionRate: 0.25,
+  exposureOrderConversionRate: 0.025,
+  detailConversionRate: 0.08
 });
+
+assert.deepEqual(selectLatestProductPrices([
+  { sourceDate: "2026-08-31", siteCode: "US", activityPrice: "19.99", declaredPrice: "22.50", supplyPrice: null, priceCurrency: "USD" },
+  { sourceDate: "2026-09-01", siteCode: "CA", activityPrice: "99.99", declaredPrice: "99.99", supplyPrice: "99.99", priceCurrency: "CAD" },
+  { sourceDate: "2026-09-01", siteCode: "US", activityPrice: "18.99", declaredPrice: null, supplyPrice: null, priceCurrency: "USD" }
+], "US", [
+  { price: "12.30", currency: "USD", effectiveFrom: "2026-08-01" },
+  { price: "11.80", currency: "USD", effectiveFrom: "2026-09-01" }
+]), {
+  activityPrice: "18.99",
+  declaredPrice: "22.50",
+  supplyPrice: "11.80",
+  priceCurrency: "USD",
+  supplyPriceCurrency: "USD"
+}, "title prices must use the selected site and latest non-null value for each price type");
 
 assert.equal(shortProductTitle("一二三四五六七八九十十一"), "一二三四五六七八九十…",
   "long product names must be recognizable without dominating the main table");
@@ -119,10 +143,13 @@ for (const id of [
 for (const id of ["commerceSpuInput", "commerceProductTableBody"]) {
   assert.equal(html.includes(`id="${id}"`), true, `${id} must be visible in the dashboard`);
 }
-for (const id of ["commerceTrendDetail", "commerceTrendMetric", "commerceTrendChart"]) {
+for (const id of ["commerceTrendDetail", "commerceTrendMetric", "commerceTrendChart", "commerceTrendPrices"]) {
   assert.equal(html.includes(`id="${id}"`), true, `${id} must support the selected product trend`);
 }
-for (const metric of ["impressions", "clickThroughRate", "visitors", "addToCartRate", "visitorConversionRate"]) {
+for (const metric of [
+  "impressions", "clickThroughRate", "visitors", "addToCartRate", "visitorConversionRate",
+  "paidUnits", "clickOrderConversionRate", "exposureOrderConversionRate", "detailConversionRate"
+]) {
   assert.equal(html.includes(`data-commerce-trend-metric="${metric}"`), true,
     `${metric} must be selectable in the trend chart`);
 }

@@ -1,4 +1,4 @@
-const { extractTrafficRows } = require("./lingxingResponse");
+const { extractPriceFields, extractTrafficRows } = require("./lingxingResponse");
 
 const MINIMUM_DETAIL_INTERVAL_MS = 4000;
 
@@ -12,6 +12,7 @@ function extractDetailTargets(payload, listRequest = {}) {
     : [];
   const targets = new Map();
   for (const record of records.slice(0, 20)) {
+    const prices = extractPriceFields(record);
     const target = {
       providerStoreId: text(record?.sid),
       providerStoreName: text(record?.store_name),
@@ -19,6 +20,8 @@ function extractDetailTargets(payload, listRequest = {}) {
       platformSpu: text(record?.spu_id),
       productTitle: text(record?.platform_product_name),
       currencyCode: text(record?.currency_code),
+      ...prices,
+      priceCurrency: prices.priceCurrency || text(record?.currency_code),
       startDate: text(listRequest.start_date),
       endDate: text(listRequest.end_date),
       summaryField: Number(listRequest.summary_field) || 1
@@ -50,14 +53,21 @@ function normalizeDetailResponse(payload, target) {
     error.code = "LINGXING_DETAIL_REQUEST_FAILED";
     throw error;
   }
-  return extractTrafficRows(payload.data.data.map((record) => ({
-    ...record,
-    providerStoreId: target.providerStoreId,
-    providerStoreName: target.providerStoreName,
-    siteCode: target.siteCode,
-    platformSpu: target.platformSpu,
-    productTitle: target.productTitle
-  })));
+  return extractTrafficRows(payload.data.data.map((record) => {
+    const prices = extractPriceFields(record);
+    return {
+      ...record,
+      providerStoreId: target.providerStoreId,
+      providerStoreName: target.providerStoreName,
+      siteCode: target.siteCode,
+      platformSpu: target.platformSpu,
+      productTitle: target.productTitle,
+      activityPrice: prices.activityPrice ?? target.activityPrice,
+      declaredPrice: prices.declaredPrice ?? target.declaredPrice,
+      supplyPrice: prices.supplyPrice ?? target.supplyPrice,
+      priceCurrency: prices.priceCurrency || target.priceCurrency
+    };
+  }));
 }
 
 function delay(milliseconds) {

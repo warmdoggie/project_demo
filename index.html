@@ -1262,11 +1262,11 @@
         </section>
         <section class="commerce-product-table" aria-label="商品经营数据表">
           <header><div><p>PRODUCT PERFORMANCE</p><h3>商品经营数据</h3></div><span id="commerceProductTableSummary">加载商品数据…</span></header>
-          <div class="commerce-table-scroll"><table><thead><tr><th>平台 SPU</th><th>商品</th><th>店铺 / 区域</th><th>曝光量</th><th>点击率</th><th>访客数</th><th>加购率</th><th>支付转化率</th><th>最后刷新</th></tr></thead><tbody id="commerceProductTableBody"></tbody></table></div>
+          <div class="commerce-table-scroll"><table><thead><tr><th>平台 SPU</th><th>商品</th><th>店铺 / 区域</th><th>曝光量</th><th>点击率</th><th>访客数</th><th>加购率</th><th>支付转化率</th><th>最后刷新</th><th>操作</th></tr></thead><tbody id="commerceProductTableBody"></tbody></table></div>
         </section>
         <div class="commerce-grid">
           <section class="commerce-card commerce-trend-card" id="commerceTrendDetail" hidden>
-            <header><div><p>PRODUCT TREND</p><h3 id="commerceTrendTitle">商品趋势</h3></div><span id="commerceTrendMetric">曝光量 · 近 30 天</span></header>
+            <header><div><p>PRODUCT TREND</p><h3 id="commerceTrendTitle">商品趋势</h3><div class="commerce-trend-prices" id="commerceTrendPrices"></div></div><span id="commerceTrendMetric">曝光量 · 近 30 天</span></header>
             <div class="commerce-trend-toolbar" aria-label="趋势图设置">
               <div class="commerce-trend-metrics" role="group" aria-label="趋势指标">
                 <button type="button" class="is-active" data-commerce-trend-metric="impressions">曝光量</button>
@@ -1274,6 +1274,10 @@
                 <button type="button" data-commerce-trend-metric="visitors">访客数</button>
                 <button type="button" data-commerce-trend-metric="addToCartRate">加购率</button>
                 <button type="button" data-commerce-trend-metric="visitorConversionRate">支付转化率</button>
+                <button type="button" data-commerce-trend-metric="paidUnits">销量</button>
+                <button type="button" data-commerce-trend-metric="clickOrderConversionRate">点击订单转化率</button>
+                <button type="button" data-commerce-trend-metric="exposureOrderConversionRate">曝光订单转化率</button>
+                <button type="button" data-commerce-trend-metric="detailConversionRate">商详支付转化率</button>
               </div>
               <div class="commerce-trend-ranges" role="group" aria-label="趋势周期">
                 <button type="button" data-commerce-trend-days="7">近 7 天</button>
