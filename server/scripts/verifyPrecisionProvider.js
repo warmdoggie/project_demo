@@ -7,6 +7,12 @@ async function main() {
   delete process.env.AI_PROVIDER;
   process.env.STORAGE_DRIVER = "sqlite";
   process.env.STORAGE_DIR = await fs.mkdtemp(path.join(os.tmpdir(), "frame-precision-provider-"));
+  const uploadsDir = path.join(process.env.STORAGE_DIR, "uploads");
+  await fs.mkdir(uploadsDir, { recursive: true });
+  await Promise.all([
+    "model-apple.png",
+    "target-apple.png"
+  ].map((fileName) => fs.writeFile(path.join(uploadsDir, fileName), "fixture")));
   const {
     assertPrecisionCapabilities,
     getPrecisionCapabilities

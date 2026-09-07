@@ -9,6 +9,7 @@ const projectRoot = path.join(__dirname, "..", "..");
 const html = fs.readFileSync(path.join(projectRoot, "index.html"), "utf8");
 const css = fs.readFileSync(path.join(projectRoot, "styles.css"), "utf8");
 const appJs = fs.readFileSync(path.join(projectRoot, "app.js"), "utf8");
+const singleConversationWorkspace = fs.readFileSync(path.join(projectRoot, "singleConversationWorkspace.js"), "utf8");
 const serverIndex = fs.readFileSync(path.join(projectRoot, "server", "index.js"), "utf8");
 const v2Layer = css.slice(css.indexOf("UI V2 HIGH-SPECIFICITY SURFACE LAYER"));
 
@@ -44,12 +45,48 @@ for (const directory of ["ui-original-legacy", "ui-redesign-industrial", "ui-red
 }
 expect(!serverIndex.includes('app.use("/ui-v2"'), "The obsolete UI V2 mirror route should be removed");
 expect(!serverIndex.includes('app.use("/ui-legacy"'), "The obsolete legacy UI route should be removed");
-expect(html.includes('<div class="app-shell sidebar-collapsed">'), "Sidebar should be collapsed in the initial HTML");
-expect(!html.includes('id="sidebarToggle"'), "Sidebar should not render a manual expand toggle");
-expect(!appJs.includes("sidebarToggle"), "Sidebar should not bind a removed expand toggle");
-expect(!css.includes("sidebar-toggle"), "Sidebar should not retain expand-toggle styles");
+expect(html.includes('<div class="app-shell dock-layout">'), "The application should use a dock layout");
+expect(html.includes('<div class="app-dock" aria-label="应用 Dock">'), "The application should expose a semantic bottom dock");
+expect(!html.includes('<aside class="sidebar">'), "The persistent sidebar should be removed");
+const dockSection = html.slice(
+  html.indexOf('<div class="app-dock"'),
+  html.indexOf('<aside class="context-task-sidebar"')
+);
+expect(!dockSection.includes('class="brand"'), "The dock should not retain the FRAME brand tile");
+expect(dockSection.includes('data-view="request" aria-label="主页"'), "The dock should expose a home button");
+expect(dockSection.indexOf('data-view="request"') < dockSection.indexOf('data-view="promptOptimization"'), "Home should be the leftmost dock destination");
+expect(!dockSection.includes('id="generationTaskSidebar"'), "The dock should not own generation task state");
+expect(!dockSection.includes('generation-task-group-panel'), "The dock should not render task popovers");
+expect(html.includes('<section class="view active" id="requestView">'), "The hero-only home page should be the initial view");
+expect(!html.includes('<section class="view temu-prompt-view active" id="promptOptimizationView">'), "Suite planning should wait for dock navigation");
+expect(/body\[data-view="request"\]\s+#requestView\s*>\s*:not\(\.studio-hero\)\s*\{[^}]*display:\s*none\s*!important;/.test(css), "Home should keep only the hero and hide legacy modules");
+const homeHero = html.slice(
+  html.indexOf('<section class="studio-hero">'),
+  html.indexOf('</section>', html.indexOf('<section class="studio-hero">')) + 10
+);
+expect(/class="home-hero-mark"[\s\S]*?<svg[\s\S]*?<path/.test(homeHero), "The centered home hero should include a drawn sparkle mark");
+expect(/body\[data-view="request"\]\s+#requestView\s*\{[^}]*min-height:\s*calc\(100vh\s*-\s*48px\);[^}]*display:\s*grid;[^}]*place-items:\s*center;/.test(css), "The home hero should occupy and center within the available viewport");
+expect(/body\[data-view="request"\]\s+\.studio-hero\s*\{[^}]*display:\s*flex;[^}]*justify-content:\s*center;[^}]*border:\s*0;/.test(css), "The home lockup should form one centered horizontal composition");
+expect(/\.home-hero-mark\s*\{[^}]*flex:\s*0\s+0\s+auto;[^}]*width:\s*clamp\(84px,\s*9vw,\s*132px\);/.test(css), "The sparkle mark should remain proportionate beside the title");
+expect(/\.home-hero-mark\s*\{[^}]*color:\s*#ef6a32;/.test(css), "The home sparkle should use the orange creation accent");
+expect(/\.home-hero-mark\s+path\s*\{[^}]*fill:\s*currentColor;[^}]*stroke:\s*none;/.test(css), "The home sparkle should render as a solid shape");
+expect(/body\[data-view="request"\]\s+\.hero-copy\s+h2\s+em\s*\{[^}]*color:\s*#ef6a32;/.test(css), "The second home headline line should share the orange accent");
+expect(homeHero.includes('class="home-hero-hint"') && homeHero.includes("移动到屏幕底部"), "The home hero should explain how to reveal the hidden dock");
+expect(/class="suite-stack-icon"[^>]*>[\s\S]*?<rect[^>]*>[\s\S]*?<rect[^>]*>[\s\S]*?<rect/.test(dockSection), "The suite dock icon should use three stacked cards");
+expect(!/requestedName === "suite"\s*\|\|\s*requestedName === "request"/.test(appJs), "Home navigation should no longer redirect to suite planning");
+expect(/showView\(requestedView && views\[requestedView\] \? requestedView : "request"\)/.test(appJs), "The hero-only home should open by default");
+const contextualTaskSidebar = html.slice(
+  html.indexOf('<aside class="context-task-sidebar"'),
+  html.indexOf('<main class="main">')
+);
+expect(contextualTaskSidebar.includes('id="generationTaskSidebar"'), "Generation tasks should live in a contextual sidebar");
+expect(contextualTaskSidebar.includes('class="context-task-peek"') && contextualTaskSidebar.includes('<span>›</span>'), "Collapsed task sidebar should expose a centered chevron cue");
+for (const workflow of ["suite", "single", "sku_image"]) {
+  expect(contextualTaskSidebar.includes(`data-generation-task-group="${workflow}"`), `The contextual sidebar should retain ${workflow} tasks`);
+}
+expect(/generationWorkspaceTaskList\?\.setActiveWorkflow\?\.\(activeWorkflow\)/.test(appJs), "View navigation should isolate the active workflow task list");
 const navigationLabels = [
-  "选择制作方式",
+  "主页",
   "AI 套图策划",
   "AI 单张制作",
   "AI SKU 图",
@@ -63,28 +100,122 @@ const navigationSection = html.slice(
   html.indexOf('<nav class="nav-list"'),
   html.indexOf("</nav>", html.indexOf('<nav class="nav-list"')) + 6
 );
+expect(/<button class="nav-item" data-view="single" hidden\s/.test(navigationSection), "The legacy AI single-image dock entry should remain in code but stay hidden");
+expect(/<button class="nav-item" data-view="precision" hidden\s/.test(navigationSection), "The precision dock entry should remain in code but stay hidden");
+expect(/<button class="nav-item" data-view="workspace" hidden\s/.test(navigationSection), "The artist workspace dock entry should remain in code but stay hidden");
+expect(html.includes('id="singleView"') && html.includes('id="precisionView"'), "Hidden dock entries must keep their underlying workspace implementations");
+expect(html.includes('id="workspaceView"'), "Hiding the artist workspace entry must keep its underlying page implementation");
 const navigationItemCount = (navigationSection.match(/<button class="nav-item(?:\s|\")/g) || []).length;
-expect(navigationItemCount > 0, "Sidebar should expose semantic navigation items");
-expect((navigationSection.match(/class="nav-icon"/g) || []).length === navigationItemCount, "Every sidebar item should render one semantic navigation icon");
-expect((navigationSection.match(/class="nav-label"/g) || []).length === navigationItemCount, "Every sidebar item should render one navigation label");
-expect((navigationSection.match(/<svg[^>]+aria-hidden="true"/g) || []).length === navigationItemCount, "Every sidebar SVG icon should be decorative to assistive technology");
-expect(!/<span>[＋✦◇⌖▦▣◷✓]<\/span>/.test(navigationSection), "Sidebar should not use ambiguous character glyphs as navigation icons");
+expect(navigationItemCount > 0, "The dock should expose semantic navigation items");
+expect((navigationSection.match(/class="nav-icon"/g) || []).length === navigationItemCount, "Every dock item should render one semantic navigation icon");
+expect((navigationSection.match(/class="nav-label"/g) || []).length === navigationItemCount, "Every dock item should render an accessible tooltip label");
+expect((navigationSection.match(/<svg[^>]+aria-hidden="true"/g) || []).length === navigationItemCount - 1, "Dock entries should use SVG icons except for the SKU letter mark");
+expect(/data-view="skuImage"[\s\S]*?<span class="nav-icon" aria-hidden="true"><span class="sku-letter-icon">S<\/span><\/span>/.test(navigationSection), "The SKU image dock entry should use an S letter icon");
+expect(!/<span>[＋✦◇⌖▦▣◷✓]<\/span>/.test(navigationSection), "The dock should not use ambiguous character glyphs as navigation icons");
 for (const label of navigationLabels) {
-  expect(navigationSection.includes(`<span class="nav-label">${label}</span>`), `Sidebar should expose the ${label} label`);
+  expect(navigationSection.includes(`<span class="nav-label">${label}</span>`), `The dock should expose the ${label} label`);
 }
-expect(!navigationSection.includes("严格标注模式"), "Sidebar should remove the strict annotation entry");
-expect(!html.includes('data-method="singleConversation"'), "The method picker should hide conversational single-image creation");
+expect(!navigationSection.includes("严格标注模式"), "The dock should remove the strict annotation entry");
+expect(html.includes('data-method="singleConversation"'), "The method picker should expose conversational single-image creation");
 expect(html.includes('id="singleConversationView"'), "Conversational single-image implementation should remain available for later tuning");
+const singleConversationView = html.slice(
+  html.indexOf('id="singleConversationView"'),
+  html.indexOf('id="precisionView"')
+);
+expect(!singleConversationView.includes('id="singleConversationImageType"'), "Conversational creation should rely on the user's prompt instead of an image-type selector");
+expect(singleConversationView.includes('id="singleConversationFiles"'), "Conversational creation should expose one ordered P-image input");
+expect(!singleConversationView.includes('id="singleConversationProductFiles"') && !singleConversationView.includes('id="singleConversationReferenceFiles"'), "Conversational creation should not split product and reference uploads");
+expect(singleConversationView.includes('class="single-conversation-add-button"'), "Conversational creation should expose a direct add-image button");
+expect(singleConversationView.includes('id="singleConversationModel"') && singleConversationView.includes('id="singleConversationRatio"'), "Conversational creation should expose model and image-ratio selectors");
+expect(singleConversationView.includes('value="gpt-image-2"') && singleConversationView.includes('value="gemini-3-pro-image-preview-official"'), "Conversational creation should offer GPT and Nano image models");
+expect(!singleConversationView.includes('data-product-card-workflow="singleConversation"'), "Conversational creation should not expose product-card selection");
+expect(!singleConversationView.includes('singleConversationProduct') && !singleConversationView.includes('singleConversationAttachmentPanel'), "Conversational creation should not show a product-information popover");
+expect(
+  /filesInput\.disabled\s*=\s*state\.phase\s*===\s*"generating"/.test(singleConversationWorkspace),
+  "Conversational reference uploads should remain available after a task exists"
+);
+const singleConversationMainRule = css.match(/\.single-conversation-main\s*\{([^}]*)\}/)?.[1] || "";
+expect(
+  /grid-template-rows:\s*minmax\(0,\s*1fr\)\s+auto/.test(singleConversationMainRule) &&
+    /min-height:\s*0/.test(singleConversationMainRule),
+  "Conversational single-image thread should shrink and scroll above an auto-sized composer"
+);
+const singleConversationBodyRule = css.match(/body\[data-view="singleConversation"\]\s*\{([^}]*)\}/)?.[1] || "";
+expect(/overflow:\s*hidden/.test(singleConversationBodyRule),
+  "Conversational single-image page should not scroll the composer out of view");
+const singleConversationViewRule = css.match(/\.single-conversation-view\.active\s*\{([^}]*)\}/)?.[1] || "";
+expect(
+  /display:\s*grid/.test(singleConversationViewRule) &&
+    /grid-template-rows:\s*auto\s+minmax\(0,\s*1fr\)/.test(singleConversationViewRule),
+  "Conversational single-image view should reserve the remaining viewport for its shell"
+);
+const singleConversationShellRule = css.match(/\.single-conversation-shell\s*\{([^}]*)\}/)?.[1] || "";
+expect(
+  /grid-template-columns:\s*minmax\(0,\s*1fr\)/.test(singleConversationShellRule) &&
+    /min-height:\s*0/.test(singleConversationShellRule),
+  "Conversational single-image content should use the full width and fit its viewport row"
+);
+const singleConversationThreadRule = css.match(/\.single-conversation-thread\s*\{([^}]*)\}/)?.[1] || "";
+expect(/overflow-y:\s*auto/.test(singleConversationThreadRule) && /min-height:\s*0/.test(singleConversationThreadRule),
+  "Conversational messages should own the vertical scrollbar");
+const singleConversationAttachmentToolsRule = css.match(/\.single-conversation-attachment-tools\s*\{([^}]*)\}/)?.[1] || "";
+expect(
+  /display:\s*flex;/.test(singleConversationAttachmentToolsRule) && /align-items:\s*center;/.test(singleConversationAttachmentToolsRule),
+  "Conversational single-image attachment controls should stay aligned in one toolbar"
+);
+const singleConversationContextListRule = css.match(/\.single-conversation-context-list\s*\{([^}]*)\}/)?.[1] || "";
+expect(
+  /justify-content:\s*flex-start;/.test(singleConversationContextListRule),
+  "Conversational P images should stay grouped at the left edge"
+);
+const singleConversationAddButtonRule = css.match(/\.single-conversation-add-button\s*\{([^}]*)\}/)?.[1] || "";
+expect(/display:\s*grid;/.test(singleConversationAddButtonRule) && /cursor:\s*pointer;/.test(singleConversationAddButtonRule),
+  "The direct image input should render as the composer add button");
+expect(
+  /if\s*\(name === "singleConversation"\)\s*document\.querySelector\("\.main"\)\.scrollTop\s*=\s*0;/.test(appJs),
+  "Conversational single-image navigation should clear stale main-container scrolling"
+);
+const singleConversationMountStart = appJs.indexOf('if (name === "singleConversation" && !singleConversationWorkspace)');
+const singleConversationMountSection = appJs.slice(
+  singleConversationMountStart,
+  appJs.indexOf('if (name === "visualResearch"', singleConversationMountStart)
+);
+expect(
+  /pollJob:\s*\(\{\s*jobId,\s*onUpdate\s*\}\)\s*=>\s*GenerationLifecycle\.pollJob\(\{[\s\S]*?jobId,[\s\S]*?onUpdate[\s\S]*?fetchJob:\s*loadBackendGeneration/.test(singleConversationMountSection),
+  "Conversational single-image polling should forward progress updates to the generation lifecycle"
+);
+expect(
+  /openImage:\s*showImageLightbox/.test(singleConversationMountSection),
+  "Conversational single-image results should open the shared image lightbox"
+);
 expect(html.includes('id="visualAnnotationView"'), "Strict annotation implementation should remain available without a navigation entry");
-expect(/@media\s*\(max-width:\s*1050px\)\s*\{\s*\.app-shell\.sidebar-collapsed\s*\{/.test(css), "Responsive sidebar styles should preserve the collapsed base state");
-expect(/@media\s*\(min-width:\s*761px\)\s*and\s*\(hover:\s*hover\)[\s\S]*?\.app-shell\.sidebar-collapsed:has\(\.sidebar:hover\)/.test(css), "Collapsed sidebar should preview-expand on hover-capable desktop devices");
-expect(/\.app-shell\.sidebar-collapsed:has\(\.sidebar :focus-visible\)/.test(css), "Collapsed sidebar should preview-expand for keyboard focus");
-expect(/\.app-shell[^{]*\{[^}]*transition:\s*grid-template-columns\s+\.2s/.test(css), "Sidebar grid width should transition smoothly");
-expect(/\.nav-icon\s+svg\s*\{[^}]*stroke:\s*currentColor;[^}]*stroke-linecap:\s*round;[^}]*stroke-linejoin:\s*round;/.test(css), "Sidebar SVG icons should share the semantic line-icon style");
-expect(/@media\s*\(prefers-reduced-motion:\s*reduce\)[\s\S]*?\.app-shell[\s\S]*?transition:\s*none/.test(css), "Sidebar transitions should respect reduced-motion preferences");
-expect(/@media\s*\(max-width:\s*760px\)[\s\S]*?\.app-shell\s+\.nav-label\s*\{\s*display:\s*none;/.test(css), "Mobile top navigation should stay compact");
-expect(/@media\s*\(max-width:\s*760px\)[\s\S]*?\.app-shell\s+\.brand\s*\{[^}]*padding:\s*0;/.test(css), "Mobile brand spacing should keep navigation aligned");
-expect(/@media\s*\(max-width:\s*760px\)[\s\S]*?\.app-shell\.sidebar-collapsed\s+\.sidebar,\s*\.app-shell:not\(\.sidebar-collapsed\)\s+\.sidebar\s*\{[^}]*padding:\s*9px\s+10px;/.test(css), "Mobile sidebar padding should stay stable");
+const dockLayer = css.slice(css.indexOf("BOTTOM APPLICATION DOCK"));
+expect(dockLayer.includes("BOTTOM APPLICATION DOCK"), "The stylesheet should define an explicit bottom dock layer");
+expect(/\.app-dock\s*\{[\s\S]*?position:\s*fixed;[\s\S]*?bottom:\s*0;[\s\S]*?left:\s*50%;/.test(dockLayer), "The dock should float at the bottom center without consuming layout width");
+expect(/\.dock-layout\s*\{[^}]*display:\s*block;/.test(dockLayer), "The dock layout should release the sidebar grid column");
+expect(/\.dock-layout\s+\.main\s*\{[^}]*padding-bottom:\s*24px;/.test(dockLayer), "The hidden dock should release the workspace's bottom content area");
+expect(/\.app-dock\s+\.nav-list\s*\{[^}]*margin:\s*0;/.test(dockLayer), "The dock navigation should clear the legacy sidebar margin");
+expect(/\.app-dock\s+\.nav-item:hover\s*\{[^}]*transform:\s*none;/.test(dockLayer), "Dock button surfaces should remain inside the dock on hover");
+expect(/\.app-dock\s+\.nav-item:hover\s+\.nav-icon\s*\{[^}]*transform:\s*scale\(1\.12\);/.test(dockLayer), "Only the dock glyph should magnify on hover");
+expect(!/\.app-dock\s+\.nav-item:focus-visible\s+\.nav-label/.test(dockLayer), "Dock labels should not remain visible after a pointer click moves away");
+expect(/\.context-task-sidebar\s*\{[\s\S]*?position:\s*fixed;/.test(dockLayer), "Generation tasks should use a fixed contextual sidebar");
+expect(/\.context-task-sidebar\s*\{[\s\S]*?top:\s*18px;[\s\S]*?bottom:\s*18px;/.test(dockLayer), "Contextual task lists should use the newly available full page height");
+expect(/\.context-task-sidebar\s*\{[\s\S]*?width:\s*46px;[\s\S]*?transition:\s*width\s+\.22s/.test(dockLayer), "The contextual task sidebar should start as a narrow animated rail");
+expect(/\.context-task-sidebar\s*\{[\s\S]*?border-color:\s*transparent;[\s\S]*?background:\s*transparent;[\s\S]*?box-shadow:\s*none;/.test(dockLayer), "Collapsed task navigation should show no outer rail surface");
+expect(/\.context-task-peek\s*\{[\s\S]*?top:\s*50%;[\s\S]*?border-radius:\s*50%;/.test(dockLayer), "The collapsed chevron cue should stay centered in a circle");
+expect(/\.context-task-sidebar:is\(:hover,\s*:focus-within\)\s*\{[\s\S]*?width:\s*244px;[\s\S]*?background:\s*rgba\(245,\s*248,\s*253,\s*\.76\);/.test(dockLayer), "Hovering or focusing the task cue should reveal the full panel surface");
+expect(/\.context-task-sidebar\s*>\s*\.generation-nav-group\s*\{[\s\S]*?opacity:\s*0;[\s\S]*?pointer-events:\s*none;/.test(dockLayer), "Collapsed task content should not remain interactive");
+expect(/\.context-task-sidebar:is\(:hover,\s*:focus-within\)\s*>\s*\.generation-nav-group\s*\{[^}]*opacity:\s*1;[^}]*pointer-events:\s*auto;/.test(dockLayer), "Expanded task content should become visible and interactive");
+expect(/\.context-task-sidebar\s+\.generation-task-group-panel\s*\{[^}]*grid-template-rows:\s*auto\s+minmax\(0,\s*1fr\)\s+auto;[^}]*height:\s*100%;[^}]*overflow:\s*hidden;/.test(dockLayer), "Expanded task panels should give their remaining height to the task list");
+expect(/\.context-task-sidebar\s+\.generation-nav-group\.show-all\s+\.generation-task-list\s*\{[^}]*min-height:\s*0;[^}]*max-height:\s*none;[^}]*overflow-y:\s*auto;/.test(dockLayer), "Show-all task lists should scroll through the full sidebar height instead of stopping at the legacy cap");
+expect(/:has\(\.context-task-sidebar:hover\)[\s\S]*?\.main\s*\{[^}]*margin-left:\s*270px;/.test(dockLayer), "Workspace content should make room while the task rail is expanded");
+expect(/@media\s*\(min-width:\s*761px\)\s*and\s*\(hover:\s*hover\)[\s\S]*?\.app-dock\s*\{[^}]*transform:\s*translate\(-50%,\s*calc\(100%\s*-\s*9px\)\);/.test(dockLayer), "Desktop dock should collapse into a nine-pixel bottom reveal area");
+expect(/\.app-dock::before\s*\{[^}]*width:\s*160px;[^}]*height:\s*5px;[^}]*border-radius:\s*999px;/.test(dockLayer), "Collapsed dock should expose a larger centered rounded line");
+expect(/\.app-dock::after\s*\{[^}]*top:\s*100%;[^}]*height:\s*16px;/.test(dockLayer), "Expanded dock should bridge the pointer gap to the bottom edge");
+expect(/\.app-dock:hover\s*\{[^}]*transform:\s*translate\(-50%,\s*-12px\);/.test(dockLayer), "Hovering the bottom reveal line should lift the full dock");
+expect(!/\.app-dock(?::is\([^)]*focus|:has\([^)]*focus)/.test(dockLayer), "A clicked or focused control should not pin the dock open after the pointer leaves");
+expect(/@media\s*\(max-width:\s*760px\)[\s\S]*?\.app-dock\s*\{[\s\S]*?bottom:\s*10px;/.test(dockLayer), "The dock should retain safe compact spacing on mobile");
+expect(/@media\s*\(prefers-reduced-motion:\s*reduce\)[\s\S]*?\.app-dock\s+\.nav-item\s*\{[^}]*transition:\s*none;/.test(dockLayer), "Dock motion should respect reduced-motion preferences");
 const authControlsSection = appJs.slice(
   appJs.indexOf("function initAuthControls()"),
   appJs.indexOf("function workflowAssets")
@@ -111,4 +242,4 @@ expect(
   "Single-image workspace should stack into one column at 900 pixels"
 );
 
-console.log(JSON.stringify({ ok: true, cases: 63 }, null, 2));
+console.log(JSON.stringify({ ok: true, cases: 72 }, null, 2));

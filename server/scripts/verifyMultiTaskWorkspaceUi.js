@@ -751,6 +751,7 @@ async function verifySidebarHandlesRejectedWorkflowCreation() {
 const html = fs.readFileSync(path.join(projectRoot, "index.html"), "utf8");
 const styles = fs.readFileSync(path.join(projectRoot, "styles.css"), "utf8");
 const app = fs.readFileSync(path.join(projectRoot, "app.js"), "utf8");
+const workspaceTaskListSource = fs.readFileSync(path.join(projectRoot, "workspaceTaskList.js"), "utf8");
 function generationInitializationUsesRuntime(source) {
   const initializationStart = source.indexOf("async function initializeGenerationWorkspace(");
   const initializationEnd = source.indexOf("window.FrameGenerationWorkspace =", initializationStart);
@@ -804,6 +805,8 @@ assert.equal(
   "Target preparation must not publish the external active workspace before rendering succeeds"
 );
 assert(html.includes('id="generationTaskSidebar"'));
+assert(html.indexOf('id="generationTaskSidebar"') > html.indexOf('</div>\n\n    <aside class="context-task-sidebar"'),
+  "Task groups live outside the bottom dock");
 assert(html.includes('id="newSuiteTask"'));
 assert(html.includes('id="newSingleTask"'));
 assert(html.includes('id="newSkuImageTask"'));
@@ -812,6 +815,10 @@ for (const workflow of ["suite", "single", "sku_image", "precision"]) {
   assert(html.includes(`data-generation-task-group="${workflow}"`));
   assert(html.includes(`data-task-workflow="${workflow}"`));
 }
+assert(workspaceTaskListSource.includes("GROUPED_WORKFLOWS.forEach((item) => expanded.set(item, false))"),
+  "Opening one task group closes the previously expanded group");
+assert(workspaceTaskListSource.includes("setActiveWorkflow"),
+  "The task list exposes a current-module isolation control");
 assert(html.indexOf('data-generation-task-group="single"') < html.indexOf('data-generation-task-group="sku_image"'));
 assert(html.indexOf('data-generation-task-group="sku_image"') < html.indexOf('data-generation-task-group="precision"'));
 assert(html.includes('id="generationTaskDeleteDialog"'));

@@ -69,6 +69,43 @@ async function main() {
     }
   }
 
+  const missingInputTask = await taskService.createTask({
+    title: "Missing generation input object", workflowType: "single", imageTypes: ["main"]
+  });
+  const missingInputAssetId = "asset_missing_generation_input";
+  await updateDatabase((db) => ({
+    ...db,
+    assets: [{
+      id: missingInputAssetId,
+      taskId: missingInputTask.id,
+      type: "product_standard",
+      storageType: "local",
+      objectKey: `frame/tasks/${missingInputTask.id}/sources/${missingInputAssetId}.png`,
+      mimeType: "image/png"
+    }, ...db.assets]
+  }));
+  const generationJobsBeforeMissingInput = (await readDatabase()).generationJobs.length;
+  let missingInputError;
+  try {
+    await generationService.createGenerationJob(missingInputTask.id, {
+      requestedCount: 1,
+      imageType: "main",
+      inputAssetIds: [missingInputAssetId],
+      prompt: { userPrompt: "Do not submit a missing product image" },
+      modelConfig: { provider: "apimart", model: "gemini-3-pro-image-preview-official" }
+    });
+  } catch (error) {
+    missingInputError = error;
+  }
+  expect(missingInputError?.code === "IMAGE_ASSET_UNAVAILABLE",
+    "Generation must reject a missing local input object before creating a Job");
+  expect(missingInputError?.status === 409,
+    "A stale task asset must be reported as a user-recoverable conflict");
+  expect(missingInputError?.details?.unavailableAssetIds?.includes(missingInputAssetId),
+    "The unavailable asset error must identify the stale task asset");
+  expect((await readDatabase()).generationJobs.length === generationJobsBeforeMissingInput,
+    "A missing input object must not create a Generation Job");
+
   async function createIdentityJob(task, input) {
     const assetId = `asset_identity_${task.id}`;
     const planId = `plan_identity_${task.id}`;
@@ -2204,7 +2241,7 @@ async function main() {
   if (previousFidelityEnabled === undefined) delete process.env.FIDELITY_VERIFICATION_ENABLED;
   else process.env.FIDELITY_VERIFICATION_ENABLED = previousFidelityEnabled;
 
-  console.log(JSON.stringify({ ok: true, cases: 97 }, null, 2));
+  console.log(JSON.stringify({ ok: true, cases: 98 }, null, 2));
 }
 
 main().catch((error) => {

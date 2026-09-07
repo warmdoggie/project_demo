@@ -28,6 +28,45 @@ Search by the visible message first, then by module, workflow, status code, or s
 - Regression test: 浏览器断言在修复前明确失败并报告 `TOS provider selector is still inside the hidden generation bar`；`server/scripts/verifyPromptOptimizationUi.js` 增加相同结构断言并经历 RED/GREEN，图片模型 UI 验证器确认 TOS 选项仍由模型目录提供。
 - Verification: `npm.cmd run verify:prompt-optimization-ui`; `npm.cmd run verify:image-model-selection-ui`; `npm.cmd run encoding:check`; `git diff --check`
 - Evidence: Observed working-tree browser assertion and verifier RED/GREEN evidence on `2026-09-02`.
+## `Copy suggestion adds unsupported numbers` for `三合一` → `3-in-1`
+
+- Module: `server/agents/openaiCompatiblePromptCopyAgent.js`, `server/agents/promptContractRunner.js`, `server/services/promptOptimizationService.js`, `server/scripts/verifyPromptCopyAgent.js`
+- Trigger: Analyze a plan whose user-submitted claim contains a localized numeric expression such as `三合一` or `二合一`, and the copy agent returns an editable English candidate such as `3-in-1 Multi-Use Blush Stick` or `2-in-1 Multi-Use Product`.
+- Error signature: The `copy_suggestions` stage fails with `VALIDATION_ERROR · Copy suggestion adds unsupported numbers`; the error details report the English digits even though the source claim expresses the same numbers in Chinese.
+- Misleading wrapper: The page includes the complete copy-agent JSON response, making all suggestions look invalid even though the first numeric candidate alone aborted validation and every candidate was still awaiting user review.
+- Root cause: `validateCopySuggestions()` treated unsupported numbers and regulated/comparative words as fatal contract violations by comparing only ASCII digit and word tokens. Content risk was therefore conflated with structural response validity, despite downstream copy candidates remaining unapproved until the user edits or approves them.
+- Fix: Keep schema, cardinality, claim identity, unique ID, English-ASCII, and length validation, but stop rejecting candidate content for added numbers or regulated/comparative words. Retain the model policy against invention and the existing explicit user-approval boundary.
+- Regression test: `server/scripts/verifyPromptCopyAgent.js` proves `3-in-1`, `2-in-1`, numeric/comparative, and regulated-language candidates remain available as unapproved review results. The regulated-language assertion and the localized numeric assertion were each observed RED against the former fatal checks and GREEN after their removal.
+- Verification: `npm.cmd run verify:prompt-copy-agent`; `npm.cmd run verify:prompt-optimization`; `npm.cmd run verify:prompt-brief-claims`; `npm.cmd run verify:prompt-contract-runner`; `npm.cmd run verify:prompt-agent-provider`; `npm.cmd run verify:prompt-optimization-ui`; `npm.cmd run encoding:check`
+- Evidence: Production execution `prompt_execution_1788425545392_e6266594c8e5`, stage `prompt_stage_1788425545392_686811788ca3`, plus observed working-tree RED/GREEN evidence on `2026-09-03`.
+- Confirmed: `2026-09-03`
+- Supersedes: None
+
+## `onUpdate is not a function` after conversational single-image submission
+
+- Module: `singleConversationWorkspace.js`, `app.js`, `generationLifecycle.js`, `server/scripts/verifySingleConversationContext.js`, `server/scripts/verifyUiV2.js`
+- Trigger: Submit the first prompt in the conversational single-image workspace after adding a product image; the generation Job is accepted and polling reads its first detail.
+- Error signature: The composer status changes to `onUpdate is not a function` even though the Provider Job may continue and succeed in the background.
+- Misleading wrapper: The raw callback exception appears in the generation status area, making the failure look like a model or Provider rejection.
+- Root cause: `createFirstTurn` and `createRevision` invoked their injected `pollJob` with only `jobId`, while the `app.js` adapter also accepted only `jobId`; `GenerationLifecycle.pollJob` requires and directly invokes `onUpdate`, so the missing callback failed after paid submission rather than before it.
+- Fix: Supply the required progress callback from both conversational controller paths and forward it unchanged through the `app.js` adapter into `GenerationLifecycle.pollJob`; do not weaken the lifecycle contract with optional invocation.
+- Regression test: `server/scripts/verifySingleConversationContext.js` requires the injected poller to receive and invoke a function-valued `onUpdate`; `server/scripts/verifyUiV2.js` scopes its adapter assertion to the conversational workspace mount and requires callback forwarding. Both assertions were observed RED before the repair and GREEN afterward.
+- Verification: `node server/scripts/verifySingleConversationContext.js`; `node server/scripts/verifyUiV2.js`; `node server/scripts/verifyGenerationUi.js`; `node server/scripts/verifyAsyncGeneration.js`
+- Evidence: `2026-09-02` working-tree reproduction plus a completed real APIMart Job whose generated version and asset persisted despite the UI callback failure.
+- Confirmed: `2026-09-02`
+- Supersedes: None
+
+## Conversational V2/V3 is visibly regenerated instead of staying based on the previous image
+
+- Module: `server/services/revisionBatchService.js`, `server/providers/openaiCompatibleProvider.js`, `server/scripts/verifyRevisionBatches.js`
+- Trigger: Generate V1 in the conversational single-image workspace, then submit one or more follow-up modification prompts through `/api/revision-batches` while retaining product and layout references.
+- Error signature: The persisted lineage is correct (`V2.parentVersionId = V1`, `V3.parentVersionId = V2`) and the prior output is sent first, but the returned image substantially redesigns the scene instead of changing only the requested details.
+- Misleading wrapper: The UI states `已用上一张结果作为修改基准。` even though the Provider prompt describes every uploaded image only as a mandatory visual reference.
+- Root cause: `createRevisionBatch` identified the selected generated asset as `sourceImageId` but created a normal `generate` Job without a revision-specific system instruction. `openaiCompatibleProvider.buildPrompt` therefore ordered the source first yet gave it no sole-baseline/edit role, allowing the Provider to treat the request as a fresh multi-reference generation.
+- Fix: Persist a non-precision revision system instruction that declares Image 1 the current generated image, sole revision baseline, and only image to edit; require unchanged composition and details to remain as close as possible, and limit all other images to product-identity verification.
+- Regression test: `server/scripts/verifyRevisionBatches.js` requires every ordinary revision Job to persist the sole-baseline instruction in addition to its source role and source-first asset order. The assertion was observed RED before the repair and GREEN afterward.
+- Verification: `node server/scripts/verifyRevisionBatches.js`; `npm.cmd run verify:providers`; `npm.cmd run verify:async-generation`; `node server/scripts/verifySingleConversationContext.js`; `npm.cmd run verify:ui-v2`
+- Evidence: `2026-09-02` working-tree inspection of task `task_1788340665524_11039a3f8d34` showed a valid V1→V2→V3 lineage whose V2 and V3 Jobs both used `operationMode: generate` with `sourceImageId`, while the visible outputs substantially redesigned the image; observed working-tree RED/GREEN verifier evidence.
 - Confirmed: `2026-09-02`
 =======
 ## 精修提交显示 `You do not have permission for this action`
@@ -892,16 +931,16 @@ Search by the visible message first, then by module, workflow, status code, or s
 - Confirmed: `2026-08-19`
 - Supersedes: None
 
-## 单图生成提示参考图无效，素材库缩略图同时返回 `Private object is temporarily unavailable`
+## 单图或套图生成提示素材无效，私有对象返回 `Private object is temporarily unavailable`
 
-- Module: `server/services/referenceAssetAvailability.js`, `server/services/referenceAssetService.js`, `server/services/assetService.js`, reference-asset records and local private object storage
-- Trigger: 从素材库选择一条数据库记录仍存在、但 `server/storage/objects` 中对应本地对象已经缺失的产品图或参考图，再提交单图生成。
-- Error signature: 私有对象读取返回 `Private object is temporarily unavailable`；单图任务可能停在 `draft` 且没有任务素材或 Generation Job；旧流程后续也可能包装为参考图无效。
+- Module: `server/services/referenceAssetAvailability.js`, `server/services/referenceAssetService.js`, `server/services/assetService.js`, `server/services/generationService.js`, reference/task asset records and local private object storage
+- Trigger: 从素材库选择，或在已有任务中继续使用一条数据库记录仍存在、但 `server/storage/objects` 中对应本地对象已经缺失的产品图或参考图，再提交单图或套图生成。
+- Error signature: 私有对象读取返回 `Private object is temporarily unavailable`；单图任务可能停在 `draft` 且没有任务素材或 Generation Job；套图的多个图位可能全部显示 `Image asset is unavailable`；旧流程后续也可能包装为参考图无效。
 - Misleading wrapper: 图片记录、文件名和缩略图 URL 仍能出现在素材库，令用户以为图片内容有效；供应商侧的参考图错误隐藏了实际缺失发生在本地私有对象边界。
-- Root cause: 素材库列表和 `createAssetsFromReferenceLibrary()` 只验证数据库记录与工作区归属，没有验证 `storageType=local` 的 `objectKey` 或旧 `/uploads/...` 文件仍实际存在，导致失效记录继续被选择并向生成链路传播。
-- Fix: 在素材库读取边界过滤缺失的本地对象和旧上传文件，并在任务复用写入前再次校验；绕过前端缓存的旧选择返回 `IMAGE_ASSET_UNAVAILABLE` 和“参考图文件已失效，请重新上传后再生成”。不删除失效记录或历史任务数据。
-- Regression test: `server/scripts/verifyReferenceLibrary.js` 创建一个只有记录、没有本地对象的参考素材，证明其不再出现在列表且不能被复用；该断言在修复前失败、修复后通过。
-- Verification: `node server/scripts/verifyReferenceLibrary.js`; `node server/scripts/verifyStoredImageUpload.js`; `node server/scripts/verifyProviderContracts.js`; `node server/scripts/verifyPrivateObjectHttp.js`; `node server/scripts/verifyGenerationUi.js`; `git diff --check`
-- Evidence: Inspected PostgreSQL task/error-event records and observed working-tree RED/GREEN evidence on `2026-08-30`.
-- Confirmed: `2026-08-30`
+- Root cause: 素材库列表和 `createAssetsFromReferenceLibrary()` 曾只验证数据库记录与工作区归属；第一次修复覆盖了素材库选择与复用，但已有任务的 Generation Job 创建仍只验证素材记录属于任务，没有验证 `storageType=local` 的 `objectKey` 或旧 `/uploads/...` 文件实际存在，因此套图可把同一失效素材传播到多个 Provider 请求。
+- Fix: 在素材库读取边界过滤缺失对象、在任务复用写入前再次校验，并在统一的 `createGenerationJob()` 入口对所有输入素材做最后一次可用性预检；失效时在 Job 入库和 Provider 调用前返回 `IMAGE_ASSET_UNAVAILABLE` 和重新上传提示。不删除失效记录或历史任务数据。
+- Regression test: `server/scripts/verifyReferenceLibrary.js` 覆盖失效素材库记录；`server/scripts/verifyAsyncGeneration.js` 创建只有 task asset 记录、没有本地对象的输入素材，证明创建 Job 前拒绝且 Job 数不变；`server/scripts/verifyPromptSuiteGeneration.js` 证明共享产品图失效时不会产生部分套图 Jobs。
+- Verification: `node server/scripts/verifyAsyncGeneration.js`; `node server/scripts/verifyPromptSuiteGeneration.js`; `node server/scripts/verifyPrivateImageConsumers.js`; `node server/scripts/verifyStoredImageUpload.js`; `node server/scripts/verifyProviderContracts.js`; `npm.cmd run encoding:check`; `git diff --check`
+- Evidence: Inspected PostgreSQL task/error-event records for `error_1788416619870_1e9f815be907`; confirmed `asset_1788344315621_882ef41528a6` retained a local object key while its object and metadata were absent; observed the Generation Job regression fail before the repair and pass afterward on `2026-09-03`.
+- Confirmed: `2026-09-03`
 - Supersedes: None

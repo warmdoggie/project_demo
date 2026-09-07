@@ -241,6 +241,27 @@ async function main() {
   planned.items = planned.items.map((item) => item.id === savedSuiteItem.id ? savedSuiteItem : item);
   await confirmPlan(created.plan.id, "designer_1");
 
+  await updateDatabase((db) => ({
+    ...db,
+    assets: db.assets.map((asset) => asset.id === identityAsset.id ? {
+      ...asset,
+      storageType: "local",
+      objectKey: `frame/tasks/task_suite/sources/${asset.id}.png`
+    } : asset)
+  }));
+  const jobsBeforeMissingSuiteInput = (await readDatabase()).generationJobs.length;
+  await expectReject(
+    () => startPromptSuiteGeneration(created.plan.id, {}, "designer_1"),
+    "IMAGE_ASSET_UNAVAILABLE",
+    "A suite with a missing shared product image stops before Provider submission"
+  );
+  expect((await readDatabase()).generationJobs.length === jobsBeforeMissingSuiteInput,
+    "A missing shared product image creates no partial suite Jobs");
+  await updateDatabase((db) => ({
+    ...db,
+    assets: db.assets.map((asset) => asset.id === identityAsset.id ? identityAsset : asset)
+  }));
+
   await expectReject(
     () => startPromptSuiteGeneration(created.plan.id, {
       modelConfig: { provider: "apimart", model: "gemini-3-pro-image-preview-official" }

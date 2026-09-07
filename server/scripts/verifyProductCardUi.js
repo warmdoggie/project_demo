@@ -146,8 +146,10 @@ for (const required of [
 ]) assert.ok(html.includes(required), `Missing chooser contract ${required}`);
 const promptOptimizationView = html.slice(html.indexOf('id="promptOptimizationView"'), html.indexOf('id="legacySuiteWorkspace"'));
 const singleView = html.slice(html.indexOf('id="singleView"'), html.indexOf('id="precisionView"'));
+const singleConversationView = html.slice(html.indexOf('id="singleConversationView"'), html.indexOf('id="precisionView"'));
 assert.ok(promptOptimizationView.includes('data-product-card-workflow="promptOptimization"'), "The suite chooser entry belongs to the TEMU facts workflow");
 assert.ok(singleView.includes('data-product-card-workflow="single"'), "The single chooser entry belongs to the single-image facts workflow");
+assert.ok(!singleConversationView.includes('data-product-card-workflow="singleConversation"'), "The conversational workspace should use direct image uploads without a product-card chooser");
 for (const required of [
   "openProductCardChooser", "applyProductCardFill", "productCardAssetsForWorkflow",
   "productCardSource"

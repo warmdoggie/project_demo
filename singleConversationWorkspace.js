@@ -11,7 +11,8 @@
     request,
     pollJob,
     randomUUID = () => crypto.randomUUID(),
-    createFormData = () => new FormData()
+    createFormData = () => new FormData(),
+    initialState = null
   }) {
     if (typeof request !== "function" || typeof pollJob !== "function") {
       throw new TypeError("Conversation workspace requires request and pollJob");
@@ -27,6 +28,15 @@
       phase: "idle",
       error: ""
     };
+    if (initialState && typeof initialState === "object") {
+      state = {
+        ...state,
+        ...initialState,
+        fixedFiles: Array.isArray(initialState.fixedFiles) ? initialState.fixedFiles.map((entry) => ({ ...entry })) : [],
+        fixedAssets: Array.isArray(initialState.fixedAssets) ? initialState.fixedAssets.map((asset) => ({ ...asset })) : [],
+        turns: Array.isArray(initialState.turns) ? initialState.turns.map((turn) => ({ ...turn })) : []
+      };
+    }
 
     const snapshot = () => ({
       ...state,
@@ -35,22 +45,11 @@
       turns: state.turns.map((turn) => ({ ...turn }))
     });
 
-    function promptWithFixedFacts(prompt, productFacts = {}) {
-      const facts = [
-        productFacts.brand && `品牌 ${String(productFacts.brand).trim()}`,
-        productFacts.sku && `SKU ${String(productFacts.sku).trim()}`,
-        productFacts.packageText && `包装文字 ${String(productFacts.packageText).trim()}`,
-        productFacts.sellingPoint && `卖点 ${String(productFacts.sellingPoint).trim()}`
-      ].filter(Boolean);
-      return facts.length ? `固定商品信息：${facts.join("；")}\n本轮要求：${prompt}` : prompt;
-    }
-
-    function addFiles(files, type) {
-      const normalizedType = type === "product_white_bg" ? type : "reference_layout";
+    function addFiles(files) {
       state.fixedFiles.push(...Array.from(files || []).map((file) => ({
         id: randomUUID(),
         file,
-        type: normalizedType,
+        type: "reference_layout",
         name: file.name || "image"
       })));
       return snapshot();
@@ -62,9 +61,10 @@
       return snapshot();
     }
 
-    async function uploadFixedFiles(taskId) {
+    async function uploadFixedFiles(taskId, entries = state.fixedFiles) {
       const assets = [];
-      for (const entry of state.fixedFiles) {
+      for (const entry of entries) {
+        if (!entry.file) continue;
         const body = createFormData();
         body.append("files", entry.file);
         body.append("type", entry.type);
@@ -74,21 +74,20 @@
       return assets;
     }
 
-    async function createFirstTurn({ productName, productFacts, prompt, imageType = "main", modelConfig = {} }) {
-      if (!state.fixedFiles.some((entry) => entry.type === "product_white_bg")) {
-        throw new Error("请先添加至少一张白底产品图");
-      }
+    async function createFirstTurn({ prompt, modelConfig = {} }) {
+      const imageType = "main";
+      const productName = "对话式单图";
       const clientSubmissionId = randomUUID();
       const created = await request("/api/tasks", {
         method: "POST",
         body: {
           clientSubmissionId,
-          title: `${productName} · 对话式单图`,
+          title: productName,
           productName,
           platform: "TEMU",
           workflowType: "single",
           imageTypes: [imageType],
-          brief: { promptText: prompt, productFacts, promptSource: "manual", promptReviewed: true },
+          brief: { promptText: prompt, productFacts: {}, promptSource: "manual", promptReviewed: true },
           constraints: ["product_shape", "product_color", "logo_text"]
         }
       });
@@ -98,7 +97,8 @@
         method: "POST",
         body: {
           prompt: {
-            userPrompt: promptWithFixedFacts(prompt, productFacts),
+            userPrompt: prompt,
+            systemInstruction: "Uploaded images are ordered as P1, P2, P3 and so on. Follow the user's explanation of each P image exactly.",
             negativePrompt: "",
             preservedElements: ["product_shape", "product_color", "logo_text"],
             assistScopes: ["background"]
@@ -110,37 +110,38 @@
           idempotencyKey: `${clientSubmissionId}:generation:single-conversation`
         }
       });
-      return pollJob({ jobId: generation.job.id });
+      return pollJob({ jobId: generation.job.id, onUpdate: () => {} });
     }
 
-    async function createRevision(prompt, productFacts) {
+    async function createRevision(prompt, modelConfig = {}) {
+      const uploadedIds = new Set(state.fixedAssets.map((asset) => asset.contextFileId));
+      const pendingFiles = state.fixedFiles.filter((entry) => !uploadedIds.has(entry.id));
+      if (pendingFiles.length) {
+        state.fixedAssets.push(...await uploadFixedFiles(state.task.id, pendingFiles));
+      }
       const batch = await request("/api/revision-batches", {
         method: "POST",
         body: {
           versionIds: [state.latestVersion.id],
-          instruction: promptWithFixedFacts(prompt, productFacts),
+          instruction: prompt,
           targetScopes: [],
-          referenceAssetIds: state.fixedAssets.map((asset) => asset.id)
+          referenceAssetIds: state.fixedAssets.map((asset) => asset.id),
+          modelConfig
         }
       });
-      return pollJob({ jobId: batch.jobs[0].id });
+      return pollJob({ jobId: batch.jobs[0].id, onUpdate: () => {} });
     }
 
-    async function submit({ productName, productFacts = {}, prompt, imageType, modelConfig } = {}) {
-      const normalizedProductName = String(productName || "").trim();
+    async function submit({ prompt, modelConfig } = {}) {
       const normalizedPrompt = String(prompt || "").trim();
-      if (!normalizedProductName) throw new Error("请填写产品名称");
       if (!normalizedPrompt) throw new Error("请输入本轮要求");
       state.phase = "generating";
       state.error = "";
       try {
         const detail = state.latestVersion
-          ? await createRevision(normalizedPrompt, productFacts)
+          ? await createRevision(normalizedPrompt, modelConfig)
           : await createFirstTurn({
-              productName: normalizedProductName,
-              productFacts,
               prompt: normalizedPrompt,
-              imageType,
               modelConfig
             });
         const latestVersion = ConversationContext
@@ -160,58 +161,65 @@
       }
     }
 
-    return { addFiles, getState: snapshot, removeFile, submit };
+    function restore(restoredState) {
+      state = {
+        ...state,
+        ...restoredState,
+        fixedFiles: Array.isArray(restoredState?.fixedFiles) ? restoredState.fixedFiles.map((entry) => ({ ...entry })) : [],
+        fixedAssets: Array.isArray(restoredState?.fixedAssets) ? restoredState.fixedAssets.map((asset) => ({ ...asset })) : [],
+        turns: Array.isArray(restoredState?.turns) ? restoredState.turns.map((turn) => ({ ...turn })) : []
+      };
+      return snapshot();
+    }
+
+    return { addFiles, getState: snapshot, removeFile, restore, submit };
   }
 
-  function mount({ root, request, pollJob }) {
+  function mount({ root, request, pollJob, openImage }) {
     if (!root) throw new TypeError("Conversation workspace root is required");
-    const controller = createController({ request, pollJob });
+    const storageKey = "frame.singleConversation.current";
+    const readSavedState = () => {
+      try {
+        const saved = JSON.parse(window.localStorage.getItem(storageKey) || "null");
+        return saved && typeof saved === "object" ? saved : null;
+      } catch { return null; }
+    };
+    const saveState = () => {
+      try {
+        const state = controller.getState();
+        window.localStorage.setItem(storageKey, JSON.stringify({
+          ...state,
+          fixedFiles: state.fixedFiles.map(({ file, ...entry }) => entry)
+        }));
+      } catch { /* storage is optional */ }
+    };
+    const controller = createController({ request, pollJob, initialState: readSavedState() });
     const form = root.querySelector("#singleConversationForm");
-    const productInput = root.querySelector("#singleConversationProduct");
-    const brandInput = root.querySelector("#singleConversationBrand");
-    const skuInput = root.querySelector("#singleConversationSku");
-    const packageInput = root.querySelector("#singleConversationPackageText");
-    const sellingPointInput = root.querySelector("#singleConversationSellingPoint");
     const promptInput = root.querySelector("#singleConversationPrompt");
-    const productFiles = root.querySelector("#singleConversationProductFiles");
-    const referenceFiles = root.querySelector("#singleConversationReferenceFiles");
+    const filesInput = root.querySelector("#singleConversationFiles");
+    const modelInput = root.querySelector("#singleConversationModel");
+    const ratioInput = root.querySelector("#singleConversationRatio");
+    const contextCount = root.querySelector("#singleConversationContextCount");
     const contextList = root.querySelector("#singleConversationContextList");
     const thread = root.querySelector("#singleConversationThread");
     const status = root.querySelector("#singleConversationStatus");
     const submitButton = root.querySelector("#singleConversationSubmit");
     const previewUrls = new Map();
 
-    function productFacts() {
-      return {
-        brand: brandInput.value.trim(),
-        sku: skuInput.value.trim(),
-        packageText: packageInput.value.trim(),
-        sellingPoint: sellingPointInput.value.trim()
-      };
-    }
-
     function renderContext() {
       const state = controller.getState();
-      productFiles.disabled = Boolean(state.task);
-      referenceFiles.disabled = Boolean(state.task);
-      productFiles.parentElement.classList.toggle("is-disabled", Boolean(state.task));
-      referenceFiles.parentElement.classList.toggle("is-disabled", Boolean(state.task));
+      filesInput.disabled = state.phase === "generating";
+      filesInput.parentElement.classList.toggle("is-disabled", filesInput.disabled);
+      contextCount.textContent = state.fixedFiles.length
+        ? `${state.fixedFiles.length} 张图片`
+        : "添加图片";
       contextList.innerHTML = "";
-      const factCard = document.createElement("article");
-      factCard.className = "single-conversation-context-card fact-card";
-      const factLabel = document.createElement("span");
-      factLabel.textContent = "商品卡";
-      const factTitle = document.createElement("strong");
-      factTitle.textContent = productInput.value.trim() || "待填写商品";
-      const factMeta = document.createElement("small");
-      factMeta.textContent = [brandInput.value.trim(), skuInput.value.trim()].filter(Boolean).join(" · ") || "商品信息会固定在本次对话";
-      factCard.append(factLabel, factTitle, factMeta);
-      contextList.append(factCard);
-      state.fixedFiles.forEach((entry) => {
+      state.fixedFiles.forEach((entry, index) => {
         const card = document.createElement("article");
         card.className = "single-conversation-context-card image-card";
-        let url = previewUrls.get(entry.id);
+        let url = entry.previewUrl || previewUrls.get(entry.id);
         if (!url) {
+          if (!entry.file) return;
           url = URL.createObjectURL(entry.file);
           previewUrls.set(entry.id, url);
         }
@@ -220,10 +228,8 @@
         image.alt = entry.name;
         const copy = document.createElement("span");
         const copyTitle = document.createElement("strong");
-        copyTitle.textContent = entry.type === "product_white_bg" ? "产品图" : "参考图";
-        const copyName = document.createElement("small");
-        copyName.textContent = entry.name;
-        copy.append(copyTitle, copyName);
+        copyTitle.textContent = `P${index + 1}`;
+        copy.append(copyTitle);
         const remove = document.createElement("button");
         remove.type = "button";
         remove.textContent = "×";
@@ -233,6 +239,7 @@
           URL.revokeObjectURL(previewUrls.get(entry.id));
           previewUrls.delete(entry.id);
           controller.removeFile(entry.id);
+          saveState();
           renderContext();
         });
         card.append(image, copy, remove);
@@ -245,7 +252,7 @@
       thread.innerHTML = "";
       const intro = document.createElement("article");
       intro.className = "single-conversation-message assistant";
-      intro.innerHTML = "<span>AI</span><div><strong>参考会持续保留</strong><p>第一次发送后，我会把商品卡、产品图和参考图固定为本次对话上下文。后续每次只用最新生成图继续修改。</p></div>";
+      intro.innerHTML = "<span>AI</span><div><strong>P 图会持续保留</strong><p>点击加号添加图片，并在提示词中说明 P1、P2…分别是什么以及如何使用。第一次发送后，这些图片会固定为本次对话上下文。</p></div>";
       thread.append(intro);
       state.turns.forEach((turn, index) => {
         const user = document.createElement("article");
@@ -272,6 +279,10 @@
         if (turn.asset?.url || turn.asset?.thumbnailUrl) {
           const image = document.createElement("img");
           image.src = turn.asset.url || turn.asset.thumbnailUrl;
+          image.title = "点击查看大图";
+          if (typeof openImage === "function") {
+            image.addEventListener("click", () => openImage(image.src, `V${turn.version.versionNumber || index + 1} 已生成`));
+          }
           image.alt = `第 ${index + 1} 轮生成结果`;
           body.append(image);
         }
@@ -279,17 +290,13 @@
         thread.append(user, assistant);
       });
       thread.scrollTop = thread.scrollHeight;
+      saveState();
     }
 
-    [productInput, brandInput, skuInput].forEach((input) => input.addEventListener("input", renderContext));
-    productFiles.addEventListener("change", () => {
-      controller.addFiles(productFiles.files, "product_white_bg");
-      productFiles.value = "";
-      renderContext();
-    });
-    referenceFiles.addEventListener("change", () => {
-      controller.addFiles(referenceFiles.files, "reference_layout");
-      referenceFiles.value = "";
+    filesInput.addEventListener("change", () => {
+      controller.addFiles(filesInput.files);
+      filesInput.value = "";
+      saveState();
       renderContext();
     });
     promptInput.addEventListener("keydown", (event) => {
@@ -302,11 +309,14 @@
       status.textContent = controller.getState().latestVersion ? "正在基于最新图片修改…" : "正在生成第一张图片…";
       try {
         await controller.submit({
-          productName: productInput.value,
-          productFacts: productFacts(),
           prompt,
-          imageType: root.querySelector("#singleConversationImageType").value
+          modelConfig: {
+            provider: "apimart",
+            model: modelInput.value,
+            size: ratioInput.value
+          }
         });
+        saveState();
         promptInput.value = "";
         status.textContent = "已完成。继续输入要求即可修改最新图片。";
         submitButton.textContent = "发送修改";
@@ -321,6 +331,37 @@
 
     renderContext();
     renderThread();
+    if (controller.getState().task?.id) {
+      void request(`/api/tasks/${encodeURIComponent(controller.getState().task.id)}`, { method: "GET" })
+        .then((detail) => {
+          const assets = detail.assets || [];
+          const sourceAssets = assets.filter((asset) => asset.type !== "generated_output");
+          const versions = (detail.versions || []).slice().sort((a, b) => Number(a.versionNumber || 0) - Number(b.versionNumber || 0));
+          const restoredFiles = sourceAssets.map((asset, index) => ({
+            id: asset.id,
+            name: asset.originalName || asset.fileName || `image-${index + 1}`,
+            type: "reference_layout",
+            previewUrl: asset.url || asset.thumbnailUrl
+          }));
+          const restoredTurns = versions.map((version, index) => {
+            const asset = assets.find((candidate) => candidate.id === version.assetId) || null;
+            return { prompt: index ? "已恢复的修改轮次" : "已恢复的首轮生成", version, asset };
+          });
+          controller.restore({
+            fixedFiles: restoredFiles,
+            fixedAssets: sourceAssets.map((asset) => ({ ...asset, contextFileId: asset.id })),
+            turns: restoredTurns,
+            latestVersion: versions.at(-1) || null,
+            latestAsset: restoredTurns.at(-1)?.asset || null
+          });
+          saveState();
+          renderContext();
+          renderThread();
+          status.textContent = "已恢复本次对话，可继续添加参考图或修改。";
+          submitButton.textContent = controller.getState().latestVersion ? "发送修改" : "生成第一张";
+        })
+        .catch(() => {});
+    }
     return controller;
   }
 

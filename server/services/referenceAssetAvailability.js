@@ -5,7 +5,7 @@ const { createObjectStorage } = require("../storage/objectStorage");
 
 const defaultObjectStorage = createObjectStorage();
 
-async function isReferenceAssetAvailable(asset, options = {}) {
+async function isImageAssetAvailable(asset, options = {}) {
   const objectKey = String(asset?.objectKey || "").trim();
   const storageType = String(asset?.storageType || "").trim().toLowerCase();
   if (objectKey && storageType === "local") {
@@ -28,4 +28,6 @@ async function isReferenceAssetAvailable(asset, options = {}) {
   }
 }
 
-module.exports = { isReferenceAssetAvailable };
+const isReferenceAssetAvailable = isImageAssetAvailable;
+
+module.exports = { isImageAssetAvailable, isReferenceAssetAvailable };

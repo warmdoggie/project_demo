@@ -9,6 +9,13 @@ async function main() {
   process.env.APIMART_IMAGE_MODEL = "wan2.7-image";
   process.env.STORAGE_DRIVER = "sqlite";
   process.env.STORAGE_DIR = await fs.mkdtemp(path.join(os.tmpdir(), "frame-precision-domain-"));
+  const uploadsDir = path.join(process.env.STORAGE_DIR, "uploads");
+  await fs.mkdir(uploadsDir, { recursive: true });
+  await Promise.all([
+    "external-v1.png",
+    "manual-v2.png",
+    "apple.png"
+  ].map((fileName) => fs.writeFile(path.join(uploadsDir, fileName), "fixture")));
 
   const taskService = require("../services/taskService");
   const assetService = require("../services/assetService");

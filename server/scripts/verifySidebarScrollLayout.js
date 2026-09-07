@@ -21,60 +21,51 @@ async function findBrowser() {
       return candidate;
     } catch { /* try the next installed browser */ }
   }
-  throw new Error("Chrome or Edge is required for sidebar layout verification");
+  throw new Error("Chrome or Edge is required for dock layout verification");
 }
 
 async function main() {
   const browser = await findBrowser();
-  const temporaryRoot = await fs.mkdtemp(path.join(os.tmpdir(), "frame-sidebar-scroll-"));
+  const temporaryRoot = await fs.mkdtemp(path.join(os.tmpdir(), "frame-dock-scroll-"));
   try {
     const fixture = path.join(temporaryRoot, "fixture.html");
     const stylesheet = pathToFileURL(path.join(projectRoot, "styles.css")).href;
     const sourceHtml = await fs.readFile(path.join(projectRoot, "index.html"), "utf8");
     const withoutScripts = sourceHtml.replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi, "");
     const withStylesheet = withoutScripts.replace('href="styles.css"', `href="${stylesheet}"`);
-    const inspection = `<style>
-      .app-shell { display: block !important; padding: 0 !important; }
-      .sidebar { width: 234px !important; }
-      .sidebar-scroll-area { scrollbar-gutter: stable; }
-    </style><pre id="sidebarScrollResult"></pre><script>
+    const inspection = `<pre id="dockScrollResult"></pre><script>
+      const dock = document.querySelector('.app-dock');
       const nav = document.querySelector('.nav-list');
-      for (let index = 0; index < 18; index += 1) {
-        const item = document.createElement('button');
-        item.className = 'nav-item';
-        item.textContent = 'Overflow item ' + (index + 1);
-        nav.append(item);
-      }
-      const sidebar = document.querySelector('.sidebar');
-      const scrollArea = document.querySelector('.sidebar-scroll-area');
       const account = document.querySelector('.user-card');
-      document.querySelector('#sidebarScrollResult').textContent = JSON.stringify({
-        scrollAreaExists: Boolean(scrollArea),
-        scrollOverflowY: scrollArea ? getComputedStyle(scrollArea).overflowY : null,
-        scrollIsScrollable: scrollArea ? scrollArea.scrollHeight > scrollArea.clientHeight : false,
-        accountVisible: account.getBoundingClientRect().bottom <= sidebar.getBoundingClientRect().bottom,
-        accountOutsideScroll: account.parentElement === sidebar,
-        accountDoesNotShrink: getComputedStyle(account).flexShrink === '0'
+      const dockRect = dock.getBoundingClientRect();
+      const accountRect = account.getBoundingClientRect();
+      document.querySelector('#dockScrollResult').textContent = JSON.stringify({
+        sidebarRemoved: !document.querySelector('.sidebar'),
+        dockFixed: getComputedStyle(dock).position === 'fixed',
+        dockInsideViewport: dockRect.left >= 0 && dockRect.right <= innerWidth && dockRect.bottom <= innerHeight,
+        navFitsOrScrollsHorizontally: nav.scrollWidth <= nav.clientWidth || getComputedStyle(nav).overflowX === 'auto',
+        accountVisible: accountRect.width > 0 && accountRect.left >= dockRect.left && accountRect.right <= dockRect.right,
+        pageDoesNotOverflowHorizontally: document.documentElement.scrollWidth <= innerWidth
       });
     </script>`;
     await fs.writeFile(fixture, withStylesheet.replace("</body>", `${inspection}</body>`), "utf8");
 
     const result = spawnSync(browser, [
       "--headless=new", "--disable-gpu", "--no-first-run", "--allow-file-access-from-files",
-      `--user-data-dir=${path.join(temporaryRoot, "profile")}`, "--window-size=800,560",
+      `--user-data-dir=${path.join(temporaryRoot, "profile")}`, "--window-size=390,844",
       "--dump-dom", pathToFileURL(fixture).href
     ], { encoding: "utf8", timeout: 30000 });
     if (result.error) throw result.error;
     if (result.status !== 0) throw new Error(result.stderr || `Browser exited with ${result.status}`);
-    const match = result.stdout.match(/<pre id="sidebarScrollResult">([^<]+)<\/pre>/);
-    if (!match) throw new Error("Computed sidebar layout result was not rendered");
+    const match = result.stdout.match(/<pre id="dockScrollResult">([^<]+)<\/pre>/);
+    if (!match) throw new Error("Computed dock layout result was not rendered");
     assert.deepEqual(JSON.parse(match[1].replaceAll("&quot;", '"')), {
-      scrollAreaExists: true,
-      scrollOverflowY: "auto",
-      scrollIsScrollable: true,
+      sidebarRemoved: true,
+      dockFixed: true,
+      dockInsideViewport: true,
+      navFitsOrScrollsHorizontally: true,
       accountVisible: true,
-      accountOutsideScroll: true,
-      accountDoesNotShrink: true
+      pageDoesNotOverflowHorizontally: true
     });
     process.stdout.write(`${JSON.stringify({ ok: true })}\n`);
   } finally {

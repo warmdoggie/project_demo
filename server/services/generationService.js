@@ -14,6 +14,7 @@ const { verifyPrecisionVersion } = require("./precisionFidelityService");
 const { createObjectStorage } = require("../storage/objectStorage");
 const { extensionForMimeType, generationVersionKey } = require("../storage/objectKeys");
 const { storedAssetUrl } = require("../storage/storedObjectUrls");
+const { isImageAssetAvailable } = require("./referenceAssetAvailability");
 const { downloadGeneratedImage } = require("../providers/openaiCompatibleProvider");
 const { assertPipelineCreationEnabled, resolvePipelineVersion } = require("./promptPipelineRegistry");
 const { DEFAULT_IMAGE_MODEL_ID, assertSelectableImageModel } = require("../config/imageModelCatalog");
@@ -645,6 +646,14 @@ async function createGenerationJob(taskId, input, actorInput) {
   }
   const invalidAssets = normalized.inputAssetIds.filter((id) => !db.assets.some((asset) => asset.id === id && asset.taskId === taskId));
   if (invalidAssets.length) throw createHttpError(400, "VALIDATION_ERROR", "inputAssetIds must belong to the task", { invalidAssetIds: invalidAssets });
+  const inputAssets = normalized.inputAssetIds.map((id) => db.assets.find((asset) => asset.id === id));
+  const availability = await Promise.all(inputAssets.map((asset) => isImageAssetAvailable(asset)));
+  const unavailableAssetIds = inputAssets.filter((asset, index) => !availability[index]).map((asset) => asset.id);
+  if (unavailableAssetIds.length) {
+    throw createHttpError(409, "IMAGE_ASSET_UNAVAILABLE", "产品图文件已失效，请重新上传后再生成", {
+      unavailableAssetIds
+    });
+  }
   if (["exact_edit", "guided_edit"].includes(normalized.operationMode)) {
     const roleIds = [normalized.assetRoles.sourceImageId, ...normalized.assetRoles.replacementReferenceIds, ...normalized.assetRoles.referenceIds];
     if (roleIds.some((id) => !normalized.inputAssetIds.includes(id))) {

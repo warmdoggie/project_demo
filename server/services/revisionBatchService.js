@@ -97,7 +97,16 @@ async function createRevisionBatch(input = {}, actorInput) {
       idempotencyKey: `revision-batch:${batchId}:version:${original.id}`,
       imageType: original.imageType || "main",
       requestedCount: 1,
-      prompt: { userPrompt: instruction, assistScopes: targetScopes },
+      prompt: {
+        userPrompt: instruction,
+        systemInstruction: isPrecision ? "" : [
+          "Revise Image 1 according to the user's instruction.",
+          "Image 1 is the current generated image and the sole revision baseline; it is the only image to edit.",
+          "Preserve its composition, framing, subject placement, background, lighting, typography, copy, and every visual detail that the user did not explicitly ask to change as closely as possible.",
+          "Do not redesign or regenerate the scene from scratch. Use all other images only to verify product identity and details; never use them to replace Image 1's layout."
+        ].join(" "),
+        assistScopes: targetScopes
+      },
       modelConfig: isPrecision ? precisionModelConfig : input.modelConfig,
       createdBy: actor.id
     }, actor);
