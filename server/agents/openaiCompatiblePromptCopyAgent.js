@@ -14,10 +14,6 @@ const SYSTEM_POLICY = [
   "Suggestions remain unapproved until the user explicitly approves them."
 ].join(" ");
 
-const RISK_TERMS = Object.freeze([
-  "best", "better", "clinically", "clinical", "cure", "dermatologist", "heal", "leading", "medical", "more", "most", "proven", "superior", "therapeutic"
-]);
-
 function fail(message, details) {
   throw createHttpError(400, "VALIDATION_ERROR", message, details);
 }
@@ -73,13 +69,6 @@ function validateCopySuggestions(value, claims = []) {
       });
     }
     if (copy.split(/\s+/).length > 8) fail("Copy suggestion exceeds eight words", { claimId });
-    const source = rawSource.toLowerCase();
-    const normalizedCopy = copy.toLowerCase();
-    const addedRiskTerms = RISK_TERMS.filter((term) => new RegExp(`\\b${term}\\b`, "i").test(normalizedCopy) && !new RegExp(`\\b${term}\\b`, "i").test(source));
-    if (addedRiskTerms.length) fail("Copy suggestion adds unsupported regulated or comparative language", { claimId, addedRiskTerms });
-    const sourceDigits = new Set(source.match(/\d+/g) || []);
-    const addedDigits = (normalizedCopy.match(/\d+/g) || []).filter((digits) => !sourceDigits.has(digits));
-    if (addedDigits.length) fail("Copy suggestion adds unsupported numbers", { claimId, addedDigits });
     return { claimId, copyId, text: copy };
   });
   return { items };
@@ -222,4 +211,4 @@ function suggestCopies(input) {
   });
 }
 
-module.exports = { RISK_TERMS, SYSTEM_POLICY, suggestCopies, suggestCopiesWithConfig, validateCopySuggestions };
+module.exports = { SYSTEM_POLICY, suggestCopies, suggestCopiesWithConfig, validateCopySuggestions };

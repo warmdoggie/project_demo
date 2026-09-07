@@ -16,6 +16,7 @@
 
 Search by the visible message first, then by module, workflow, status code, or symptom. Treat every entry as versioned evidence, not a substitute for reproducing the current failure.
 
+<<<<<<< HEAD
 ## 套图第一步只显示 GPT Image 2 / Nano Banana Pro，看不到 TOS
 
 - Module: `index.html`, `server/scripts/verifyPromptOptimizationUi.js`, `server/scripts/verifyImageModelSelectionUi.js`
@@ -28,6 +29,20 @@ Search by the visible message first, then by module, workflow, status code, or s
 - Verification: `npm.cmd run verify:prompt-optimization-ui`; `npm.cmd run verify:image-model-selection-ui`; `npm.cmd run encoding:check`; `git diff --check`
 - Evidence: Observed working-tree browser assertion and verifier RED/GREEN evidence on `2026-09-02`.
 - Confirmed: `2026-09-02`
+=======
+## 精修提交显示 `You do not have permission for this action`
+
+- Module: `server/routes/precisionWorkflows.js`, `server/middleware/auth.js`, `precisionWorkspace.js`, `server/scripts/verifyPrecisionHttp.js`
+- Trigger: 已登录的 `operator` 或 `reviewer` 在精修对照画布登记原稿并提交严格精修。
+- Error signature: `POST /api/precision-items/:itemId/exact-edits` 或其前置的 `POST /api/precision-items/:itemId/source-versions` 返回 HTTP 403、错误码 `FORBIDDEN` 和消息 `You do not have permission for this action`。
+- Misleading wrapper: 页面把前置原稿登记失败也显示为整体“精修失败”；即使最终 `exact-edits` 已放开，用户仍可能在真正提交精修前被拦截，容易误判为模型或图片处理失败。
+- Root cause: 精修的最终提交和必经的原稿版本登记使用了两套不一致的角色门禁；第一次修复只放开 `exact-edits`，但 `source-versions` 仍只允许 `admin` 和 `designer`，导致 `operator` 在 `resolveLibrarySelections()` 或原稿登记阶段提前返回 403。
+- Fix: 让 `exact-edits` 及其 `source-versions` 前置接口一致允许全部已登录角色 `admin`、`operator`、`designer`、`reviewer`，同时保留登录校验和服务层资源归属写权限校验。
+- Regression test: `server/scripts/verifyPrecisionHttp.js` 使用真实 HTTP 会话证明 `operator`、`designer`、`reviewer` 均能越过 source-version 与 exact-edit 两个路由门禁，而未登录请求仍返回 `UNAUTHORIZED`；source-version 新断言在修复前以 `operator: 403 !== 404` RED，修改后 51 项 HTTP 检查 GREEN。
+- Verification: `npm.cmd run verify:precision-http`; `npm.cmd run verify:precision-domain`; `npm.cmd run verify:precision-ui`; `npm.cmd run verify:workspace-isolation`; `npm.cmd run encoding:check`; `git diff --check`
+- Evidence: `2026-09-03` 线上脱敏错误事件及隔离热修复工作树中的 HTTP RED/GREEN 结果。
+- Confirmed: `2026-09-03`
+>>>>>>> codex/copy-review-hotfix
 - Supersedes: None
 
 ## 商品事实输入框同时弹出系统历史和浏览器自动填充记录

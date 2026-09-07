@@ -25,7 +25,7 @@ router.patch("/precision-items/:itemId", requireRole(["admin", "operator", "desi
   } catch (error) { next(error); }
 });
 
-router.post("/precision-items/:itemId/source-versions", requireRole(["admin", "designer"]), async (req, res, next) => {
+router.post("/precision-items/:itemId/source-versions", requireRole(["admin", "operator", "designer", "reviewer"]), async (req, res, next) => {
   try {
     const version = await precisionWorkflowService.registerSourceVersion(req.params.itemId, req.body, req.currentUser);
     sendSuccess(res, { version }, 201);
@@ -39,7 +39,7 @@ router.post("/precision-items/:itemId/manual-versions", requireRole(["admin", "d
   } catch (error) { next(error); }
 });
 
-router.post("/precision-items/:itemId/exact-edits", requireRole(["admin", "designer"]), async (req, res, next) => {
+router.post("/precision-items/:itemId/exact-edits", requireRole(["admin", "operator", "designer", "reviewer"]), async (req, res, next) => {
   try {
     const result = await precisionWorkflowService.createExactEditOperation(req.params.itemId, req.body, req.currentUser);
     generationRunner.enqueueGenerationJob(result.job.id);
