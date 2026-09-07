@@ -7,6 +7,94 @@
   if (typeof module === "object" && module.exports) module.exports = api;
   if (root) root.FrameSingleConversationWorkspace = api;
 }(typeof window !== "undefined" ? window : globalThis, (ConversationContext) => {
+  function workspaceKey(workspaceRef) {
+    const source = String(workspaceRef?.source || "").trim();
+    const id = String(workspaceRef?.id || "").trim();
+    if (!source || !id) throw new TypeError("Conversation workspace references require source and id");
+    return `${source}:${id}`;
+  }
+
+  function cloneWorkspaceSnapshot(snapshot) {
+    if (!snapshot || typeof snapshot !== "object") return {};
+    return {
+      ...snapshot,
+      fixedFiles: Array.isArray(snapshot.fixedFiles) ? snapshot.fixedFiles.map((entry) => ({ ...entry })) : snapshot.fixedFiles,
+      fixedAssets: Array.isArray(snapshot.fixedAssets) ? snapshot.fixedAssets.map((asset) => ({ ...asset })) : snapshot.fixedAssets,
+      turns: Array.isArray(snapshot.turns) ? snapshot.turns.map((turn) => ({ ...turn })) : snapshot.turns
+    };
+  }
+
+  function createWorkspaceStore() {
+    const partitions = new Map();
+    let activeKey = null;
+    let activeRef = null;
+
+    function activate(workspaceRef, initialState = {}) {
+      const key = workspaceKey(workspaceRef);
+      if (!partitions.has(key)) partitions.set(key, cloneWorkspaceSnapshot(initialState));
+      activeKey = key;
+      activeRef = { ...workspaceRef };
+      return getActive();
+    }
+
+    function get(workspaceRef) {
+      const snapshot = partitions.get(workspaceKey(workspaceRef));
+      return snapshot ? cloneWorkspaceSnapshot(snapshot) : null;
+    }
+
+    function getActive() {
+      const snapshot = activeKey ? partitions.get(activeKey) : null;
+      return snapshot ? cloneWorkspaceSnapshot(snapshot) : null;
+    }
+
+    function update(workspaceRef, updater) {
+      const key = workspaceKey(workspaceRef);
+      const current = partitions.get(key);
+      if (!current) return null;
+      const next = typeof updater === "function" ? updater(cloneWorkspaceSnapshot(current)) : updater;
+      partitions.set(key, cloneWorkspaceSnapshot(next));
+      return get(workspaceRef);
+    }
+
+    function promote(fromRef, toRef) {
+      const fromKey = workspaceKey(fromRef);
+      const toKey = workspaceKey(toRef);
+      const snapshot = partitions.get(fromKey);
+      if (!snapshot) return null;
+      partitions.set(toKey, snapshot);
+      partitions.delete(fromKey);
+      if (activeKey === fromKey) {
+        activeKey = toKey;
+        activeRef = { ...toRef };
+      }
+      return get(toRef);
+    }
+
+    function deactivate() {
+      activeKey = null;
+      activeRef = null;
+    }
+
+    function remove(workspaceRef) {
+      const key = workspaceKey(workspaceRef);
+      const removed = partitions.delete(key);
+      if (activeKey === key) deactivate();
+      return removed;
+    }
+
+    function clear() {
+      partitions.clear();
+      deactivate();
+    }
+
+    return {
+      activate, clear, deactivate, get, getActive,
+      getActiveRef: () => activeRef ? { ...activeRef } : null,
+      isActive: (workspaceRef) => activeKey === workspaceKey(workspaceRef),
+      promote, remove, update
+    };
+  }
+
   function createController({
     request,
     pollJob,
@@ -61,38 +149,44 @@
       return snapshot();
     }
 
-    async function uploadFixedFiles(taskId, entries = state.fixedFiles) {
+    async function uploadFixedFiles(taskId, entries = state.fixedFiles, assertCurrent = () => {}) {
       const assets = [];
       for (const entry of entries) {
+        assertCurrent();
         if (!entry.file) continue;
         const body = createFormData();
         body.append("files", entry.file);
         body.append("type", entry.type);
         const data = await request(`/api/tasks/${taskId}/assets/upload`, { method: "POST", body });
+        assertCurrent();
         assets.push(...(data.assets || []).map((asset) => ({ ...asset, contextFileId: entry.id })));
       }
       return assets;
     }
 
-    async function createFirstTurn({ prompt, modelConfig = {} }) {
+    async function createFirstTurn({ prompt, modelConfig = {}, onTaskCreated, assertCurrent = () => {} }) {
       const imageType = "main";
       const productName = "对话式单图";
+      const title = String(prompt || "").trim().slice(0, 40) || productName;
       const clientSubmissionId = randomUUID();
       const created = await request("/api/tasks", {
         method: "POST",
         body: {
           clientSubmissionId,
-          title: productName,
+          title,
           productName,
           platform: "TEMU",
-          workflowType: "single",
+          workflowType: "single_conversation",
           imageTypes: [imageType],
           brief: { promptText: prompt, productFacts: {}, promptSource: "manual", promptReviewed: true },
           constraints: ["product_shape", "product_color", "logo_text"]
         }
       });
+      assertCurrent();
       state.task = created.task;
-      state.fixedAssets = await uploadFixedFiles(state.task.id);
+      if (typeof onTaskCreated === "function") await onTaskCreated(created.task);
+      assertCurrent();
+      state.fixedAssets = await uploadFixedFiles(state.task.id, state.fixedFiles, assertCurrent);
       const generation = await request(`/api/tasks/${state.task.id}/generation-jobs`, {
         method: "POST",
         body: {
@@ -110,15 +204,19 @@
           idempotencyKey: `${clientSubmissionId}:generation:single-conversation`
         }
       });
-      return pollJob({ jobId: generation.job.id, onUpdate: () => {} });
+      assertCurrent();
+      const detail = await pollJob({ jobId: generation.job.id, onUpdate: () => {} });
+      assertCurrent();
+      return detail;
     }
 
-    async function createRevision(prompt, modelConfig = {}) {
+    async function createRevision(prompt, modelConfig = {}, assertCurrent = () => {}) {
       const uploadedIds = new Set(state.fixedAssets.map((asset) => asset.contextFileId));
       const pendingFiles = state.fixedFiles.filter((entry) => !uploadedIds.has(entry.id));
       if (pendingFiles.length) {
-        state.fixedAssets.push(...await uploadFixedFiles(state.task.id, pendingFiles));
+        state.fixedAssets.push(...await uploadFixedFiles(state.task.id, pendingFiles, assertCurrent));
       }
+      assertCurrent();
       const batch = await request("/api/revision-batches", {
         method: "POST",
         body: {
@@ -129,21 +227,27 @@
           modelConfig
         }
       });
-      return pollJob({ jobId: batch.jobs[0].id, onUpdate: () => {} });
+      assertCurrent();
+      const detail = await pollJob({ jobId: batch.jobs[0].id, onUpdate: () => {} });
+      assertCurrent();
+      return detail;
     }
 
-    async function submit({ prompt, modelConfig } = {}) {
+    async function submit({ prompt, modelConfig, onTaskCreated, assertCurrent = () => {} } = {}) {
       const normalizedPrompt = String(prompt || "").trim();
       if (!normalizedPrompt) throw new Error("请输入本轮要求");
       state.phase = "generating";
       state.error = "";
       try {
         const detail = state.latestVersion
-          ? await createRevision(normalizedPrompt, modelConfig)
+          ? await createRevision(normalizedPrompt, modelConfig, assertCurrent)
           : await createFirstTurn({
               prompt: normalizedPrompt,
-              modelConfig
+              modelConfig,
+              onTaskCreated,
+              assertCurrent
             });
+        assertCurrent();
         const latestVersion = ConversationContext
           ? (detail.versions || []).slice().sort((a, b) => Number(b.versionNumber || 0) - Number(a.versionNumber || 0))[0]
           : detail.versions?.[0];
@@ -175,25 +279,20 @@
     return { addFiles, getState: snapshot, removeFile, restore, submit };
   }
 
-  function mount({ root, request, pollJob, openImage }) {
+  function mount({ root, request, pollJob, openImage, getDraftHandle = () => null }) {
     if (!root) throw new TypeError("Conversation workspace root is required");
-    const storageKey = "frame.singleConversation.current";
-    const readSavedState = () => {
-      try {
-        const saved = JSON.parse(window.localStorage.getItem(storageKey) || "null");
-        return saved && typeof saved === "object" ? saved : null;
-      } catch { return null; }
-    };
-    const saveState = () => {
-      try {
-        const state = controller.getState();
-        window.localStorage.setItem(storageKey, JSON.stringify({
-          ...state,
-          fixedFiles: state.fixedFiles.map(({ file, ...entry }) => entry)
-        }));
-      } catch { /* storage is optional */ }
-    };
-    const controller = createController({ request, pollJob, initialState: readSavedState() });
+    const legacyRef = { source: "local-draft", id: "legacy-current", workflowType: "single_conversation" };
+    const workspaceStore = createWorkspaceStore();
+    const controllers = new Map();
+    const draftHandles = new Map();
+    const resumedJobs = new Map();
+    const formStates = new Map();
+    const dirtyContextKeys = new Set();
+    let lifecycleEpoch = 0;
+    let activeRef = legacyRef;
+    let controller = createController({ request, pollJob });
+    controllers.set(workspaceKey(legacyRef), controller);
+    workspaceStore.activate(legacyRef, controller.getState());
     const form = root.querySelector("#singleConversationForm");
     const promptInput = root.querySelector("#singleConversationPrompt");
     const filesInput = root.querySelector("#singleConversationFiles");
@@ -205,6 +304,168 @@
     const status = root.querySelector("#singleConversationStatus");
     const submitButton = root.querySelector("#singleConversationSubmit");
     const previewUrls = new Map();
+    const defaultFormState = {
+      promptText: "",
+      model: modelInput.value,
+      ratio: ratioInput.value
+    };
+
+    function currentFormState() {
+      return {
+        promptText: promptInput.value,
+        model: modelInput.value,
+        ratio: ratioInput.value
+      };
+    }
+
+    function syncActiveForm() {
+      if (!activeRef) return;
+      formStates.set(workspaceKey(activeRef), currentFormState());
+    }
+
+    function markContextDirty(workspaceRef = activeRef) {
+      if (!workspaceRef) return;
+      const key = workspaceKey(workspaceRef);
+      dirtyContextKeys.add(key);
+    }
+
+    function syncPartition(workspaceRef = activeRef, targetController = controller) {
+      if (!workspaceRef || !targetController) return;
+      workspaceStore.update(workspaceRef, targetController.getState());
+    }
+
+    function activatePartition(workspaceRef, initialState = {}, initialFormState = {}) {
+      syncActiveForm();
+      const key = workspaceKey(workspaceRef);
+      let target = controllers.get(key);
+      if (!target) {
+        target = createController({ request, pollJob, initialState });
+        controllers.set(key, target);
+      }
+      controller = target;
+      activeRef = { ...workspaceRef };
+      if (!formStates.has(key)) formStates.set(key, { ...defaultFormState, ...initialFormState });
+      workspaceStore.activate(activeRef, controller.getState());
+      return controller;
+    }
+
+    function promotePartition(fromRef, toRef) {
+      const fromKey = workspaceKey(fromRef);
+      const toKey = workspaceKey(toRef);
+      const target = controllers.get(fromKey);
+      if (target) {
+        controllers.set(toKey, target);
+        controllers.delete(fromKey);
+      }
+      if (draftHandles.has(fromKey)) {
+        draftHandles.set(toKey, draftHandles.get(fromKey));
+        draftHandles.delete(fromKey);
+      }
+      if (formStates.has(fromKey)) {
+        formStates.set(toKey, formStates.get(fromKey));
+        formStates.delete(fromKey);
+      }
+      if (dirtyContextKeys.delete(fromKey)) dirtyContextKeys.add(toKey);
+      workspaceStore.promote(fromRef, toRef);
+      if (activeRef?.source === fromRef.source && activeRef?.id === fromRef.id) activeRef = { ...toRef };
+    }
+
+    function stateFromTaskDetail(detail) {
+      const assets = detail?.assets || [];
+      const sourceAssets = assets.filter((asset) => asset.type !== "generated_output");
+      const versions = (detail?.versions || []).slice().sort((a, b) => Number(a.versionNumber || 0) - Number(b.versionNumber || 0));
+      const fixedFiles = sourceAssets.map((asset, index) => ({
+        id: asset.id,
+        name: asset.originalName || asset.fileName || `image-${index + 1}`,
+        type: "reference_layout",
+        previewUrl: asset.url || asset.thumbnailUrl
+      }));
+      const turns = versions.map((version, index) => {
+        const asset = assets.find((candidate) => candidate.id === version.assetId) || null;
+        return { prompt: index ? "已恢复的修改轮次" : detail?.task?.brief?.promptText || "已恢复的首轮生成", version, asset };
+      });
+      const activeStatuses = new Set(["queued", "running", "submitting", "polling", "waiting_recovery", "saving", "verifying"]);
+      const latestJob = detail?.job
+        || detail?.jobs?.find((job) => activeStatuses.has(job?.status)
+          || job?.slots?.some((slot) => activeStatuses.has(slot?.status)))
+        || detail?.jobs?.[0]
+        || null;
+      const hasActiveJob = activeStatuses.has(latestJob?.status)
+        || latestJob?.slots?.some((slot) => activeStatuses.has(slot?.status));
+      return {
+        task: detail?.task || null,
+        fixedFiles,
+        fixedAssets: sourceAssets.map((asset) => ({ ...asset, contextFileId: asset.id })),
+        turns,
+        latestVersion: versions.at(-1) || null,
+        latestAsset: turns.at(-1)?.asset || null,
+        phase: hasActiveJob ? "generating" : versions.length ? "ready" : "idle",
+        error: ""
+      };
+    }
+
+    function resumeServerJob(workspaceRef, jobId) {
+      const key = workspaceKey(workspaceRef);
+      if (!jobId || resumedJobs.has(key)) return resumedJobs.get(key) || null;
+      const targetController = controllers.get(key);
+      if (!targetController) return null;
+      const task = targetController.getState().task;
+      const pending = pollJob({ jobId, onUpdate: () => {} })
+        .then(async (detail) => {
+          let restoredState = null;
+          try {
+            const fullDetail = task?.id
+              ? await request(`/api/tasks/${encodeURIComponent(task.id)}`, { method: "GET" })
+              : null;
+            if (fullDetail) {
+              const current = targetController.getState();
+              const authoritative = stateFromTaskDetail(fullDetail);
+              restoredState = dirtyContextKeys.has(key) ? {
+                ...authoritative,
+                fixedFiles: current.fixedFiles,
+                fixedAssets: current.fixedAssets
+              } : authoritative;
+            }
+          } catch {
+            // A completed job is still usable when the authoritative refresh is temporarily unavailable.
+          }
+          if (!restoredState) {
+            const current = targetController.getState();
+            const resumed = stateFromTaskDetail({ ...detail, task });
+            const knownVersionIds = new Set(current.turns.map((turn) => turn.version?.id).filter(Boolean));
+            restoredState = {
+              ...resumed,
+              fixedFiles: current.fixedFiles,
+              fixedAssets: current.fixedAssets,
+              turns: [
+                ...current.turns,
+                ...resumed.turns.filter((turn) => !knownVersionIds.has(turn.version?.id))
+              ]
+            };
+          }
+          targetController.restore(restoredState);
+          syncPartition(workspaceRef, targetController);
+          if (workspaceStore.isActive(workspaceRef) && controller === targetController) {
+            renderActiveWorkspace({ restored: true });
+          }
+          return detail;
+        })
+        .catch((error) => {
+          targetController.restore({
+            ...targetController.getState(), phase: "error", error: error.message || String(error)
+          });
+          syncPartition(workspaceRef, targetController);
+          if (workspaceStore.isActive(workspaceRef) && controller === targetController) {
+            status.textContent = targetController.getState().error;
+            submitButton.disabled = false;
+          }
+        })
+        .finally(() => {
+          if (resumedJobs.get(key) === pending) resumedJobs.delete(key);
+        });
+      resumedJobs.set(key, pending);
+      return pending;
+    }
 
     function renderContext() {
       const state = controller.getState();
@@ -239,7 +500,8 @@
           URL.revokeObjectURL(previewUrls.get(entry.id));
           previewUrls.delete(entry.id);
           controller.removeFile(entry.id);
-          saveState();
+          markContextDirty();
+          syncPartition();
           renderContext();
         });
         card.append(image, copy, remove);
@@ -290,13 +552,13 @@
         thread.append(user, assistant);
       });
       thread.scrollTop = thread.scrollHeight;
-      saveState();
     }
 
     filesInput.addEventListener("change", () => {
       controller.addFiles(filesInput.files);
+      markContextDirty();
+      syncPartition();
       filesInput.value = "";
-      saveState();
       renderContext();
     });
     promptInput.addEventListener("keydown", (event) => {
@@ -304,66 +566,214 @@
     });
     form.addEventListener("submit", async (event) => {
       event.preventDefault();
+      if (!activeRef) {
+        status.textContent = "请先新建或打开一个对话任务。";
+        return;
+      }
       const prompt = promptInput.value.trim();
+      let operationRef = { ...activeRef };
+      const operationController = controller;
+      const operationModel = modelInput.value;
+      const operationRatio = ratioInput.value;
+      let operationKey = workspaceKey(operationRef);
+      const operationEpoch = lifecycleEpoch;
+      const assertCurrent = () => {
+        if (operationEpoch !== lifecycleEpoch) {
+          const error = new Error("登录状态已变化，请重新打开任务。");
+          error.name = "AbortError";
+          throw error;
+        }
+      };
       submitButton.disabled = true;
-      status.textContent = controller.getState().latestVersion ? "正在基于最新图片修改…" : "正在生成第一张图片…";
+      status.textContent = operationController.getState().latestVersion ? "正在基于最新图片修改…" : "正在生成第一张图片…";
       try {
-        await controller.submit({
+        const pending = operationController.submit({
           prompt,
           modelConfig: {
-            provider: "apimart",
-            model: modelInput.value,
-            size: ratioInput.value
-          }
+            model: operationModel,
+            size: operationRatio
+          },
+          onTaskCreated: async (task) => {
+            if (operationRef.source !== "local-draft") return;
+            const handle = draftHandles.get(operationKey) || getDraftHandle(operationRef);
+            const promoted = await handle?.promote?.(task.id, { task });
+            if (promoted?.sessionExpired) {
+              const error = new Error("登录状态已变化，请重新打开任务。");
+              error.name = "AbortError";
+              throw error;
+            }
+            const nextRef = promoted?.workspaceRef || {
+              source: "server-task", id: task.id, workflowType: "single_conversation"
+            };
+            promotePartition(operationRef, nextRef);
+            operationRef = nextRef;
+            operationKey = workspaceKey(nextRef);
+          },
+          assertCurrent
         });
-        saveState();
+        syncPartition(operationRef, operationController);
+        if (workspaceStore.isActive(operationRef)) renderContext();
+        await pending;
+        syncPartition(operationRef, operationController);
+        const completedForm = formStates.get(operationKey) || { ...defaultFormState };
+        formStates.set(operationKey, { ...completedForm, promptText: "" });
+        if (!workspaceStore.isActive(operationRef) || controller !== operationController) return;
         promptInput.value = "";
+        syncActiveForm();
         status.textContent = "已完成。继续输入要求即可修改最新图片。";
         submitButton.textContent = "发送修改";
         renderContext();
         renderThread();
       } catch (error) {
-        status.textContent = error.message || "生成失败，请重试";
+        syncPartition(operationRef, operationController);
+        if (workspaceStore.isActive(operationRef) && controller === operationController) {
+          status.textContent = error.message || "生成失败，请重试";
+        }
       } finally {
-        submitButton.disabled = false;
+        if (workspaceStore.isActive(operationRef) && controller === operationController) submitButton.disabled = false;
       }
     });
 
     renderContext();
     renderThread();
-    if (controller.getState().task?.id) {
-      void request(`/api/tasks/${encodeURIComponent(controller.getState().task.id)}`, { method: "GET" })
-        .then((detail) => {
-          const assets = detail.assets || [];
-          const sourceAssets = assets.filter((asset) => asset.type !== "generated_output");
-          const versions = (detail.versions || []).slice().sort((a, b) => Number(a.versionNumber || 0) - Number(b.versionNumber || 0));
-          const restoredFiles = sourceAssets.map((asset, index) => ({
-            id: asset.id,
-            name: asset.originalName || asset.fileName || `image-${index + 1}`,
-            type: "reference_layout",
-            previewUrl: asset.url || asset.thumbnailUrl
-          }));
-          const restoredTurns = versions.map((version, index) => {
-            const asset = assets.find((candidate) => candidate.id === version.assetId) || null;
-            return { prompt: index ? "已恢复的修改轮次" : "已恢复的首轮生成", version, asset };
-          });
-          controller.restore({
-            fixedFiles: restoredFiles,
-            fixedAssets: sourceAssets.map((asset) => ({ ...asset, contextFileId: asset.id })),
-            turns: restoredTurns,
-            latestVersion: versions.at(-1) || null,
-            latestAsset: restoredTurns.at(-1)?.asset || null
-          });
-          saveState();
-          renderContext();
-          renderThread();
-          status.textContent = "已恢复本次对话，可继续添加参考图或修改。";
-          submitButton.textContent = controller.getState().latestVersion ? "发送修改" : "生成第一张";
-        })
-        .catch(() => {});
+
+    function renderActiveWorkspace({ restored = false } = {}) {
+      const formState = activeRef
+        ? formStates.get(workspaceKey(activeRef)) || defaultFormState
+        : defaultFormState;
+      promptInput.value = formState.promptText || "";
+      modelInput.value = formState.model || defaultFormState.model;
+      ratioInput.value = formState.ratio || defaultFormState.ratio;
+      const state = controller.getState();
+      submitButton.disabled = state.phase === "generating";
+      submitButton.textContent = state.latestVersion ? "发送修改" : "生成第一张";
+      status.textContent = state.phase === "generating"
+        ? (state.latestVersion ? "正在基于最新图片修改…" : "正在生成第一张图片…")
+        : restored ? "已恢复本次对话，可继续添加参考图或修改。" : "⌘ / Ctrl + Enter 发送";
+      renderContext();
+      renderThread();
     }
-    return controller;
+
+    function restoreDraft(draft, context = {}) {
+      const workspaceRef = context.workspaceRef || {
+        source: "local-draft", id: draft.id, workflowType: "single_conversation"
+      };
+      const saved = draft?.formState || {};
+      const initialState = saved.conversationState || {};
+      activatePartition(workspaceRef, initialState, {
+        promptText: saved.promptText || "",
+        model: saved.model,
+        ratio: saved.ratio
+      });
+      if (initialState.fixedFiles?.some((entry) => entry?.file)) {
+        dirtyContextKeys.add(workspaceKey(workspaceRef));
+      }
+      draftHandles.set(workspaceKey(workspaceRef), getDraftHandle(workspaceRef));
+      renderActiveWorkspace({
+        restored: Boolean(initialState.turns?.length || initialState.fixedFiles?.length)
+      });
+      return controller.getState();
+    }
+
+    function openServerTask(detail, context = {}) {
+      const workspaceRef = context.workspaceRef || {
+        source: "server-task", id: detail?.task?.id, workflowType: "single_conversation"
+      };
+      const key = workspaceKey(workspaceRef);
+      const existed = controllers.has(key);
+      const hadLocalGeneration = existed && controllers.get(key)?.getState().phase === "generating";
+      activatePartition(workspaceRef, existed ? {} : stateFromTaskDetail(detail));
+      if (existed && !hadLocalGeneration && !resumedJobs.has(key)) {
+        const current = controller.getState();
+        const authoritative = stateFromTaskDetail(detail);
+        controller.restore(dirtyContextKeys.has(key) ? {
+          ...authoritative,
+          fixedFiles: current.fixedFiles,
+          fixedAssets: current.fixedAssets
+        } : authoritative);
+        syncPartition(workspaceRef, controller);
+      }
+      renderActiveWorkspace({ restored: true });
+      const activeStatuses = new Set(["queued", "running", "submitting", "polling", "waiting_recovery", "saving", "verifying"]);
+      const activeJob = (detail?.jobs || []).find((job) => activeStatuses.has(job?.status)
+        || job?.slots?.some((slot) => activeStatuses.has(slot?.status)));
+      if (activeJob && !hadLocalGeneration && !resumedJobs.has(key)) {
+        void resumeServerJob(workspaceRef, activeJob.id);
+      }
+      return controller.getState();
+    }
+
+    function captureDraft() {
+      syncActiveForm();
+      const state = controller.getState();
+      const formState = activeRef ? formStates.get(workspaceKey(activeRef)) || currentFormState() : currentFormState();
+      const firstPrompt = state.turns?.[0]?.prompt || formState.promptText.trim();
+      return {
+        title: firstPrompt ? firstPrompt.slice(0, 40) : "未命名对话式单图",
+        formState: {
+          conversationState: state,
+          ...formState
+        },
+        selectedAssets: [],
+        attachments: []
+      };
+    }
+
+    function disposeActiveTask() {
+      syncActiveForm();
+      syncPartition();
+      workspaceStore.deactivate();
+      activeRef = null;
+    }
+
+    function evictWorkspace(workspaceRef) {
+      const key = workspaceKey(workspaceRef);
+      const wasActive = workspaceStore.isActive(workspaceRef);
+      controllers.get(key)?.getState().fixedFiles.forEach((entry) => {
+        const url = previewUrls.get(entry.id);
+        if (url) URL.revokeObjectURL(url);
+        previewUrls.delete(entry.id);
+      });
+      controllers.delete(key);
+      draftHandles.delete(key);
+      resumedJobs.delete(key);
+      formStates.delete(key);
+      dirtyContextKeys.delete(key);
+      workspaceStore.remove(workspaceRef);
+      if (wasActive) activeRef = null;
+    }
+
+    function reset() {
+      lifecycleEpoch += 1;
+      previewUrls.forEach((url) => URL.revokeObjectURL(url));
+      previewUrls.clear();
+      controllers.clear();
+      draftHandles.clear();
+      resumedJobs.clear();
+      formStates.clear();
+      dirtyContextKeys.clear();
+      workspaceStore.clear();
+      controller = createController({ request, pollJob });
+      activeRef = legacyRef;
+      controllers.set(workspaceKey(legacyRef), controller);
+      formStates.set(workspaceKey(legacyRef), { ...defaultFormState });
+      workspaceStore.activate(legacyRef, controller.getState());
+      renderActiveWorkspace();
+    }
+    return {
+      addFiles: (...args) => controller.addFiles(...args),
+      captureDraft,
+      disposeActiveTask,
+      evictWorkspace,
+      getState: () => controller.getState(),
+      openServerTask,
+      removeFile: (...args) => controller.removeFile(...args),
+      reset,
+      restore: (...args) => controller.restore(...args),
+      restoreDraft,
+      submit: (...args) => controller.submit(...args)
+    };
   }
 
-  return { createController, mount };
+  return { createController, createWorkspaceStore, mount, workspaceKey };
 }));

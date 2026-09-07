@@ -1,10 +1,13 @@
 const assert = require("node:assert/strict");
+const fs = require("node:fs/promises");
+const os = require("node:os");
+const path = require("node:path");
 const {
   createConversation,
   referencesForNextTurn,
   recordTurn
 } = require("../../singleConversationContext.js");
-const { createController } = require("../../singleConversationWorkspace.js");
+const { createController, createWorkspaceStore } = require("../../singleConversationWorkspace.js");
 
 function verifyFixedReferencesRemainUntilRemoved() {
   const initial = createConversation({
@@ -98,25 +101,28 @@ async function verifyConversationEntryUsesAnIndependentCreateThenReviseFlow() {
 
   await controller.submit({
     prompt: "Pale pink background",
-    modelConfig: { provider: "apimart", model: "gemini-3-pro-image-preview-official", size: "4:5" }
+    modelConfig: { model: "gemini-3-pro-image-preview-official", size: "4:5" }
   });
   controller.removeFile(controller.getState().fixedFiles[0].id);
   await controller.submit({
     prompt: "Make it lighter",
-    modelConfig: { provider: "apimart", model: "gpt-image-2", size: "16:9" }
+    modelConfig: { model: "gpt-image-2", size: "16:9" }
   });
 
   const taskCreate = requests.find((item) => item.url === "/api/tasks");
+  assert.equal(taskCreate.body.workflowType, "single_conversation",
+    "Conversational tasks need a distinct workflow identity for sidebar routing and restoration");
+  assert.equal(taskCreate.body.title, "Pale pink background",
+    "The first prompt must give each conversational task a distinguishable sidebar title");
   assert.equal(taskCreate.body.productName, "对话式单图",
     "Conversational image creation should use an internal task name without asking the user for product facts");
   const generation = requests.find((item) => item.url.endsWith("/generation-jobs"));
   assert.deepEqual(generation.body.inputAssetIds, ["asset_p1", "asset_p2"]);
-  assert.deepEqual(generation.body.modelConfig, {
-    size: "4:5",
-    quality: "draft",
-    provider: "apimart",
-    model: "gemini-3-pro-image-preview-official"
-  });
+    assert.deepEqual(generation.body.modelConfig, {
+      size: "4:5",
+      quality: "draft",
+      model: "gemini-3-pro-image-preview-official"
+    });
   assert.match(generation.body.prompt.systemInstruction, /P1, P2/,
     "The provider should receive the user's P-image numbering convention");
   assert.deepEqual(
@@ -131,13 +137,55 @@ async function verifyConversationEntryUsesAnIndependentCreateThenReviseFlow() {
     instruction: "Make it lighter",
     targetScopes: [],
     referenceAssetIds: ["asset_p2"],
-    modelConfig: { provider: "apimart", model: "gpt-image-2", size: "16:9" }
+    modelConfig: { model: "gpt-image-2", size: "16:9" }
   });
   assert.deepEqual(controller.getState().turns.map((turn) => turn.prompt), [
     "Pale pink background",
     "Make it lighter"
   ]);
   assert.equal(controller.getState().latestVersion.id, "version_2");
+}
+
+function verifyBackgroundCompletionStaysWithItsOriginWorkspace() {
+  assert.equal(typeof createWorkspaceStore, "function",
+    "Conversational single-image creation needs a task-keyed workspace store");
+  const store = createWorkspaceStore();
+  const draftA = { source: "local-draft", id: "draft_a", workflowType: "single_conversation" };
+  const draftB = { source: "local-draft", id: "draft_b", workflowType: "single_conversation" };
+  const taskA = { source: "server-task", id: "task_a", workflowType: "single_conversation" };
+
+  store.activate(draftA, { promptText: "A", phase: "generating" });
+  store.activate(draftB, { promptText: "B", phase: "idle" });
+  store.update(draftA, (snapshot) => ({ ...snapshot, phase: "ready", resultId: "version_a" }));
+
+  assert.equal(store.getActive().promptText, "B",
+    "A late result must not replace the active B conversation");
+  assert.equal(store.get(draftA).resultId, "version_a",
+    "The late result must still be retained in its originating conversation");
+  store.promote(draftA, taskA);
+  assert.equal(store.get(draftA), null, "Promoting a draft must remove its obsolete partition key");
+  assert.equal(store.get(taskA).resultId, "version_a",
+    "Draft promotion must retain the conversation state under the server task key");
+  assert.equal(store.getActive().promptText, "B",
+    "Promoting background A must not change the active B conversation");
+}
+
+async function verifyBackendAcceptsConversationWorkflowIdentity() {
+  process.env.STORAGE_DIR = await fs.mkdtemp(path.join(os.tmpdir(), "frame-conversation-task-"));
+  process.env.STORAGE_DRIVER = "sqlite";
+  const taskService = require("../services/taskService");
+  let task;
+  await assert.doesNotReject(async () => {
+    task = await taskService.createTask({
+      title: "Conversation A",
+      productName: "对话式单图",
+      workflowType: "single_conversation",
+      imageTypes: ["main"],
+      brief: { promptText: "Create image A" }
+    }, { id: "conversation-user", role: "designer" });
+  }, "The server must accept conversational tasks as a first-class workflow");
+  assert.equal(task.workflowType, "single_conversation",
+    "The server must persist the workflow identity used by task routing");
 }
 
 async function verifyGeneratedConversationImageOpensPreview() {
@@ -177,6 +225,7 @@ async function verifyGeneratedConversationImageOpensPreview() {
   elements.singleConversationRatio.value = "9:16";
   let submittedGenerationConfig = null;
   let revisionReferenceAssetIds = null;
+  const polledJobIds = [];
 
   global.document = {
     createElement(tagName) {
@@ -204,15 +253,37 @@ async function verifyGeneratedConversationImageOpensPreview() {
           revisionReferenceAssetIds = options.body?.referenceAssetIds || null;
           return { jobs: [{ id: "job_revision" }] };
         }
+        if (url === "/api/tasks/task_resume") {
+          return {
+            task: { id: "task_resume", workflowType: "single_conversation", brief: { promptText: "Resume me" } },
+            assets: [
+              { id: "asset_source", type: "reference_layout", originalName: "source.png", url: "/source.png" },
+              { id: "asset_previous", type: "generated_output", url: "/previous.png" },
+              { id: "asset_preview", type: "generated_output", url: "/generated-preview.png" }
+            ],
+            versions: [
+              { id: "version_previous", assetId: "asset_previous", versionNumber: 1 },
+              { id: "version_preview", assetId: "asset_preview", versionNumber: 2 }
+            ],
+            jobs: [{ id: "job_resume", status: "succeeded" }]
+          };
+        }
         throw new Error(`Unexpected request: ${url}`);
       },
-      pollJob: async () => ({
-        job: { id: "job_preview", status: "succeeded" },
+      pollJob: async ({ jobId } = {}) => {
+        polledJobIds.push(jobId);
+        return {
+        job: { id: jobId || "job_preview", status: "succeeded" },
         versions: [{ id: "version_preview", assetId: "asset_preview", versionNumber: 1 }],
         assets: [{ id: "asset_preview", url: "/generated-preview.png" }]
-      }),
+      };
+      },
       openImage: (url, caption) => previewCalls.push({ url, caption })
     });
+    for (const method of ["restoreDraft", "openServerTask", "captureDraft", "disposeActiveTask", "evictWorkspace", "reset"]) {
+      assert.equal(typeof controller[method], "function",
+        `Conversational workspace must expose ${method} for shared task coordination`);
+    }
     assert.equal(
       elements.singleConversationContextList.children.length,
       0,
@@ -237,7 +308,6 @@ async function verifyGeneratedConversationImageOpensPreview() {
     assert.deepEqual(submittedGenerationConfig, {
       size: "9:16",
       quality: "draft",
-      provider: "apimart",
       model: "gpt-image-2"
     }, "The composer model and ratio selectors should control the submitted generation config");
     assert.equal(
@@ -256,6 +326,87 @@ async function verifyGeneratedConversationImageOpensPreview() {
     assert.ok(resultImage, "Conversation result should render its generated image");
     await resultImage.dispatch("click");
     assert.deepEqual(previewCalls, [{ url: "/generated-preview.png", caption: "V1 已生成" }]);
+    controller.openServerTask({
+      task: { id: "task_resume", workflowType: "single_conversation", brief: { promptText: "Resume me" } },
+      assets: [
+        { id: "asset_source", type: "reference_layout", originalName: "source.png", url: "/source.png" },
+        { id: "asset_previous", type: "generated_output", url: "/previous.png" }
+      ],
+      versions: [{ id: "version_previous", assetId: "asset_previous", versionNumber: 1 }],
+      jobs: [
+        { id: "job_previous", status: "succeeded" },
+        { id: "job_resume", status: "running", slots: [{ status: "polling" }] }
+      ]
+    }, {
+      workspaceRef: { source: "server-task", id: "task_resume", workflowType: "single_conversation" }
+    });
+    await elements.singleConversationContextList.children[0].children[2].dispatch("click");
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.equal(polledJobIds.includes("job_resume"), true,
+      "Opening an active conversational task must resume its existing generation job");
+    assert.deepEqual(controller.getState().fixedFiles, [],
+      "An authoritative resume refresh must preserve locally removed fixed references");
+    assert.deepEqual(controller.getState().turns.map((turn) => turn.version.id), ["version_previous", "version_preview"],
+      "A job-scoped resume response must append to restored history instead of replacing it");
+
+    controller.openServerTask({
+      task: { id: "task_form_a", workflowType: "single_conversation" }, assets: [], versions: [], jobs: []
+    }, { workspaceRef: { source: "server-task", id: "task_form_a", workflowType: "single_conversation" } });
+    elements.singleConversationPrompt.value = "Unsent A";
+    elements.singleConversationModel.value = "gpt-image-2";
+    elements.singleConversationRatio.value = "16:9";
+    elements.singleConversationFiles.files = [{ name: "pending-a.png", type: "image/png" }];
+    await elements.singleConversationFiles.dispatch("change");
+    controller.disposeActiveTask();
+    controller.openServerTask({
+      task: { id: "task_form_b", workflowType: "single_conversation" }, assets: [], versions: [], jobs: []
+    }, { workspaceRef: { source: "server-task", id: "task_form_b", workflowType: "single_conversation" } });
+    elements.singleConversationPrompt.value = "Unsent B";
+    elements.singleConversationModel.value = "gemini-3-pro-image-preview-official";
+    elements.singleConversationRatio.value = "4:5";
+    controller.disposeActiveTask();
+    controller.openServerTask({
+      task: { id: "task_form_a", workflowType: "single_conversation" }, assets: [], versions: [], jobs: []
+    }, { workspaceRef: { source: "server-task", id: "task_form_a", workflowType: "single_conversation" } });
+    assert.deepEqual({
+      prompt: elements.singleConversationPrompt.value,
+      model: elements.singleConversationModel.value,
+      ratio: elements.singleConversationRatio.value
+    }, { prompt: "Unsent A", model: "gpt-image-2", ratio: "16:9" },
+    "Unsent composer state must remain partitioned by server task");
+    assert.deepEqual(controller.getState().fixedFiles.map((entry) => entry.name), ["pending-a.png"],
+      "A cached task must preserve locally pending context files across a coordinated switch");
+    controller.openServerTask({
+      task: { id: "task_form_a", workflowType: "single_conversation" },
+      assets: [{ id: "asset_external", type: "generated_output", url: "/external.png" }],
+      versions: [{ id: "version_external", assetId: "asset_external", versionNumber: 1 }],
+      jobs: []
+    }, { workspaceRef: { source: "server-task", id: "task_form_a", workflowType: "single_conversation" } });
+    assert.equal(controller.getState().latestVersion?.id, "version_external",
+      "Reopening a cached idle task must reconcile authoritative server changes");
+
+    const removedContextDetail = {
+      task: { id: "task_removed_context", workflowType: "single_conversation" },
+      assets: [
+        { id: "asset_removed_source", type: "reference_layout", originalName: "remove-me.png", url: "/remove-me.png" },
+        { id: "asset_removed_previous", type: "generated_output", url: "/remove-previous.png" }
+      ],
+      versions: [{ id: "version_removed_previous", assetId: "asset_removed_previous", versionNumber: 1 }],
+      jobs: []
+    };
+    controller.openServerTask(removedContextDetail, {
+      workspaceRef: { source: "server-task", id: "task_removed_context", workflowType: "single_conversation" }
+    });
+    const removeContextButton = elements.singleConversationContextList.children[0].children[2];
+    await removeContextButton.dispatch("click");
+    elements.singleConversationPrompt.value = "Continue without that reference";
+    await elements.singleConversationForm.dispatch("submit", { preventDefault() {} });
+    controller.disposeActiveTask();
+    controller.openServerTask(removedContextDetail, {
+      workspaceRef: { source: "server-task", id: "task_removed_context", workflowType: "single_conversation" }
+    });
+    assert.deepEqual(controller.getState().fixedFiles, [],
+      "A locally removed fixed reference must not reappear after a successful revision and reopen");
   } finally {
     global.document = originalDocument;
     global.FormData = originalFormData;
@@ -265,9 +416,11 @@ async function verifyGeneratedConversationImageOpensPreview() {
 }
 
 (async () => {
+  verifyBackgroundCompletionStaysWithItsOriginWorkspace();
+  await verifyBackendAcceptsConversationWorkflowIdentity();
   await verifyConversationEntryUsesAnIndependentCreateThenReviseFlow();
   await verifyGeneratedConversationImageOpensPreview();
-  console.log(JSON.stringify({ ok: true, cases: 4 }, null, 2));
+  console.log(JSON.stringify({ ok: true, cases: 6 }, null, 2));
 })().catch((error) => {
   console.error(error);
   process.exit(1);

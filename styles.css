@@ -12034,17 +12034,17 @@ body[data-view="request"] .home-hero-hint span {
   transform: translate(-50%, -50%) scale(.8) rotate(180deg);
 }
 
-body:is([data-view="promptOptimization"], [data-view="single"], [data-view="skuImage"]) .context-task-sidebar {
+body:is([data-view="promptOptimization"], [data-view="single"], [data-view="singleConversation"], [data-view="skuImage"]) .context-task-sidebar {
   display: block;
 }
 
-body:is([data-view="promptOptimization"], [data-view="single"], [data-view="skuImage"]) .main {
+body:is([data-view="promptOptimization"], [data-view="single"], [data-view="singleConversation"], [data-view="skuImage"]) .main {
   margin-left: 72px;
   transition: margin-left .22s var(--ease);
 }
 
-body:is([data-view="promptOptimization"], [data-view="single"], [data-view="skuImage"]):has(.context-task-sidebar:hover) .main,
-body:is([data-view="promptOptimization"], [data-view="single"], [data-view="skuImage"]):has(.context-task-sidebar:focus-within) .main {
+body:is([data-view="promptOptimization"], [data-view="single"], [data-view="singleConversation"], [data-view="skuImage"]):has(.context-task-sidebar:hover) .main,
+body:is([data-view="promptOptimization"], [data-view="single"], [data-view="singleConversation"], [data-view="skuImage"]):has(.context-task-sidebar:focus-within) .main {
   margin-left: 270px;
 }
 
@@ -12060,6 +12060,7 @@ body:is([data-view="promptOptimization"], [data-view="single"], [data-view="skuI
 
 body[data-view="promptOptimization"] .context-task-sidebar [data-generation-task-group="suite"],
 body[data-view="single"] .context-task-sidebar [data-generation-task-group="single"],
+body[data-view="singleConversation"] .context-task-sidebar [data-generation-task-group="single_conversation"],
 body[data-view="skuImage"] .context-task-sidebar [data-generation-task-group="sku_image"] {
   display: grid;
 }
@@ -12361,7 +12362,7 @@ body[data-view="skuImage"] .context-task-sidebar [data-generation-task-group="sk
     padding-bottom: 96px;
   }
 
-  body:is([data-view="promptOptimization"], [data-view="single"], [data-view="skuImage"]) .main {
+  body:is([data-view="promptOptimization"], [data-view="single"], [data-view="singleConversation"], [data-view="skuImage"]) .main {
     margin-left: 0;
     padding-top: 152px;
   }
@@ -12401,8 +12402,8 @@ body[data-view="skuImage"] .context-task-sidebar [data-generation-task-group="sk
     transform: none;
   }
 
-  body:is([data-view="promptOptimization"], [data-view="single"], [data-view="skuImage"]):has(.context-task-sidebar:hover) .main,
-  body:is([data-view="promptOptimization"], [data-view="single"], [data-view="skuImage"]):has(.context-task-sidebar:focus-within) .main {
+  body:is([data-view="promptOptimization"], [data-view="single"], [data-view="singleConversation"], [data-view="skuImage"]):has(.context-task-sidebar:hover) .main,
+  body:is([data-view="promptOptimization"], [data-view="single"], [data-view="singleConversation"], [data-view="skuImage"]):has(.context-task-sidebar:focus-within) .main {
     margin-left: 0;
   }
 

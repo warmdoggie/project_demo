@@ -5,7 +5,7 @@
 }(typeof window !== "undefined" ? window : globalThis, () => {
   const DRAFT_STATUSES = Object.freeze(["draft", "uploading", "creating", "queued", "save_failed"]);
   const STATUS_SET = new Set(DRAFT_STATUSES);
-  const WORKFLOW_TYPES = new Set(["suite", "single"]);
+  const WORKFLOW_TYPES = new Set(["suite", "single", "single_conversation"]);
 
   function requiredString(value, field) {
     const normalized = String(value || "").trim();
@@ -17,7 +17,7 @@
     const userId = requiredString(draft.userId, "userId");
     const id = requiredString(draft.id, "id");
     const workflowType = requiredString(draft.workflowType, "workflowType");
-    if (!WORKFLOW_TYPES.has(workflowType)) throw new TypeError("workflowType must be suite or single");
+    if (!WORKFLOW_TYPES.has(workflowType)) throw new TypeError("workflowType must be suite, single, or single_conversation");
     const status = String(draft.status || "draft");
     if (!STATUS_SET.has(status)) throw new TypeError(`status must be one of: ${DRAFT_STATUSES.join(", ")}`);
     const createdAt = requiredString(draft.createdAt, "createdAt");
