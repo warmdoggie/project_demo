@@ -34,6 +34,15 @@ async function main() {
   process.env.STORAGE_DIR = await fs.mkdtemp(path.join(os.tmpdir(), "frame-revision-batches-"));
   process.env.APIMART_EXACT_EDIT_ENABLED = "true";
   process.env.APIMART_IMAGE_MODEL = "wan2.7-image";
+  const uploadsDir = path.join(process.env.STORAGE_DIR, "uploads");
+  await fs.mkdir(uploadsDir, { recursive: true });
+  await Promise.all([
+    "product.png",
+    "reference.png",
+    "source.png",
+    "apple.png",
+    "operator-source.png"
+  ].map((fileName) => fs.writeFile(path.join(uploadsDir, fileName), "fixture")));
   const apimartProvider = require("../providers/apimartProvider");
   const mockProvider = require("../providers/mockProvider");
   apimartProvider.generate = mockProvider.generate;
@@ -86,6 +95,10 @@ async function main() {
     expect(
       job.assetRoles?.sourceImageId === originalAssetIds[index],
       "Each suite revision must identify its selected generated image as the source"
+    );
+    expect(
+      job.prompt.systemInstruction?.includes("Image 1 is the current generated image and the sole revision baseline"),
+      "Each revision must tell the provider that the selected generated image is the sole revision baseline"
     );
     expect(job.inputAssetIds.includes(productAsset.id), "Each revision must retain the task product reference");
     expect(job.inputAssetIds.includes(referenceAsset.id), "Each revision must retain the task style reference");

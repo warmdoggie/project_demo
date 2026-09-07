@@ -1211,6 +1211,8 @@ function showView(requestedName) {
   }
   if (name !== "visualResearch") directVisualAnalysisWorkspace?.hide();
   document.body.dataset.view = name;
+  const activeWorkflow = ({ promptOptimization: "suite", single: "single", skuImage: "sku_image" })[name] || null;
+  generationWorkspaceTaskList?.setActiveWorkflow?.(activeWorkflow);
   Object.entries(views).forEach(([key, view]) => {
     view.el.classList.toggle("active", key === name);
   });
@@ -1220,6 +1222,7 @@ function showView(requestedName) {
   document.querySelector("#pageEyebrow").textContent = views[name].eyebrow;
   document.querySelector("#pageTitle").textContent = views[name].title;
   document.querySelector(".main").classList.toggle("canvas-mode", name === "single" || name === "singleConversation" || name === "precision");
+  if (name === "singleConversation") document.querySelector(".main").scrollTop = 0;
   if (name === "history") renderHistory();
   if (name === "workspace") renderWorkspace();
   if (name === "productLibrary") loadProductCards();
@@ -1237,8 +1240,10 @@ function showView(requestedName) {
     singleConversationWorkspace = window.FrameSingleConversationWorkspace.mount({
       root: views.singleConversation.el,
       request: apiRequest,
-      pollJob: ({ jobId }) => GenerationLifecycle.pollJob({
+      openImage: showImageLightbox,
+      pollJob: ({ jobId, onUpdate }) => GenerationLifecycle.pollJob({
         jobId,
+        onUpdate,
         fetchJob: loadBackendGeneration,
         intervalMs: 1000
       })
@@ -2882,13 +2887,20 @@ function renderTemuLibrarySelectionSummary(inputId, summaryId, defaultHint) {
   button.textContent = libraryAssets.length ? `已从素材库选择 ${libraryAssets.length} 张` : button.dataset.defaultLabel;
   summary.hidden = !libraryAssets.length && !productCardItems.length;
   summary.innerHTML = [
-    ...libraryAssets.map((asset) => `<span class="temu-library-selection-item"><img src="${escapeHtml(asset.thumbnailUrl || asset.url)}" alt="${escapeHtml(asset.fileName)}"><span>${escapeHtml(asset.fileName)}</span></span>`),
+    ...libraryAssets.map((asset) => `<span class="temu-library-selection-item"><img src="${escapeHtml(backendAssetUrl(asset.thumbnailUrl || asset.url))}" alt="${escapeHtml(asset.fileName)}"><span>${escapeHtml(asset.fileName)}</span><button type="button" class="temu-library-selection-remove" data-temu-library-remove="${escapeHtml(asset.id)}" aria-label="删除 ${escapeHtml(asset.fileName)}">×</button></span>`),
     ...productCardItems.map((item) => `
       <span class="temu-library-selection-item from-product-card">
         <img src="${escapeHtml(item.thumbnailUrl)}" alt="${escapeHtml(`${item.fileName}，${item.sourceLabel}`)}">
         <span>${escapeHtml(item.fileName)}<small class="product-card-material-source">${escapeHtml(item.sourceLabel)}</small></span>
       </span>`)
   ].join("");
+  summary.querySelectorAll("[data-temu-library-remove]").forEach((remove) => {
+    remove.addEventListener("click", (event) => {
+      event.preventDefault();
+      event.stopPropagation();
+      FrameAssetLibrary.remove(inputId, remove.dataset.temuLibraryRemove);
+    });
+  });
 }
 
 function renderSingleMaterialSelection(inputId) {
@@ -6307,7 +6319,5 @@ window.PrecisionWorkspace?.mount({ request: apiRequest, imageModelSelection });
 productStandardizationAvailability.initialize();
 
 const requestedView = new URLSearchParams(window.location.search).get("view");
-if (requestedView && views[requestedView]) {
-  showView(requestedView);
-}
+showView(requestedView && views[requestedView] ? requestedView : "request");
 }

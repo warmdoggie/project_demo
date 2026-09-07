@@ -8,6 +8,16 @@ async function main() {
   process.env.STORAGE_DRIVER = "json";
   process.env.AI_PROVIDER = "mock";
   process.env.VISUAL_ANALYZER_PROVIDER = "mock";
+  const uploadsDir = path.join(process.env.STORAGE_DIR, "uploads");
+  await fs.mkdir(uploadsDir, { recursive: true });
+  await Promise.all([
+    "04.png",
+    "04.gif",
+    "safe.png",
+    "latest.png",
+    "partial.png",
+    "fallback.png"
+  ].map((fileName) => fs.writeFile(path.join(uploadsDir, fileName), "fixture")));
   const apimartProvider = require("../providers/apimartProvider");
   const mockProvider = require("../providers/mockProvider");
   apimartProvider.generate = mockProvider.generate;

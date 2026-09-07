@@ -21,7 +21,7 @@ async function findBrowser() {
       return candidate;
     } catch { /* try the next installed browser */ }
   }
-  throw new Error("Chrome or Edge is required for sidebar navigation verification");
+  throw new Error("Chrome or Edge is required for dock navigation verification");
 }
 
 async function main() {
@@ -32,10 +32,10 @@ async function main() {
     const sourceHtml = await fs.readFile(path.join(projectRoot, "index.html"), "utf8");
     const withoutScripts = sourceHtml.replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi, "");
     const inspection = `<pre id="sidebarNavigationResult"></pre><script>
-      const labels = [...document.querySelectorAll('.nav-list .nav-item')]
+      const entries = [...document.querySelectorAll('.nav-list .nav-item')]
         .filter((item) => !item.hidden)
-        .map((item) => item.getAttribute('aria-label'));
-      document.querySelector('#sidebarNavigationResult').textContent = JSON.stringify(labels);
+        .map((item) => ({ label: item.getAttribute('aria-label'), view: item.dataset.view || '' }));
+      document.querySelector('#sidebarNavigationResult').textContent = JSON.stringify(entries);
     </script>`;
     await fs.writeFile(fixture, withoutScripts.replace("</body>", `${inspection}</body>`), "utf8");
 
@@ -49,12 +49,16 @@ async function main() {
 
     const match = result.stdout.match(/<pre id="sidebarNavigationResult">([^<]+)<\/pre>/);
     if (!match) throw new Error("Rendered sidebar navigation result was not found");
-    const labels = JSON.parse(match[1].replaceAll("&quot;", '"'));
-    assert(labels.includes("AI 视觉研究"), "Sidebar should retain AI 视觉研究");
-    assert(labels.includes("保存历史"), "Sidebar should retain 保存历史");
-    assert(labels.includes("美工工作台"), "Sidebar should retain 美工工作台");
-    assert(!labels.some((label) => label?.includes("严格标注模式")), "Sidebar should not expose 严格标注模式");
-    assert(!labels.includes("审核返修"), "Sidebar should not expose 审核返修");
+    const entries = JSON.parse(match[1].replaceAll("&quot;", '"'));
+    const labels = entries.map((entry) => entry.label);
+    const conversationEntry = entries.find((entry) => entry.label === "\u5bf9\u8bdd\u5f0f\u5355\u56fe");
+    assert.equal(conversationEntry?.view, "singleConversation",
+      "Dock should expose a dedicated conversational single-image entry");
+    assert(labels.includes("AI 视觉研究"), "Dock should retain AI 视觉研究");
+    assert(labels.includes("保存历史"), "Dock should retain 保存历史");
+    assert(!entries.some((entry) => entry.view === "workspace"), "Dock should hide the artist workspace entry");
+    assert(!labels.some((label) => label?.includes("严格标注模式")), "Dock should not expose 严格标注模式");
+    assert(!labels.includes("审核返修"), "Dock should not expose 审核返修");
     process.stdout.write(`${JSON.stringify({ ok: true })}\n`);
   } finally {
     await fs.rm(temporaryRoot, { recursive: true, force: true });

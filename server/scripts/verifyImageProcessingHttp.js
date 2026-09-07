@@ -126,6 +126,8 @@ async function main() {
   process.env.DEFAULT_ADMIN_PASSWORD = "ImageAdminPassword-2026!";
   process.env.DEFAULT_ADMIN_NAME = "Image Admin";
   process.env.AI_PROVIDER = "mock";
+  process.env.PROMPT_PIPELINE_DEFAULT = "legacy_v5";
+  process.env.PROMPT_PIPELINE_IDENTITY_CREATIVE_ENABLED = "false";
   process.env.VISUAL_ANALYZER_PROVIDER = "mock";
   process.env.CREATIVE_PLANNER_PROVIDER = "mock";
   process.env.COPY_AGENT_PROVIDER = "mock";

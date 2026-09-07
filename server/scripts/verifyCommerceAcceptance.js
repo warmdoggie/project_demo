@@ -180,7 +180,7 @@ async function main() {
 
     const packageJson = JSON.parse(fs.readFileSync(path.join(__dirname, "..", "..", "package.json"), "utf8"));
     assert.equal(
-      packageJson.scripts.preverify,
+      packageJson.scripts.preverify.split(" && ")[0],
       "npm run verify:commerce",
       "root verification must run the complete commerce acceptance suite first"
     );

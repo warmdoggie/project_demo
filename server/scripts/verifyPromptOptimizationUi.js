@@ -320,6 +320,9 @@ expect(html.includes('id="temuCreativeReferenceLibrarySummary"'), "Prompt style 
 expect(app.includes('inputId === "temuProductIdentityFiles"'), "Shared summary renderer handles Prompt product assets");
 expect(app.includes('inputId === "temuCreativeReferenceFiles"'), "Shared summary renderer handles Prompt style assets");
 expect(app.includes('class="temu-library-selection-item"'), "Prompt library summary renders selected asset rows");
+expect(app.includes('class="temu-library-selection-remove"'), "Prompt library summary exposes removal controls for selected assets");
+expect(app.includes("FrameAssetLibrary.remove(inputId, asset.id)"), "Prompt library summary removal updates the selected asset store");
+expect(app.includes('backendAssetUrl(asset.thumbnailUrl || asset.url)'), "Prompt library summary resolves asset URLs through the backend base URL");
 expect(app.includes("escapeHtml(asset.thumbnailUrl || asset.url)"), "Prompt library summary escapes selected asset URLs");
 expect(app.includes("escapeHtml(asset.fileName)"), "Prompt library summary escapes selected asset names");
 expect(html.includes('id="temuPlanItems"'), "Per-image prompt review region exists");

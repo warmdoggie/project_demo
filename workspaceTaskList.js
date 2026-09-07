@@ -258,7 +258,14 @@
     function setExpanded(workflowType, value) {
       if (!GROUPED_WORKFLOWS.includes(workflowType)) return;
       initializedExpansion = true;
+      if (value) GROUPED_WORKFLOWS.forEach((item) => expanded.set(item, false));
       expanded.set(workflowType, Boolean(value));
+      render(lastGroups);
+    }
+
+    function setActiveWorkflow(workflowType) {
+      initializedExpansion = true;
+      GROUPED_WORKFLOWS.forEach((item) => expanded.set(item, item === workflowType));
       render(lastGroups);
     }
 
@@ -489,7 +496,7 @@
       documentRef?.removeEventListener?.("visibilitychange", onVisibilityChange);
       render(groupWorkspaceEntries());
     }
-    return { dispose, refresh, setExpanded, setShowAll, start };
+    return { dispose, refresh, setActiveWorkflow, setExpanded, setShowAll, start };
   }
 
   return {
