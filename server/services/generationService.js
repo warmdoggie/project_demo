@@ -644,7 +644,9 @@ async function createGenerationJob(taskId, input, actorInput) {
   if (task.clientSubmissionId && !normalized.idempotencyKey) {
     throw createHttpError(400, "VALIDATION_ERROR", "idempotencyKey is required for a workspace task submission");
   }
-  const invalidAssets = normalized.inputAssetIds.filter((id) => !db.assets.some((asset) => asset.id === id && asset.taskId === taskId));
+  const invalidAssets = normalized.inputAssetIds.filter((id) => !db.assets.some((asset) => (
+    asset.id === id && asset.taskId === taskId && asset.deletionPending !== true
+  )));
   if (invalidAssets.length) throw createHttpError(400, "VALIDATION_ERROR", "inputAssetIds must belong to the task", { invalidAssetIds: invalidAssets });
   const inputAssets = normalized.inputAssetIds.map((id) => db.assets.find((asset) => asset.id === id));
   const availability = await Promise.all(inputAssets.map((asset) => isImageAssetAvailable(asset)));
@@ -699,6 +701,18 @@ async function createGenerationJob(taskId, input, actorInput) {
     if (currentTask.sidebarHiddenAt) {
       throw createHttpError(409, "TASK_SIDEBAR_HIDDEN", "Task was paused and removed from the sidebar");
     }
+    const pendingAssetIds = normalized.inputAssetIds.filter((assetId) => (
+      current.assets.find((asset) => asset.id === assetId)?.deletionPending === true
+    ));
+    if (pendingAssetIds.length) {
+      throw createHttpError(409, "ASSET_DELETION_PENDING", "An input image is pending permanent deletion", { pendingAssetIds });
+    }
+    if (normalized.parentVersionId) {
+      const parentVersion = current.generatedVersions.find((version) => version.id === normalized.parentVersionId);
+      if (!parentVersion || parentVersion.status === "deletion_pending") {
+        throw createHttpError(409, "VERSION_DELETION_PENDING", "The parent image is pending permanent deletion");
+      }
+    }
     const existing = normalized.idempotencyKey && current.generationJobs.find((item) => (
       item.taskId === taskId && item.idempotencyKey === normalized.idempotencyKey
     ));
@@ -737,6 +751,9 @@ async function createFidelityRepairJob(versionId, actorInput) {
   const actor = normalizeActor(actorInput);
   const initial = await readDatabase();
   const sourceVersion = initial.generatedVersions.find((candidate) => candidate.id === versionId);
+  if (sourceVersion?.status === "deletion_pending") {
+    throw createHttpError(409, "VERSION_DELETION_PENDING", "This image is pending permanent deletion");
+  }
   const sourceJob = sourceVersion && initial.generationJobs.find((candidate) => candidate.id === sourceVersion.jobId);
   if (sourceJob) assertPipelineCreationEnabled(sourceJob.pipelineVersion || "legacy_v5");
   const initialBinding = fidelityRepairBindingForSource(initial, versionId);
@@ -752,6 +769,9 @@ async function createFidelityRepairJob(versionId, actorInput) {
   await updateDatabase((db) => {
     const existingBinding = fidelityRepairBindingForSource(db, versionId);
     const context = canonicalIdentityRepairContext(db, versionId, existingBinding);
+    if (context.version.status === "deletion_pending") {
+      throw createHttpError(409, "VERSION_DELETION_PENDING", "This image is pending permanent deletion");
+    }
     const currentTask = db.tasks.find((candidate) => candidate.id === context.version.taskId);
     if (!currentTask) ownershipInconsistent(actor, "Generated version parent task is missing");
     requireOwnerWrite(actor, currentTask.ownerUserId);
@@ -1185,6 +1205,9 @@ async function retryPromptVerification(versionId, actorInput) {
   const db = await readDatabase();
   const version = db.generatedVersions.find((candidate) => candidate.id === versionId);
   if (!version) throw createHttpError(404, "NOT_FOUND", "Generated version was not found");
+  if (version.status === "deletion_pending") {
+    throw createHttpError(409, "VERSION_DELETION_PENDING", "This image is pending permanent deletion");
+  }
   const task = db.tasks.find((candidate) => candidate.id === version.taskId);
   if (!task) ownershipInconsistent(actor, "Generated version parent task is missing");
   requireOwnerWrite(actor, task.ownerUserId);

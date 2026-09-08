@@ -344,20 +344,26 @@ async function createExactEditOperation(itemId, input = {}, actorInput) {
     createdBy: actor.id,
     createdAt: now
   };
-  await updateDatabase((current) => appendAuditLog({
-    ...current,
-    precisionItems: current.precisionItems.map((candidate) => candidate.id === item.id
-      ? { ...candidate, status: "ai_processing", updatedAt: now }
-      : candidate),
-    precisionOperations: [operation, ...current.precisionOperations]
-  }, {
-    actorId: operation.createdBy,
-    action: "precision_operation.queued",
-    entityType: "precisionOperation",
-    entityId: operation.id,
-    metadata: { taskId: item.taskId, precisionItemId: item.id },
-    createdAt: now
-  }));
+  await updateDatabase((current) => {
+    const requestedIds = [sourceImageId, ...replacementReferenceIds, ...referenceIds];
+    if (requestedIds.some((id) => current.assets.find((asset) => asset.id === id)?.deletionPending === true)) {
+      throw createHttpError(409, "ASSET_DELETION_PENDING", "An image is pending permanent deletion");
+    }
+    return appendAuditLog({
+      ...current,
+      precisionItems: current.precisionItems.map((candidate) => candidate.id === item.id
+        ? { ...candidate, status: "ai_processing", updatedAt: now }
+        : candidate),
+      precisionOperations: [operation, ...current.precisionOperations]
+    }, {
+      actorId: operation.createdBy,
+      action: "precision_operation.queued",
+      entityType: "precisionOperation",
+      entityId: operation.id,
+      metadata: { taskId: item.taskId, precisionItemId: item.id },
+      createdAt: now
+    });
+  });
   try {
     const created = await generationService.createGenerationJob(item.taskId, {
       operationMode,

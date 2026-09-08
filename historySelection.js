@@ -116,6 +116,85 @@
     return { adopt, candidates, invalidate, isBusy };
   }
 
+  function createBatchDeletionController(options) {
+    let latestGeneration = 0;
+    let busyGeneration = null;
+
+    function candidates() {
+      const selectedIds = options.getSelectedIds();
+      return options.getRecords().filter((record) => (
+        selectedIds.has(record.id)
+        && Boolean(record.versionId)
+        && !record.hasEverBeenAdopted
+        && options.canMutate(record)
+      ));
+    }
+
+    function isCurrent(request) {
+      return request.generation === latestGeneration
+        && request.identityKey === options.getIdentityKey()
+        && request.contextKey === options.getContextKey();
+    }
+
+    function invalidate() {
+      latestGeneration += 1;
+      busyGeneration = null;
+    }
+
+    function isBusy() {
+      return busyGeneration !== null;
+    }
+
+    function submissionIds(targets = candidates()) {
+      return [...new Set(targets.flatMap((record) => (
+        record.status === "deletion_pending" && Array.isArray(record.deletionBatchVersionIds)
+          ? record.deletionBatchVersionIds
+          : [record.versionId]
+      )))];
+    }
+
+    async function remove() {
+      if (isBusy()) return { status: "busy", count: 0 };
+      const targets = candidates();
+      if (!targets.length) return { status: "empty", count: 0 };
+      const request = {
+        generation: ++latestGeneration,
+        identityKey: options.getIdentityKey(),
+        contextKey: options.getContextKey()
+      };
+      busyGeneration = request.generation;
+
+      try {
+        const versionIds = submissionIds(targets);
+        const result = await options.submitVersionIds(versionIds);
+        if (!isCurrent(request)) {
+          return {
+            status: "stale",
+            count: versionIds.length,
+            result,
+            identityMatches: request.identityKey === options.getIdentityKey()
+          };
+        }
+        targets.forEach((record) => options.removeSelected(record.id));
+        return { status: "succeeded", count: versionIds.length, ids: targets.map((record) => record.id), result };
+      } catch (error) {
+        if (!isCurrent(request)) {
+          return {
+            status: "stale",
+            count: 0,
+            error,
+            identityMatches: request.identityKey === options.getIdentityKey()
+          };
+        }
+        return { status: "failed", count: 0, error };
+      } finally {
+        if (busyGeneration === request.generation) busyGeneration = null;
+      }
+    }
+
+    return { candidates, invalidate, isBusy, remove, submissionIds };
+  }
+
   async function downloadSequential(records, options) {
     const succeeded = [];
     const failed = [];
@@ -142,6 +221,7 @@
   return {
     adoptableSelectedRecords,
     createBatchAdoptionController,
+    createBatchDeletionController,
     createState,
     downloadSequential,
     filterRecords

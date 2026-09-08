@@ -223,6 +223,9 @@ async function manualApproveVerification(versionId, reason, actorInput) {
       throw createHttpError(409, "FIDELITY_MISMATCH_REQUIRES_REGENERATION", "明确的产品不一致不能通过普通人工确认，必须重新生成");
     }
     const version = db.generatedVersions.find((candidate) => candidate.id === versionId);
+    if (version?.status === "deletion_pending") {
+      throw createHttpError(409, "VERSION_DELETION_PENDING", "This image is pending permanent deletion");
+    }
     const now = new Date().toISOString();
     updated = {
       ...report,

@@ -760,6 +760,7 @@ let currentHistoryRecords = new Map();
 let currentHistorySource = "backend";
 let visibleHistoryRecords = [];
 let historyDownloadInProgress = false;
+let historyRecordDeletionInProgress = false;
 let historyRenderGeneration = 0;
 let historyPage = 1;
 let historyPageLoading = false;
@@ -1140,6 +1141,18 @@ const historyAdoptionController = window.HistorySelection.createBatchAdoptionCon
   canMutate: (record) => FrameWorkspaceAccess.canMutate(record.ownerUserId),
   submitVersionIds: (versionIds) => apiRequest("/api/versions/selection", {
     method: "PATCH",
+    body: { versionIds }
+  }),
+  removeSelected: (id) => historySelectionState.remove(id)
+});
+const historyDeletionController = window.HistorySelection.createBatchDeletionController({
+  getIdentityKey: () => currentUser?.id && currentUser?.role ? `${currentUser.id}:${currentUser.role}` : "guest",
+  getContextKey: () => historyRenderGeneration,
+  getRecords: () => [...currentHistoryRecords.values()],
+  getSelectedIds: () => historySelectionState.selectedIds,
+  canMutate: (record) => FrameWorkspaceAccess.canMutate(record.ownerUserId),
+  submitVersionIds: (versionIds) => apiRequest("/api/versions", {
+    method: "DELETE",
     body: { versionIds }
   }),
   removeSelected: (id) => historySelectionState.remove(id)
@@ -3266,6 +3279,7 @@ function updateAuthUI(user) {
     workspaceRefreshCoordinator.invalidate();
     historyRenderGeneration += 1;
     historyAdoptionController.invalidate();
+    historyDeletionController.invalidate();
     historySelectionState.clear();
     historyPage = 1;
     historyHasBackendPage = false;
@@ -4208,6 +4222,9 @@ function backendHistoryItemToRecord(item) {
     title: item.title || item.productName || "Untitled result",
     prompt: item.prompt || "",
     imageUrl: item.thumbnailUrl || item.url || "",
+    status: item.status,
+    deletionBatchId: item.deletionBatchId,
+    deletionBatchVersionIds: item.deletionBatchVersionIds,
     isRemote: true,
     hasEverBeenAdopted: Boolean(item.hasEverBeenAdopted),
     adoptionEligible: Boolean(item.adoptionEligible),
@@ -4770,12 +4787,16 @@ function updateHistorySelectionControls() {
   const selectedVisibleCount = visibleDownloadable.filter((record) => selectedIds.has(record.id)).length;
   const adoptableRecords = historyAdoptionController.candidates();
   const adoptionInProgress = historyAdoptionController.isBusy();
-  const operationInProgress = historyDownloadInProgress || adoptionInProgress || historyPageLoading;
+  const deletableRecords = historyDeletionController.candidates();
+  const deletableCount = historyDeletionController.submissionIds(deletableRecords).length;
+  const deletionInProgress = historyDeletionController.isBusy();
+  const operationInProgress = historyDownloadInProgress || historyRecordDeletionInProgress || adoptionInProgress || deletionInProgress || historyPageLoading;
   const selectVisible = document.querySelector("#historySelectVisible");
   const selectedCount = document.querySelector("#historySelectedCount");
   const adoptableCount = document.querySelector("#historyAdoptableCount");
   const downloadButton = document.querySelector("#historyDownloadSelected");
   const adoptButton = document.querySelector("#historyAdoptSelected");
+  const deleteButton = document.querySelector("#historyDeleteSelected");
 
   selectVisible.checked = visibleDownloadable.length > 0 && selectedVisibleCount === visibleDownloadable.length;
   selectVisible.indeterminate = selectedVisibleCount > 0 && selectedVisibleCount < visibleDownloadable.length;
@@ -4786,6 +4807,10 @@ function updateHistorySelectionControls() {
   downloadButton.textContent = historyDownloadInProgress ? `正在发起 ${selectedIds.size} 张下载` : "保存到本地";
   adoptButton.disabled = operationInProgress || adoptableRecords.length === 0;
   adoptButton.textContent = adoptionInProgress ? `正在采纳 ${adoptableRecords.length} 张…` : "采纳选中图片";
+  deleteButton.disabled = operationInProgress || deletableCount === 0;
+  deleteButton.textContent = deletionInProgress
+    ? `正在删除 ${deletableCount} 张…`
+    : deletableCount > 0 ? `永久删除可删除的 ${deletableCount} 张` : "永久删除选中图片";
   document.querySelectorAll("[data-history-filter], [data-history-adoption-filter]")
     .forEach((button) => { button.disabled = operationInProgress; });
   const paginationControls = window.HistoryPagination.controlState(historyPagination, operationInProgress);
@@ -4805,6 +4830,8 @@ function updateHistorySelectionControls() {
       checkbox.checked = selected;
       checkbox.disabled = operationInProgress || checkbox.dataset.downloadable !== "true";
     }
+    const deleteButton = card.querySelector("[data-delete-history]");
+    if (deleteButton) deleteButton.disabled = operationInProgress;
   });
 }
 
@@ -4924,7 +4951,9 @@ function renderHistoryRecords(allRecords, historySource = "backend") {
     const readOnlyBadge = currentUser?.role === "admin" && !FrameWorkspaceAccess.canMutate(record.ownerUserId)
       ? '<span class="workspace-read-only">\u53ea\u8bfb</span>'
       : "";
-    const adoptionStatus = record.adoptionEligible !== true
+    const adoptionStatus = record.status === "deletion_pending"
+      ? '<span class="history-adoption-status is-blocked">待继续删除</span>'
+      : record.adoptionEligible !== true
       ? `<span class="history-adoption-status is-blocked" title="${escapeHtml(record.adoptionBlockedReason || "\u4ec5\u771f\u5b9e\u751f\u6210\u56fe\u7247\u53ef\u91c7\u7eb3")}">\u4e0d\u53ef\u91c7\u7eb3</span>`
       : record.hasEverBeenAdopted
         ? '<span class="history-adoption-status is-adopted">\u5df2\u91c7\u7eb3</span>'
@@ -4973,7 +5002,7 @@ function clearHistorySelectionForNavigation() {
 
 document.querySelectorAll("[data-history-filter]").forEach((button) => {
   button.addEventListener("click", () => {
-    if (historyPageLoading || historyDownloadInProgress || historyAdoptionController.isBusy()) return;
+    if (historyPageLoading || historyDownloadInProgress || historyAdoptionController.isBusy() || historyDeletionController.isBusy()) return;
     document.querySelectorAll("[data-history-filter]").forEach((item) => item.classList.remove("active"));
     button.classList.add("active");
     currentHistoryFilter = button.dataset.historyFilter;
@@ -4984,7 +5013,7 @@ document.querySelectorAll("[data-history-filter]").forEach((button) => {
 
 document.querySelectorAll("[data-history-adoption-filter]").forEach((button) => {
   button.addEventListener("click", () => {
-    if (historyPageLoading || historyDownloadInProgress || historyAdoptionController.isBusy()) return;
+    if (historyPageLoading || historyDownloadInProgress || historyAdoptionController.isBusy() || historyDeletionController.isBusy()) return;
     document.querySelectorAll("[data-history-adoption-filter]").forEach((item) => item.classList.remove("active"));
     button.classList.add("active");
     currentHistoryAdoptionFilter = button.dataset.historyAdoptionFilter;
@@ -4995,7 +5024,7 @@ document.querySelectorAll("[data-history-adoption-filter]").forEach((button) => 
 
 document.querySelector("#historyPagination").addEventListener("click", (event) => {
   const button = event.target.closest("[data-history-page]");
-  if (!button || button.disabled || historyPageLoading || historyDownloadInProgress || historyAdoptionController.isBusy()) return;
+  if (!button || button.disabled || historyPageLoading || historyDownloadInProgress || historyAdoptionController.isBusy() || historyDeletionController.isBusy()) return;
   const targetPage = Number(button.dataset.historyPage);
   if (!Number.isInteger(targetPage) || targetPage < 1 || targetPage === historyPage) return;
   clearHistorySelectionForNavigation();
@@ -5005,7 +5034,7 @@ document.querySelector("#historyPagination").addEventListener("click", (event) =
 document.querySelector("#historyGrid").addEventListener("click", async (event) => {
   const selectInput = event.target.closest("[data-select-history]");
   if (selectInput) {
-    if (!selectInput.disabled && !historyDownloadInProgress && !historyAdoptionController.isBusy()) {
+    if (!selectInput.disabled && !historyDownloadInProgress && !historyAdoptionController.isBusy() && !historyDeletionController.isBusy()) {
       historySelectionState.toggle(selectInput.dataset.selectHistory);
       updateHistorySelectionControls();
     }
@@ -5014,8 +5043,11 @@ document.querySelector("#historyGrid").addEventListener("click", async (event) =
 
   const deleteButton = event.target.closest("[data-delete-history]");
   if (deleteButton) {
+    if (deleteButton.disabled || historyDownloadInProgress || historyRecordDeletionInProgress || historyAdoptionController.isBusy() || historyDeletionController.isBusy()) return;
+    historyRecordDeletionInProgress = true;
     deleteButton.disabled = true;
     deleteButton.textContent = "\u5220\u9664\u4e2d";
+    updateHistorySelectionControls();
     try {
       await deleteHistoryRecord(deleteButton.dataset.deleteHistory, deleteButton.dataset.deleteRemote === "true");
       historySelectionState.remove(deleteButton.dataset.deleteHistory);
@@ -5024,6 +5056,9 @@ document.querySelector("#historyGrid").addEventListener("click", async (event) =
       deleteButton.disabled = false;
       deleteButton.textContent = "\u5220\u9664";
       alert(`\u5220\u9664\u5931\u8d25\uff1a${error.message}`);
+    } finally {
+      historyRecordDeletionInProgress = false;
+      updateHistorySelectionControls();
     }
     return;
   }
@@ -5036,7 +5071,7 @@ document.querySelector("#historyGrid").addEventListener("click", async (event) =
 });
 
 document.querySelector("#historySelectVisible").addEventListener("change", () => {
-  if (historyDownloadInProgress || historyAdoptionController.isBusy()) return;
+  if (historyDownloadInProgress || historyAdoptionController.isBusy() || historyDeletionController.isBusy()) return;
   historySelectionState.toggleVisible(visibleHistoryRecords);
   updateHistorySelectionControls();
 });
@@ -5094,7 +5129,7 @@ function saveHistoryBlob(blob, fileName) {
 }
 
 document.querySelector("#historyAdoptSelected").addEventListener("click", async () => {
-  if (historyDownloadInProgress || historyAdoptionController.isBusy()) return;
+  if (historyDownloadInProgress || historyRecordDeletionInProgress || historyAdoptionController.isBusy() || historyDeletionController.isBusy()) return;
   const pendingCount = historyAdoptionController.candidates().length;
   if (!pendingCount) return;
   setHistoryDownloadFeedback(`正在采纳 ${pendingCount} 张…`);
@@ -5114,8 +5149,43 @@ document.querySelector("#historyAdoptSelected").addEventListener("click", async 
   updateHistorySelectionControls();
 });
 
+document.querySelector("#historyDeleteSelected").addEventListener("click", async () => {
+  if (historyDownloadInProgress || historyRecordDeletionInProgress || historyAdoptionController.isBusy() || historyDeletionController.isBusy()) return;
+  const pendingCount = historyDeletionController.submissionIds().length;
+  if (!pendingCount) return;
+  if (!window.confirm(`永久删除选中的 ${pendingCount} 张未采纳图片？将从数据库移除记录，并删除未被其他记录共享的 OSS 文件；已采纳图片会自动保留。此操作不可恢复。`)) return;
+
+  setHistoryDownloadFeedback(`正在永久删除 ${pendingCount} 张图片…`);
+  const deletion = historyDeletionController.remove();
+  updateHistorySelectionControls();
+  const outcome = await deletion;
+  if (outcome.status === "stale") {
+    if (outcome.identityMatches) {
+      setHistoryDownloadFeedback(outcome.error
+        ? `批量删除未完成：${outcome.error.message || "请重试"}，正在刷新待处理记录。`
+        : `已永久删除 ${outcome.count} 条记录，正在刷新历史。`);
+      await renderHistory();
+    }
+    return;
+  }
+  if (outcome.status === "failed") {
+    setHistoryDownloadFeedback(`批量删除失败：${outcome.error?.message || "请稍后重试"}`);
+    updateHistorySelectionControls();
+    return;
+  }
+  if (outcome.status === "succeeded") {
+    const cleanupFailures = Number(outcome.result?.storageCleanupFailedCount || 0);
+    const storageDeleted = Number(outcome.result?.storageDeletedCount || 0);
+    setHistoryDownloadFeedback(cleanupFailures
+      ? `已删除 ${outcome.count} 条数据库记录和 ${storageDeleted} 个 OSS 文件；${cleanupFailures} 个文件清理失败，请联系管理员。`
+      : `已永久删除 ${outcome.count} 条记录，并清理 ${storageDeleted} 个 OSS 文件。`);
+    await renderHistory();
+  }
+  updateHistorySelectionControls();
+});
+
 document.querySelector("#historyDownloadSelected").addEventListener("click", async () => {
-  if (historyDownloadInProgress || historyAdoptionController.isBusy()) return;
+  if (historyDownloadInProgress || historyRecordDeletionInProgress || historyAdoptionController.isBusy() || historyDeletionController.isBusy()) return;
   const records = historySelectionState.snapshot()
     .map((id) => currentHistoryRecords.get(id))
     .filter((record) => record?.imageUrl);

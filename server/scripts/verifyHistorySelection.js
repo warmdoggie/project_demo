@@ -1,6 +1,7 @@
 const {
   adoptableSelectedRecords,
   createBatchAdoptionController,
+  createBatchDeletionController,
   createState,
   downloadSequential,
   filterRecords
@@ -173,7 +174,75 @@ async function main() {
   expect(stale.status === "stale", "An identity change makes the old response stale");
   expect(staleState.selectedIds.has("suite-new-v1"), "A stale success cannot mutate the current selection");
 
-  console.log(JSON.stringify({ ok: true, cases: 22 }, null, 2));
+  const deletionState = createState();
+  ["suite-new-v1", "single-adopted", "foreign"].forEach((id) => deletionState.toggle(id));
+  const deletedSubmissions = [];
+  const deletionController = createBatchDeletionController({
+    getIdentityKey: () => "user_a",
+    getContextKey: () => "history_1",
+    getRecords: () => adoptionRecords,
+    getSelectedIds: () => deletionState.selectedIds,
+    canMutate: (record) => record.ownerUserId === "user_a",
+    submitVersionIds: async (ids) => {
+      deletedSubmissions.push(ids);
+      return { deletedCount: ids.length, storageDeletedCount: 2, storageCleanupFailedCount: 0 };
+    },
+    removeSelected: (id) => deletionState.remove(id)
+  });
+  const deletion = await deletionController.remove();
+  expect(deletion.status === "succeeded" && deletion.count === 1, "Batch deletion removes writable unadopted selected records");
+  expect(deletedSubmissions[0].join(",") === "version_suite_v1", "Batch deletion retains adopted versions and submits persisted version ids");
+  expect(deletionState.selectedIds.has("single-adopted"), "Adopted selections remain retained");
+  expect(deletionState.selectedIds.has("foreign"), "Read-only selections are never submitted or cleared");
+
+  const failedDeletionState = createState();
+  failedDeletionState.toggle("suite-new-v1");
+  const failedDeletionController = createBatchDeletionController({
+    getIdentityKey: () => "user_a",
+    getContextKey: () => "history_1",
+    getRecords: () => adoptionRecords,
+    getSelectedIds: () => failedDeletionState.selectedIds,
+    canMutate: () => true,
+    submitVersionIds: async () => { throw Object.assign(new Error("storage unavailable"), { status: 503 }); },
+    removeSelected: (id) => failedDeletionState.remove(id)
+  });
+  const failedDeletion = await failedDeletionController.remove();
+  expect(failedDeletion.status === "failed" && failedDeletion.error.status === 503, "Batch deletion reports request failure");
+  expect(failedDeletionState.selectedIds.has("suite-new-v1"), "Failed deletion preserves the selection for retry");
+
+  const pendingState = createState();
+  pendingState.toggle("pending-delete");
+  let pendingSubmission = [];
+  const pendingController = createBatchDeletionController({
+    getIdentityKey: () => "user_a",
+    getContextKey: () => "history_1",
+    getRecords: () => [{
+      id: "pending-delete", versionId: "version_pending_a", ownerUserId: "user_a",
+      status: "deletion_pending", deletionBatchVersionIds: ["version_pending_a", "version_pending_b"]
+    }],
+    getSelectedIds: () => pendingState.selectedIds,
+    canMutate: () => true,
+    submitVersionIds: async (ids) => { pendingSubmission = ids; return { deletedCount: 2 }; },
+    removeSelected: (id) => pendingState.remove(id)
+  });
+  await pendingController.remove();
+  expect(pendingSubmission.join(",") === "version_pending_a,version_pending_b", "A visible pending item retries its complete persisted deletion batch");
+
+  let staleContext = "history_1";
+  const staleFailureController = createBatchDeletionController({
+    getIdentityKey: () => "user_a",
+    getContextKey: () => staleContext,
+    getRecords: () => [adoptionRecords[0]],
+    getSelectedIds: () => new Set([adoptionRecords[0].id]),
+    canMutate: () => true,
+    submitVersionIds: async () => { staleContext = "history_2"; throw new Error("OSS unavailable"); },
+    removeSelected: () => undefined
+  });
+  const staleFailure = await staleFailureController.remove();
+  expect(staleFailure.status === "stale" && staleFailure.identityMatches && staleFailure.error.message === "OSS unavailable",
+    "A same-identity stale failure remains discoverable and refreshable");
+
+  console.log(JSON.stringify({ ok: true, cases: 30 }, null, 2));
 }
 
 main().catch((error) => {

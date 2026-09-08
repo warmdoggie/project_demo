@@ -52,6 +52,8 @@ function buildHistoryItem(version, db, actor, generatedAssetIds) {
     versionNumber: version.versionNumber || 1,
     candidateIndex: version.candidateIndex || 1,
     status: version.status,
+    deletionBatchId: version.deletionBatchId,
+    deletionBatchVersionIds: version.deletionBatchVersionIds,
     isSelected: Boolean(version.isSelected),
     hasEverBeenAdopted: selectionCountOf(version) > 0,
     adoptionEligible,

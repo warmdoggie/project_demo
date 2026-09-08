@@ -104,6 +104,9 @@ async function createJob(sourceId, input = {}, actorInput) {
   await updateDatabase((db) => {
     const { source, collection } = findSource(db, normalizedSourceId);
     authorizeSource(db, source, collection, actor, "write");
+    if (source.deletionPending === true) {
+      throw createHttpError(409, "ASSET_DELETION_PENDING", "The source image is pending permanent deletion");
+    }
     validateSource(source);
     const existing = db.imageProcessingJobs.find((job) => (
       job.requestedSourceAssetId === normalizedSourceId

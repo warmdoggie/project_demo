@@ -18,6 +18,9 @@ async function createRevisionBatch(input = {}, actorInput) {
   const db = await readDatabase();
   const versions = versionIds.map((id) => db.generatedVersions.find((version) => version.id === id));
   if (versions.some((version) => !version)) throw createHttpError(404, "NOT_FOUND", "One or more versions were not found");
+  if (versions.some((version) => version.status === "deletion_pending")) {
+    throw createHttpError(409, "VERSION_DELETION_PENDING", "An image is pending permanent deletion");
+  }
   for (const version of versions) {
     const parent = db.tasks.find((candidate) => candidate.id === version.taskId);
     if (!parent) ownershipInconsistent(actor, "Revision batch parent task is missing");
