@@ -1595,6 +1595,8 @@ RESOLVED_SHA=${options.resolvedSha || expectedSha}
 OLD_SHA=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
 GIT_MODE=${options.gitMode || "clean"}
 EXISTING_CONTAINERS='${options.existingContainers || ""}'
+EXISTING_IMAGES='${(options.existingImages || []).join(" ")}'
+IMAGE_REMOVE_FAIL=${options.imageRemoveFails ? "true" : "false"}
 FAIL_HEALTH=${options.failHealth || "none"}
 FAIL_LOOPBACK=${options.failLoopback ? "true" : "false"}
 MIHOMO_ACTIVE=${options.mihomoActive ? "true" : "false"}
@@ -1632,6 +1634,15 @@ sudo() {
 docker() {
   printf 'docker:%s:IMAGE_TAG=%s\\n' "$*" "\${IMAGE_TAG:-}" >> "$EVENT_FILE"
   if [[ "$1 $2" == "ps -a" ]]; then printf '%s\\n' "$EXISTING_CONTAINERS"; return; fi
+  if [[ "$1 $2" == "image ls" ]]; then
+    for image in $EXISTING_IMAGES; do printf '%s\\n' "$image"; done
+    return
+  fi
+  if [[ "$1 $2" == "image rm" ]]; then
+    [[ "$IMAGE_REMOVE_FAIL" != true ]]
+    return
+  fi
+  if [[ "$1 $2" == "builder prune" ]]; then return; fi
   if [[ "$1 $2" == "image inspect" ]]; then printf '%s\\n' "\${*: -1}" | sed 's/^frame-app://'; return; fi
   if [[ "$1" == compose && "$*" == *" stop app"* ]]; then
     if [[ "$STOP_FAIL" == true ]]; then printf 'stop-failed\\n' >> "$EVENT_FILE"; return 1; fi
@@ -1704,6 +1715,7 @@ install() {
 chown() { :; }
 chmod() { :; }
 mv() {
+  printf 'mv:%s\\n' "$*" >> "$EVENT_FILE"
   if [[ "\${*: -1}" == */production.env ]]; then
     ENV_MOVE_COUNT=$((ENV_MOVE_COUNT + 1))
     if [[ "$RESTORE_FAIL" == true && "$ENV_MOVE_COUNT" -ge 2 ]]; then printf 'env-restore-failed\\n' >> "$EVENT_FILE"; return 1; fi
@@ -1719,6 +1731,8 @@ function verifyReleaseRuntime(temporaryRoot) {
   const source = readRequired("deploy/scripts/release.sh");
   const NEW_SHA = "0123456789abcdef0123456789abcdef01234567";
   const OLD_SHA = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+  const FIXED_ROLLBACK_SHA = "6918f33ad3f9e445b70d97a078d7b7c4efdb876e";
+  const STALE_SHA = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
 
   function scenario(name, options = {}) {
     const frameRoot = path.join(temporaryRoot, name, "srv", "frame");
@@ -1749,7 +1763,15 @@ function verifyReleaseRuntime(temporaryRoot) {
     return { result, events: fs.readFileSync(eventFile, "utf8"), frameRoot, appDir, envFile: path.join(envDir, "production.env"), releasesDir };
   }
 
-  const existing = scenario("existing");
+  const existing = scenario("existing", {
+    existingImages: [
+      `frame-app:${NEW_SHA}`,
+      `frame-app:${OLD_SHA}`,
+      `frame-app:${FIXED_ROLLBACK_SHA}`,
+      `frame-app:${STALE_SHA}`,
+      "frame-app:manual-debug"
+    ]
+  });
   const release = existing.result;
   assert.equal(release.error, undefined, "Git Bash must be available for release runtime verification");
   assert.equal(release.status, 0, `A clean exact release must succeed against isolated stubs: ${release.stderr}`);
@@ -1763,6 +1785,29 @@ function verifyReleaseRuntime(temporaryRoot) {
   assert(eventIndex("http://127.0.0.1:3000/api/health") < eventIndex("https://frame.heciai.net/api/health"), "Loopback health must precede public HTTPS health");
   assert.equal(fs.readFileSync(path.join(existing.releasesDir, "state"), "utf8"), `${NEW_SHA}\n${OLD_SHA}\n`, "Successful release must atomically publish current and previous in one state artifact");
   assert.equal(fs.existsSync(path.join(existing.releasesDir, "current")), false, "Release must not create a drifting current file");
+  assert(eventIndex("mv:") < eventIndex(`docker:image rm -- frame-app:${STALE_SHA}`),
+    "Historical image cleanup must run only after authoritative state publication");
+  assert(eventIndex(`docker:image rm -- frame-app:${STALE_SHA}`) >= 0,
+    "A successful release must delete obsolete immutable FRAME images");
+  for (const retainedSha of [NEW_SHA, OLD_SHA, FIXED_ROLLBACK_SHA]) {
+    assert.equal(eventIndex(`docker:image rm -- frame-app:${retainedSha}`), -1,
+      `Cleanup must preserve retained release image ${retainedSha}`);
+  }
+  assert.equal(eventIndex("docker:image rm -- frame-app:manual-debug"), -1,
+    "Cleanup must not delete non-SHA FRAME image tags");
+  assert(eventIndex("docker:builder prune --force --filter until=168h") > eventIndex(`docker:image rm -- frame-app:${STALE_SHA}`),
+    "Old BuildKit cache must be pruned after obsolete release images");
+
+  const cleanupFailure = scenario("cleanup-failure", {
+    existingImages: [`frame-app:${NEW_SHA}`, `frame-app:${STALE_SHA}`],
+    imageRemoveFails: true
+  });
+  assert.equal(cleanupFailure.result.status, 0,
+    "Post-publication image cleanup failure must not roll back a healthy published release");
+  assert.equal(fs.readFileSync(path.join(cleanupFailure.releasesDir, "state"), "utf8"), `${NEW_SHA}\n${OLD_SHA}\n`,
+    "Cleanup failure must preserve the published release state");
+  assert.match(cleanupFailure.result.stderr, /historical image cleanup failed/i,
+    "Cleanup failure must be visible to operators without misreporting release activation");
 
   const activeWithoutAuthorization = scenario("mihomo-active-without-authorization", { mihomoActive: true });
   assert.notEqual(activeWithoutAuthorization.result.status, 0, "An active Mihomo Stage B route must require explicit per-release authorization");
@@ -2039,7 +2084,7 @@ function verifyReleaseRuntime(temporaryRoot) {
   });
   assert.equal(resumedFirst.result.status, 0, `Exact first-release recovery must succeed without deleting initialized data: ${resumedFirst.result.stderr}`);
   assert.equal(fs.readFileSync(path.join(resumedFirst.releasesDir, "state"), "utf8"), `${NEW_SHA}\n\n`, "Recovered first release must publish the exact SHA only after backup");
-  assert.doesNotMatch(resumedFirst.events, /git:.*fetch|git:.*checkout|docker:build/, "First-release recovery must not fetch, checkout, or rebuild");
+  assert.doesNotMatch(resumedFirst.events, /git:.*fetch|git:.*checkout|docker:build /, "First-release recovery must not fetch, checkout, or rebuild");
   const resumeEvents = resumedFirst.events.trim().split(/\r?\n/);
   assert(resumeEvents.findIndex((entry) => entry.includes("up -d app")) < resumeEvents.indexOf("backup"), "Recovery must re-run app health before its verified baseline backup");
   assert(resumeEvents.some((entry) => entry.includes("https://frame.heciai.net/api/health")), "Recovery must verify public HTTPS after ingress cutover");

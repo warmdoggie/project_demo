@@ -34,6 +34,8 @@ ORIGINAL_APP_VERSION=""
 ORIGINAL_APP_VERSION_PRESENT="false"
 MIHOMO_ROUTE_ACTIVE="false"
 MIHOMO_ROUTE_REFRESH_CONFIRMED="false"
+FIXED_ROLLBACK_SHA="6918f33ad3f9e445b70d97a078d7b7c4efdb876e"
+BUILD_CACHE_RETENTION_HOURS="168"
 
 cleanup() {
   local exit_code="$?"
@@ -396,6 +398,35 @@ record_release() {
   mv -- "$STATE_TEMP" "$STATE_FILE" || return 1
 }
 
+cleanup_old_release_artifacts() {
+  local current_sha="$1"
+  local previous_sha="$2"
+  local image listing tag
+  local cleanup_failed="false"
+
+  listing="$(docker image ls frame-app --format '{{.Repository}}:{{.Tag}}')" || return 1
+  while IFS= read -r image || [[ -n "$image" ]]; do
+    [[ "$image" == frame-app:* ]] || continue
+    tag="${image#frame-app:}"
+    is_full_sha "$tag" || continue
+    if [[ "$tag" == "$current_sha" || "$tag" == "$previous_sha" || "$tag" == "$FIXED_ROLLBACK_SHA" ]]; then
+      continue
+    fi
+    docker image rm -- "$image" || cleanup_failed="true"
+  done <<< "$listing"
+
+  docker builder prune --force --filter "until=${BUILD_CACHE_RETENTION_HOURS}h" || cleanup_failed="true"
+  [[ "$cleanup_failed" == "false" ]]
+}
+
+cleanup_after_successful_release() {
+  local current_sha="$1"
+  local previous_sha="$2"
+  if ! cleanup_old_release_artifacts "$current_sha" "$previous_sha"; then
+    printf 'warning: historical image cleanup failed after successful release; current and rollback images were retained\n' >&2
+  fi
+}
+
 postgres_directory_is_new() {
   [[ -d "$POSTGRES_DIR" && ! -L "$POSTGRES_DIR" ]] || return 1
   local unexpected_entry
@@ -493,6 +524,7 @@ resume_first_release() {
   if ! record_release "$sha" ""; then
     fail_after_activation "$sha" "" "first-release recovery state publication failed"
   fi
+  cleanup_after_successful_release "$sha" ""
   printf 'first-release recovery complete: %s\n' "$sha"
 }
 
@@ -574,6 +606,7 @@ perform_release() {
   if ! record_release "$RELEASE_SHA" "$CURRENT_SHA"; then
     fail_after_activation "$RELEASE_SHA" "$CURRENT_SHA" "healthy release state publication failed"
   fi
+  cleanup_after_successful_release "$RELEASE_SHA" "$CURRENT_SHA"
   printf 'release complete: %s\n' "$RELEASE_SHA"
 }
 
