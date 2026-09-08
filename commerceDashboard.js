@@ -47,8 +47,8 @@
     return [...new Set(String(value || "").split(/[\s,，;；]+/).map((item) => item.trim()).filter(Boolean))];
   }
 
-  function filterProductPerformanceRows(rows = [], spusText = "") {
-    const platformSpus = new Set(normalizeSpuInput(spusText));
+  function filterProductPerformanceRows(rows = [], { savedSpus = [] } = {}) {
+    const platformSpus = new Set(savedSpus.map((spu) => String(spu || "").trim()).filter(Boolean));
     if (!platformSpus.size) return [];
     return rows.filter((row) => platformSpus.has(String(row.platformSpu || "").trim()));
   }
@@ -64,6 +64,10 @@
         requestedTo: to
       }
     };
+  }
+
+  function apiRequestOptions(method, body) {
+    return { method, body };
   }
 
   function buildProductPerformanceRows(rows = []) {
@@ -493,7 +497,7 @@
     }
 
     function renderProductTable(sourceRows) {
-      const rows = buildProductPerformanceRows(filterProductPerformanceRows(sourceRows, elements.spuInput.value));
+      const rows = buildProductPerformanceRows(filterProductPerformanceRows(sourceRows, { savedSpus }));
       elements.productTableBody.replaceChildren();
       elements.productTableSummary.textContent = `共 ${rows.length} 个商品 · 点击行查看详情`;
       for (const row of rows) {
@@ -522,7 +526,6 @@
           try {
             await request(`/api/commerce/my-spus/${encodeURIComponent(row.platformSpu)}`, { method: "DELETE" });
             savedSpus = savedSpus.filter((spu) => spu !== row.platformSpu);
-            elements.spuInput.value = savedSpus.join("\n");
             renderProductTable(sourceRows);
           } catch (error) { elements.status.textContent = error?.message || "删除 SPU 失败"; }
         });
@@ -549,7 +552,7 @@
     }
 
     async function loadProductPerformance() {
-      if (!normalizeSpuInput(elements.spuInput.value).length) {
+      if (!savedSpus.length) {
         renderProductTable([]);
         return;
       }
@@ -588,7 +591,7 @@
       stores = storeData.stores || [];
       listings = listingData.listings || [];
       savedSpus = (savedSpuData.spus || []).map((item) => item.platformSpu);
-      elements.spuInput.value = savedSpus.join("\n");
+      elements.spuInput.value = "";
       elements.fixture.hidden = status.isTestData !== true;
       renderSelectors();
       await loadProductPerformance();
@@ -609,11 +612,6 @@
     });
     elements.from.addEventListener("change", () => { void loadDashboard(); void loadProductPerformance(); });
     elements.to.addEventListener("change", () => { void loadDashboard(); void loadProductPerformance(); });
-    elements.spuInput.addEventListener("input", () => {
-      selectedProduct = null;
-      elements.trendDetail.hidden = true;
-      renderProductTable([]);
-    });
     elements.trendMetricButtons.forEach((button) => button.addEventListener("click", () => {
       trendMetricKey = button.dataset.commerceTrendMetric;
       renderSelectedTrend();
@@ -630,7 +628,7 @@
       elements.sync.disabled = true;
       try {
         const spus = normalizeSpuInput(elements.spuInput.value);
-        await request("/api/commerce/my-spus", { method: "POST", body: JSON.stringify({ platformSpus: spus }) });
+        await request("/api/commerce/my-spus", apiRequestOptions("POST", { platformSpus: spus }));
         savedSpus = [...new Set([...savedSpus, ...spus])];
         const response = await request("/api/commerce/traffic-refresh-requests", {
           ...trafficRefreshRequestOptions({
@@ -639,6 +637,7 @@
             to: elements.to.value
           })
         });
+        elements.spuInput.value = "";
         elements.status.textContent = statusCopy(response.refreshRequest.status);
         if (shouldPollTrafficRefresh(response.refreshRequest.status)) {
           startTrafficRefreshPolling(response.refreshRequest.id);
@@ -653,10 +652,10 @@
       event.preventDefault();
       const form = new FormData(elements.mappingForm);
       try {
-        await request(`/api/commerce/listings/${encodeURIComponent(elements.listing.value)}/mapping`, {
-          method: "PATCH",
-          body: JSON.stringify({ productCardId: form.get("productCardId"), productSkuId: form.get("productSkuId") || null })
-        });
+        await request(`/api/commerce/listings/${encodeURIComponent(elements.listing.value)}/mapping`, apiRequestOptions("PATCH", {
+          productCardId: form.get("productCardId"),
+          productSkuId: form.get("productSkuId") || null
+        }));
         elements.feedback.textContent = "商品映射已保存";
       } catch (error) { elements.feedback.textContent = error?.message || "商品映射失败"; }
     });
@@ -665,17 +664,14 @@
       const form = new FormData(elements.deployForm);
       const sourceType = form.get("sourceType");
       try {
-        await request(`/api/commerce/listings/${encodeURIComponent(elements.listing.value)}/main-image-deployments`, {
-          method: "POST",
-          body: JSON.stringify({
+        await request(`/api/commerce/listings/${encodeURIComponent(elements.listing.value)}/main-image-deployments`, apiRequestOptions("POST", {
             sourceType,
             generatedVersionId: sourceType === "frame_generated" ? form.get("imageId") : null,
             productImageId: sourceType === "user_upload" ? form.get("imageId") : null,
             effectiveFrom: new Date(form.get("effectiveFrom")).toISOString(),
             confirmedLive: form.get("confirmedLive") === "on",
             operatorNote: form.get("operatorNote") || null
-          })
-        });
+        }));
         elements.feedback.textContent = "主图使用记录已保存";
         await loadDashboard();
       } catch (error) { elements.feedback.textContent = error?.message || "主图记录保存失败"; }
@@ -685,6 +681,7 @@
   }
 
   const api = {
+    apiRequestOptions,
     buildTrafficTrendRows,
     buildProductPerformanceRows,
     calculateTrafficSummary,

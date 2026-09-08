@@ -204,6 +204,9 @@ const html = fs.readFileSync(path.join(root, "index.html"), "utf8");
 const app = fs.readFileSync(path.join(root, "app.js"), "utf8");
 const workspace = fs.readFileSync(path.join(root, "promptOptimizationWorkspace.js"), "utf8");
 const styles = fs.readFileSync(path.join(root, "styles.css"), "utf8");
+expect(html.includes('data-local-file-picker="temuProductIdentityFiles"'), "Product image upload card explicitly targets its native file input");
+expect(html.includes('data-local-file-picker="temuCreativeReferenceFiles"'), "Reference image upload card explicitly targets its native file input");
+expect(workspace.includes('input.disabled = false;') && workspace.includes('input.click();'), "Visible upload cards re-enable and open their native file picker explicitly");
 const workspaceA = createPromptOptimizationWorkspaceState();
 const workspaceB = createPromptOptimizationWorkspaceState();
 workspaceA.restore({ productName: "A", suiteSlotDrafts: [{ slotType: "hero" }] });
@@ -375,7 +378,7 @@ expect(styles.includes(".temu-suite-results .suite-artboards"), "Final results u
 expect(styles.includes(".temu-verification-status"), "Verification states have explicit styling");
 expect(!styles.includes('[data-slot-status="manual_review_required"]::before'), "Manual review never covers the generated image");
 expect(styles.includes(".suite-fidelity-badge"), "Manual review uses a compact badge");
-expect(html.includes('<script src="promptOptimizationWorkspace.js"></script>'), "Workspace script is loaded");
+expect(html.includes('<script src="promptOptimizationWorkspace.js?v=upload-picker-v2"></script>'), "Workspace script is loaded with the upload-picker cache version");
 expect(
   !["temuIngredients", "temuAccessories", "temuCraft", "temuAfterSales"]
     .some((id) => html.includes(`id="${id}"`) || app.includes(`"${id}"`) || workspace.includes(`"${id}"`)),

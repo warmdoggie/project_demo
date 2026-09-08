@@ -304,9 +304,9 @@
               <span class="product-card-source-badge" id="promptOptimizationProductCardSource" hidden></span>
             </div>
             <div class="temu-field-grid" data-identity-standard-flow>
-              <label class="temu-upload-field"><span>产品白底图 / 身份图 *</span><small>至少 1 张；Logo、包装文字、结构和颜色需清晰可见</small><span class="temu-upload-card-control"><span class="temu-upload-card-icon">▧</span><span class="temu-upload-card-copy"><b>添加产品图片</b><small>支持多选 · JPG、PNG、WebP</small></span><span class="temu-upload-card-add">＋</span></span><input class="file-upload-native-input" id="temuProductIdentityFiles" type="file" accept="image/*" multiple><div id="temuProductIdentityFilePreviews" class="temu-local-file-previews" aria-live="polite"></div><div id="temuProductIdentityLibrarySummary" class="temu-library-selection-summary" aria-live="polite" hidden></div></label>
+              <label class="temu-upload-field"><span>产品白底图 / 身份图 *</span><small>至少 1 张；Logo、包装文字、结构和颜色需清晰可见</small><span class="temu-upload-card-control" data-local-file-picker="temuProductIdentityFiles"><span class="temu-upload-card-icon">▧</span><span class="temu-upload-card-copy"><b>添加产品图片</b><small>支持多选 · JPG、PNG、WebP</small></span><span class="temu-upload-card-add">＋</span></span><input class="file-upload-native-input" id="temuProductIdentityFiles" type="file" accept="image/*" multiple><div id="temuProductIdentityFilePreviews" class="temu-local-file-previews" aria-live="polite"></div><div id="temuProductIdentityLibrarySummary" class="temu-library-selection-summary" aria-live="polite" hidden></div></label>
               <button type="button" class="reference-library-button compact" data-reference-library-target="temuProductIdentityFiles">从素材库选择产品图</button>
-              <label class="temu-upload-field"><span>创意参考图</span><small>可为 0 张；只参考构图、光影、氛围和排版，不复制参考产品</small><span class="temu-upload-card-control"><span class="temu-upload-card-icon">◇</span><span class="temu-upload-card-copy"><b>添加参考图片</b><small>可选 · 支持多选</small></span><span class="temu-upload-card-add">＋</span></span><input class="file-upload-native-input" id="temuCreativeReferenceFiles" type="file" accept="image/*" multiple><div id="temuCreativeReferenceFilePreviews" class="temu-local-file-previews" aria-live="polite"></div><div id="temuCreativeReferenceLibrarySummary" class="temu-library-selection-summary" aria-live="polite" hidden></div></label>
+              <label class="temu-upload-field"><span>创意参考图</span><small>可为 0 张；只参考构图、光影、氛围和排版，不复制参考产品</small><span class="temu-upload-card-control" data-local-file-picker="temuCreativeReferenceFiles"><span class="temu-upload-card-icon">◇</span><span class="temu-upload-card-copy"><b>添加参考图片</b><small>可选 · 支持多选</small></span><span class="temu-upload-card-add">＋</span></span><input class="file-upload-native-input" id="temuCreativeReferenceFiles" type="file" accept="image/*" multiple><div id="temuCreativeReferenceFilePreviews" class="temu-local-file-previews" aria-live="polite"></div><div id="temuCreativeReferenceLibrarySummary" class="temu-library-selection-summary" aria-live="polite" hidden></div></label>
               <button type="button" class="reference-library-button compact" data-reference-library-target="temuCreativeReferenceFiles">从素材库选择参考图</button>
               <div class="temu-creative-brief-mode temu-field-wide" data-identity-only>
                 <label class="temu-field"><span>创意输入方式</span><select id="temuCreativeInputMode"><option value="freeform" selected>自由描述（原流程）</option><option value="curated_template">套图模板规划</option></select><small>默认不变；只有选择套图模板后，才会使用独立的模板概括提示词。</small></label>
@@ -1639,7 +1639,7 @@
   <script src="suiteBriefTemplates.js"></script>
   <script src="visualResearchWorkspace.js"></script>
   <script src="directVisualAnalysisWorkspace.js"></script>
-  <script src="promptOptimizationWorkspace.js"></script>
+  <script src="promptOptimizationWorkspace.js?v=upload-picker-v2"></script>
   <script src="precisionSourceMetadata.js"></script>
   <script src="precisionWorkspace.js"></script>
   <script src="commerceDashboard.js"></script>

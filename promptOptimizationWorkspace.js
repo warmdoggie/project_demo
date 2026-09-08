@@ -1955,6 +1955,15 @@ if (typeof document !== "undefined") (function definePromptOptimizationWorkspace
       captureDraft();
     });
   });
+  document.querySelectorAll("[data-local-file-picker]").forEach((button) => {
+    button.addEventListener("click", (event) => {
+      event.preventDefault();
+      const input = document.querySelector(`#${button.dataset.localFilePicker}`);
+      if (!input) return;
+      input.disabled = false;
+      input.click();
+    });
+  });
   root.querySelectorAll("[data-temu-stage]").forEach((button) => {
     button.addEventListener("click", () => setWorkspaceStage(button.dataset.temuStage));
   });

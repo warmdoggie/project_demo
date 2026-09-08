@@ -61,12 +61,17 @@ assert.equal(shortProductTitle("短商品名"), "短商品名");
 assert.deepEqual(normalizeSpuInput(" SPU-1\nSPU-2, SPU-1 "), ["SPU-1", "SPU-2"],
   "the import box must support newline/comma-separated SPUs without duplicates");
 const historicalProducts = [{ platformSpu: "SPU-1" }, { platformSpu: "SPU-2" }, { platformSpu: "SPU-3" }];
-assert.deepEqual(filterProductPerformanceRows(historicalProducts, ""), [],
-  "an empty import box must not surface every previously imported product");
-assert.deepEqual(filterProductPerformanceRows(historicalProducts, " SPU-2\nSPU-1 "), [
+assert.deepEqual(filterProductPerformanceRows(historicalProducts, {
+  savedSpus: ["SPU-2", "SPU-1"],
+  draftInput: ""
+}), [
   { platformSpu: "SPU-1" },
   { platformSpu: "SPU-2" }
-], "the product table must only show explicitly entered SPUs");
+], "clearing the import draft must not hide persisted SPUs");
+assert.deepEqual(filterProductPerformanceRows(historicalProducts, {
+  savedSpus: [],
+  draftInput: "SPU-1"
+}), [], "a draft SPU must not appear before it is imported");
 assert.deepEqual(trafficRefreshRequestOptions({
   spusText: "SPU-1\nSPU-2",
   from: "2026-08-25",
@@ -175,4 +180,4 @@ assert.match(css, /\.commerce-product-table th,\s*\.commerce-product-table td\s*
 assert.match(css, /\.commerce-table-scroll\s*\{[^}]*max-height:\s*640px;/s,
   "the primary product table must use more of a large screen vertically");
 
-console.log(JSON.stringify({ ok: true, cases: 20 }, null, 2));
+console.log(JSON.stringify({ ok: true, cases: 21 }, null, 2));

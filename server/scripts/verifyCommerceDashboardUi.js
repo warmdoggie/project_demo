@@ -5,6 +5,7 @@ const path = require("node:path");
 const root = path.join(__dirname, "..", "..");
 const html = fs.readFileSync(path.join(root, "index.html"), "utf8");
 const {
+  apiRequestOptions,
   canRequestTrafficRefresh,
   canTriggerSync,
   createLatestRequestGate,
@@ -15,6 +16,13 @@ const {
   trafficRefreshRequestOptions,
   trafficRefreshStatusPath
 } = require("../../commerceDashboard");
+
+assert.equal(typeof apiRequestOptions, "function",
+  "commerce writes must expose one object-body request boundary");
+assert.deepEqual(apiRequestOptions("POST", { platformSpus: ["SPU-1"] }), {
+  method: "POST",
+  body: { platformSpus: ["SPU-1"] }
+}, "apiRequest must receive an object body so it serializes commerce writes exactly once");
 
 assert.match(html, /data-view="commerce"/, "sidebar must link to the commerce dashboard");
 assert.match(html, /id="commerceView"/, "commerce view landmark must exist");
@@ -64,4 +72,4 @@ const second = gate.next();
 assert.equal(gate.isCurrent(first), false, "older filter responses must be suppressed");
 assert.equal(gate.isCurrent(second), true);
 
-console.log(JSON.stringify({ ok: true, cases: 21 }, null, 2));
+console.log(JSON.stringify({ ok: true, cases: 22 }, null, 2));

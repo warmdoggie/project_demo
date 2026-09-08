@@ -56,7 +56,34 @@
 
 Search by the visible message first, then by module, workflow, status code, or symptom. Treat every entry as versioned evidence, not a substitute for reproducing the current failure.
 
-<<<<<<< HEAD
+## 商品经营页点击“导入 / 刷新商品数据”后显示 `Unexpected server error`
+
+- Module: `commerceDashboard.js`, `app.js`, `server/scripts/verifyCommerceDashboardUi.js`
+- Trigger: 在商品经营页输入至少一个平台 SPU 后点击“导入 / 刷新商品数据”。
+- Error signature: `POST /api/commerce/my-spus` 返回 HTTP 400；服务端记录 `Unexpected token '"', ""{\"platfo"... is not valid JSON`，页面状态区显示 `Unexpected server error`。
+- Misleading wrapper: 固定采集器已经正常运行，店铺与商品只读接口也正常，但通用错误文案容易把问题误判为采集器、领星登录或 PostgreSQL 故障。
+- Root cause: `commerceDashboard.js` 的经营写请求先对 body 调用 `JSON.stringify()`，而全局 `apiRequest()` 会再次序列化所有非 `FormData` body，导致服务端收到 JSON 字符串包裹的 JSON 文本并在 body-parser 边界拒绝请求；商品映射和主图登记存在相同调用错误。
+- Fix: 经营看板的保存 SPU、商品映射和主图登记统一向 `apiRequest()` 传递对象 body，由全局请求封装仅序列化一次。
+- Regression test: `server/scripts/verifyCommerceDashboardUi.js` 验证经营写请求边界返回对象 body；新增断言在修复前以 `actual 'undefined' !== expected 'function'` RED，修复后与 22 项经营看板检查一起 GREEN。
+- Verification: `npm.cmd run verify:commerce`
+- Evidence: PostgreSQL 错误事件 `error_1788766080617_03c0836de7d2`、`error_1788766088212_cc803c7e6197`、`error_1788766092563_ecc2ee48a5fe` 及 `2026-09-07` 工作树 RED/GREEN 验证。
+- Confirmed: `2026-09-07`
+- Supersedes: None
+
+## 商品经营页按回车或清空导入框后已导入数据消失
+
+- Module: `commerceDashboard.js`, `server/scripts/verifyCommerceTrafficDashboardUi.js`
+- Trigger: 已导入 SPU 并看到商品经营数据后，在平台 SPU 导入框中按回车、编辑或清空内容。
+- Error signature: 商品经营表立即变为空状态并提示“当前日期范围暂无商品数据，请输入 SPU 后导入”，刷新页面后数据重新出现。
+- Misleading wrapper: 页面仍可显示“数据刷新成功”，服务端也保留了用户 SPU 和经营指标，因此现象看起来像采集结果时有时无。
+- Root cause: `renderProductTable()` 使用导入框的实时文本过滤商品，且导入框的 `input` 事件无条件用空数据重绘表格；临时草稿状态错误地成为持久商品列表的展示来源。
+- Fix: 商品表只以服务端加载并在导入后更新的 `savedSpus` 为展示条件；导入框只承担新增输入，页面打开和导入成功后保持空白，输入事件不再清空商品表。
+- Regression test: `server/scripts/verifyCommerceTrafficDashboardUi.js` 证明空白导入草稿仍展示持久 SPU，未导入草稿不会提前展示；修复前以 `actual []` 对比两个持久商品 RED，修复后 21 项经营流量看板检查 GREEN。
+- Verification: `npm.cmd run verify:commerce`
+- Evidence: `2026-09-07` 用户复现截图及工作树 RED/GREEN 验证。
+- Confirmed: `2026-09-07`
+- Supersedes: None
+
 ## 套图第一步只显示 GPT Image 2 / Nano Banana Pro，看不到 TOS
 
 - Module: `index.html`, `server/scripts/verifyPromptOptimizationUi.js`, `server/scripts/verifyImageModelSelectionUi.js`
@@ -68,6 +95,9 @@ Search by the visible message first, then by module, workflow, status code, or s
 - Regression test: 浏览器断言在修复前明确失败并报告 `TOS provider selector is still inside the hidden generation bar`；`server/scripts/verifyPromptOptimizationUi.js` 增加相同结构断言并经历 RED/GREEN，图片模型 UI 验证器确认 TOS 选项仍由模型目录提供。
 - Verification: `npm.cmd run verify:prompt-optimization-ui`; `npm.cmd run verify:image-model-selection-ui`; `npm.cmd run encoding:check`; `git diff --check`
 - Evidence: Observed working-tree browser assertion and verifier RED/GREEN evidence on `2026-09-02`.
+- Confirmed: `2026-09-02`
+- Supersedes: None
+
 ## `Copy suggestion adds unsupported numbers` for `三合一` → `3-in-1`
 
 - Module: `server/agents/openaiCompatiblePromptCopyAgent.js`, `server/agents/promptContractRunner.js`, `server/services/promptOptimizationService.js`, `server/scripts/verifyPromptCopyAgent.js`
@@ -108,7 +138,8 @@ Search by the visible message first, then by module, workflow, status code, or s
 - Verification: `node server/scripts/verifyRevisionBatches.js`; `npm.cmd run verify:providers`; `npm.cmd run verify:async-generation`; `node server/scripts/verifySingleConversationContext.js`; `npm.cmd run verify:ui-v2`
 - Evidence: `2026-09-02` working-tree inspection of task `task_1788340665524_11039a3f8d34` showed a valid V1→V2→V3 lineage whose V2 and V3 Jobs both used `operationMode: generate` with `sourceImageId`, while the visible outputs substantially redesigned the image; observed working-tree RED/GREEN verifier evidence.
 - Confirmed: `2026-09-02`
-=======
+- Supersedes: None
+
 ## 精修提交显示 `You do not have permission for this action`
 
 - Module: `server/routes/precisionWorkflows.js`, `server/middleware/auth.js`, `precisionWorkspace.js`, `server/scripts/verifyPrecisionHttp.js`
@@ -121,7 +152,6 @@ Search by the visible message first, then by module, workflow, status code, or s
 - Verification: `npm.cmd run verify:precision-http`; `npm.cmd run verify:precision-domain`; `npm.cmd run verify:precision-ui`; `npm.cmd run verify:workspace-isolation`; `npm.cmd run encoding:check`; `git diff --check`
 - Evidence: `2026-09-03` 线上脱敏错误事件及隔离热修复工作树中的 HTTP RED/GREEN 结果。
 - Confirmed: `2026-09-03`
->>>>>>> codex/copy-review-hotfix
 - Supersedes: None
 
 ## 商品事实输入框同时弹出系统历史和浏览器自动填充记录
