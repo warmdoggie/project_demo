@@ -101,12 +101,12 @@ async function verifyConversationEntryUsesAnIndependentCreateThenReviseFlow() {
 
   await controller.submit({
     prompt: "Pale pink background",
-    modelConfig: { model: "gemini-3-pro-image-preview-official", size: "4:5" }
+    modelConfig: { model: "gemini-3-pro-image-preview-official", size: "4:5", resolution: "4K" }
   });
   controller.removeFile(controller.getState().fixedFiles[0].id);
   await controller.submit({
     prompt: "Make it lighter",
-    modelConfig: { model: "gpt-image-2", size: "16:9" }
+    modelConfig: { model: "gpt-image-2", size: "16:9", resolution: "1K" }
   });
 
   const taskCreate = requests.find((item) => item.url === "/api/tasks");
@@ -121,7 +121,8 @@ async function verifyConversationEntryUsesAnIndependentCreateThenReviseFlow() {
     assert.deepEqual(generation.body.modelConfig, {
       size: "4:5",
       quality: "draft",
-      model: "gemini-3-pro-image-preview-official"
+      model: "gemini-3-pro-image-preview-official",
+      resolution: "4K"
     });
   assert.match(generation.body.prompt.systemInstruction, /P1, P2/,
     "The provider should receive the user's P-image numbering convention");
@@ -137,7 +138,7 @@ async function verifyConversationEntryUsesAnIndependentCreateThenReviseFlow() {
     instruction: "Make it lighter",
     targetScopes: [],
     referenceAssetIds: ["asset_p2"],
-    modelConfig: { model: "gpt-image-2", size: "16:9" }
+    modelConfig: { model: "gpt-image-2", size: "16:9", resolution: "1K" }
   });
   assert.deepEqual(controller.getState().turns.map((turn) => turn.prompt), [
     "Pale pink background",
@@ -215,7 +216,7 @@ async function verifyGeneratedConversationImageOpensPreview() {
 
   const ids = [
     "singleConversationForm", "singleConversationPrompt", "singleConversationFiles",
-    "singleConversationModel", "singleConversationRatio",
+    "singleConversationModel", "singleConversationRatio", "singleConversationResolution",
     "singleConversationContextList", "singleConversationThread", "singleConversationStatus",
     "singleConversationSubmit", "singleConversationContextCount"
   ];
@@ -223,7 +224,9 @@ async function verifyGeneratedConversationImageOpensPreview() {
   elements.singleConversationPrompt.value = "Create the first image";
   elements.singleConversationModel.value = "gpt-image-2";
   elements.singleConversationRatio.value = "9:16";
+  elements.singleConversationResolution.value = "4K";
   let submittedGenerationConfig = null;
+  let submittedRevisionConfig = null;
   let revisionReferenceAssetIds = null;
   const polledJobIds = [];
 
@@ -251,6 +254,7 @@ async function verifyGeneratedConversationImageOpensPreview() {
         }
         if (url === "/api/revision-batches") {
           revisionReferenceAssetIds = options.body?.referenceAssetIds || null;
+          submittedRevisionConfig = options.body?.modelConfig || null;
           return { jobs: [{ id: "job_revision" }] };
         }
         if (url === "/api/tasks/task_resume") {
@@ -308,8 +312,9 @@ async function verifyGeneratedConversationImageOpensPreview() {
     assert.deepEqual(submittedGenerationConfig, {
       size: "9:16",
       quality: "draft",
-      model: "gpt-image-2"
-    }, "The composer model and ratio selectors should control the submitted generation config");
+      model: "gpt-image-2",
+      resolution: "4K"
+    }, "The composer model, ratio, and resolution selectors should control the submitted generation config");
     assert.equal(
       elements.singleConversationFiles.disabled,
       false,
@@ -319,7 +324,13 @@ async function verifyGeneratedConversationImageOpensPreview() {
     await elements.singleConversationFiles.dispatch("change");
     assert.equal(elements.singleConversationContextList.children.length, 2);
     elements.singleConversationPrompt.value = "Use the new reference where helpful";
+    elements.singleConversationResolution.value = "1K";
     await elements.singleConversationForm.dispatch("submit", { preventDefault() {} });
+    assert.deepEqual(submittedRevisionConfig, {
+      model: "gpt-image-2",
+      size: "9:16",
+      resolution: "1K"
+    }, "Resolution changes should apply to later conversational revisions");
     assert.deepEqual(revisionReferenceAssetIds, ["asset_product", "asset_product"],
       "A newly added reference should join the existing conversation references");
     const resultImage = createdElements.find((element) => element.tagName === "IMG" && element.src === "/generated-preview.png");
@@ -355,6 +366,7 @@ async function verifyGeneratedConversationImageOpensPreview() {
     elements.singleConversationPrompt.value = "Unsent A";
     elements.singleConversationModel.value = "gpt-image-2";
     elements.singleConversationRatio.value = "16:9";
+    elements.singleConversationResolution.value = "4K";
     elements.singleConversationFiles.files = [{ name: "pending-a.png", type: "image/png" }];
     await elements.singleConversationFiles.dispatch("change");
     controller.disposeActiveTask();
@@ -364,6 +376,7 @@ async function verifyGeneratedConversationImageOpensPreview() {
     elements.singleConversationPrompt.value = "Unsent B";
     elements.singleConversationModel.value = "gemini-3-pro-image-preview-official";
     elements.singleConversationRatio.value = "4:5";
+    elements.singleConversationResolution.value = "1K";
     controller.disposeActiveTask();
     controller.openServerTask({
       task: { id: "task_form_a", workflowType: "single_conversation" }, assets: [], versions: [], jobs: []
@@ -371,8 +384,9 @@ async function verifyGeneratedConversationImageOpensPreview() {
     assert.deepEqual({
       prompt: elements.singleConversationPrompt.value,
       model: elements.singleConversationModel.value,
-      ratio: elements.singleConversationRatio.value
-    }, { prompt: "Unsent A", model: "gpt-image-2", ratio: "16:9" },
+      ratio: elements.singleConversationRatio.value,
+      resolution: elements.singleConversationResolution.value
+    }, { prompt: "Unsent A", model: "gpt-image-2", ratio: "16:9", resolution: "4K" },
     "Unsent composer state must remain partitioned by server task");
     assert.deepEqual(controller.getState().fixedFiles.map((entry) => entry.name), ["pending-a.png"],
       "A cached task must preserve locally pending context files across a coordinated switch");

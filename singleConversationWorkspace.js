@@ -298,6 +298,7 @@
     const filesInput = root.querySelector("#singleConversationFiles");
     const modelInput = root.querySelector("#singleConversationModel");
     const ratioInput = root.querySelector("#singleConversationRatio");
+    const resolutionInput = root.querySelector("#singleConversationResolution");
     const contextCount = root.querySelector("#singleConversationContextCount");
     const contextList = root.querySelector("#singleConversationContextList");
     const thread = root.querySelector("#singleConversationThread");
@@ -307,14 +308,16 @@
     const defaultFormState = {
       promptText: "",
       model: modelInput.value,
-      ratio: ratioInput.value
+      ratio: ratioInput.value,
+      resolution: resolutionInput.value
     };
 
     function currentFormState() {
       return {
         promptText: promptInput.value,
         model: modelInput.value,
-        ratio: ratioInput.value
+        ratio: ratioInput.value,
+        resolution: resolutionInput.value
       };
     }
 
@@ -575,6 +578,7 @@
       const operationController = controller;
       const operationModel = modelInput.value;
       const operationRatio = ratioInput.value;
+      const operationResolution = resolutionInput.value;
       let operationKey = workspaceKey(operationRef);
       const operationEpoch = lifecycleEpoch;
       const assertCurrent = () => {
@@ -591,7 +595,8 @@
           prompt,
           modelConfig: {
             model: operationModel,
-            size: operationRatio
+            size: operationRatio,
+            resolution: operationResolution
           },
           onTaskCreated: async (task) => {
             if (operationRef.source !== "local-draft") return;
@@ -644,6 +649,7 @@
       promptInput.value = formState.promptText || "";
       modelInput.value = formState.model || defaultFormState.model;
       ratioInput.value = formState.ratio || defaultFormState.ratio;
+      resolutionInput.value = formState.resolution || defaultFormState.resolution;
       const state = controller.getState();
       submitButton.disabled = state.phase === "generating";
       submitButton.textContent = state.latestVersion ? "发送修改" : "生成第一张";
@@ -663,7 +669,8 @@
       activatePartition(workspaceRef, initialState, {
         promptText: saved.promptText || "",
         model: saved.model,
-        ratio: saved.ratio
+        ratio: saved.ratio,
+        resolution: saved.resolution
       });
       if (initialState.fixedFiles?.some((entry) => entry?.file)) {
         dirtyContextKeys.add(workspaceKey(workspaceRef));
