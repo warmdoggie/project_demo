@@ -388,65 +388,23 @@ async function main() {
     stillEnglishRecoveryCalls += 1;
     return { data: historicalEnglishStyle, meta: { provider: "mock", resolvedModel: "mock" } };
   };
+  let historicalStylePlanned;
   try {
-    await expectReject(() => generatePlanItems(historicalStyleCreated.plan.id, "designer_1"), "VALIDATION_ERROR",
-      "A recovery response that remains English fails closed");
+    historicalStylePlanned = await generatePlanItems(historicalStyleCreated.plan.id, "designer_1");
   } finally {
     promptVisualAnalyzer.analyzeStyle = originalStillEnglishAnalyzer;
   }
   const afterStillEnglish = await readDatabase();
   const stillEnglishPlan = afterStillEnglish.promptOptimizationPlans.find((plan) => plan.id === historicalStyleCreated.plan.id);
-  expect(stillEnglishRecoveryCalls === 1, "Historical language recovery makes only one analyzer call");
+  expect(stillEnglishRecoveryCalls === 0, "Historical English Style IR no longer triggers language recovery");
   expect(JSON.stringify(stillEnglishPlan.styleIr) === JSON.stringify(historicalEnglishStyle),
-    "A recovery response that remains English does not overwrite historical Style IR");
-  expect(!afterStillEnglish.promptOptimizationItems.some((item) => item.planId === historicalStyleCreated.plan.id),
-    "Failed historical Style IR recovery creates no Prompt items");
-
-  const originalConcurrentStyleAnalyzer = promptVisualAnalyzer.analyzeStyle;
-  let concurrentStyleRecoveryCalls = 0;
-  promptVisualAnalyzer.analyzeStyle = async (input) => {
-    concurrentStyleRecoveryCalls += 1;
-    await updateDatabase((db) => ({
-      ...db,
-      promptOptimizationPlans: db.promptOptimizationPlans.map((plan) => plan.id === historicalStyleCreated.plan.id
-        ? { ...plan, userDirection: "并发修改后的方向", updatedAt: new Date(Date.now() + 1000).toISOString() }
-        : plan)
-    }));
-    return mockPromptVisualAnalyzer.analyzeStyle(input);
-  };
-  try {
-    await expectReject(() => generatePlanItems(historicalStyleCreated.plan.id, "designer_1"), "PROMPT_PLAN_CHANGED",
-      "Concurrent plan changes prevent historical Style IR overwrite");
-  } finally {
-    promptVisualAnalyzer.analyzeStyle = originalConcurrentStyleAnalyzer;
-  }
-  const afterConcurrentRecovery = (await readDatabase()).promptOptimizationPlans.find((plan) => plan.id === historicalStyleCreated.plan.id);
-  expect(concurrentStyleRecoveryCalls === 1, "Concurrent historical recovery performs only its single analysis call");
-  expect(afterConcurrentRecovery.userDirection === "并发修改后的方向"
-    && JSON.stringify(afterConcurrentRecovery.styleIr) === JSON.stringify(historicalEnglishStyle),
-  "Concurrent edits survive without a stale Style IR recovery overwrite");
-
-  const originalHistoricalStyleAnalyzer = promptVisualAnalyzer.analyzeStyle;
-  let historicalStyleRecoveryCalls = 0;
-  promptVisualAnalyzer.analyzeStyle = async (input) => {
-    historicalStyleRecoveryCalls += 1;
-    return mockPromptVisualAnalyzer.analyzeStyle(input);
-  };
-  let historicalStylePlanned;
-  try {
-    historicalStylePlanned = await generatePlanItems(historicalStyleCreated.plan.id, "designer_1");
-  } finally {
-    promptVisualAnalyzer.analyzeStyle = originalHistoricalStyleAnalyzer;
-  }
-  const historicalStyleDb = await readDatabase();
-  const recoveredHistoricalPlan = historicalStyleDb.promptOptimizationPlans.find((plan) => plan.id === historicalStyleCreated.plan.id);
-  expect(historicalStylePlanned.items.length === 1, "Historical English Style IR recovers before identity planning");
-  expect(historicalStyleRecoveryCalls === 1, "Historical English Style IR is re-analyzed exactly once before planning");
-  expect(recoveredHistoricalPlan.styleIr.excludedIdentity[0] === "参考产品", "Recovered Chinese Style IR is persisted");
-  expect(recoveredHistoricalPlan.claimRegistry.some((claim) => claim.copyCandidates?.some((copy) => copy.text === "WATERPROOF HOLD")),
-    "Style recovery preserves approved English image copy exactly");
-  expect(historicalStyleDb.auditLogs.some((entry) => entry.action === "prompt_optimization.style_ir_recovered" && entry.entityId === historicalStyleCreated.plan.id),
-    "Successful historical Style IR recovery is auditable");
+    "Historical English Style IR remains unchanged");
+  expect(historicalStylePlanned.items.length === 1,
+    "Historical English Style IR proceeds directly to identity planning");
+  expect(stillEnglishPlan.claimRegistry.some((claim) => claim.copyCandidates?.some((copy) => copy.text === "WATERPROOF HOLD")),
+    "English Style IR acceptance preserves approved English image copy exactly");
+  expect(!afterStillEnglish.auditLogs.some((entry) => entry.action === "prompt_optimization.style_ir_recovered" && entry.entityId === historicalStyleCreated.plan.id),
+    "English Style IR acceptance does not create a language-recovery audit event");
   await updateDatabase((db) => ({
     ...db,
     promptOptimizationPlans: db.promptOptimizationPlans.filter((plan) => plan.id !== historicalStyleCreated.plan.id),
@@ -1546,10 +1504,10 @@ async function main() {
   promptVisualAnalyzer.analyzeStyle = originalLegacyStyleAnalyzer;
   promptAgent.planSlots = originalPlanSlots;
   const planningConflictDetail = await getPromptOptimization(created.plan.id);
-  expect(legacyStyleRecoveryCalls === 1 && planningConflictDetail.plan.styleIr.excludedIdentity[0] === "参考产品",
-    "Legacy reviewed plans recover historical English Style IR exactly once before planning");
+  expect(legacyStyleRecoveryCalls === 0 && planningConflictDetail.plan.styleIr.excludedIdentity[0] === "reference product",
+    "Legacy reviewed plans accept historical English Style IR without language recovery");
   expect(planningConflictDetail.plan.claimRegistry.some((claim) => claim.copyCandidates?.some((copy) => copy.text === "HIGH SHINE FINISH")),
-    "Legacy Style IR recovery preserves approved English image copy exactly");
+    "English Style IR acceptance preserves approved English image copy exactly");
   expect(planningConflictDetail.plan.promptExecutions[0].status === "failed", "Planning commit conflict records a failed execution");
 
   let plannerCalls = 0;
@@ -1598,7 +1556,6 @@ async function main() {
   expect(planned.plan.agentRun.usage.available === false, "Missing usage remains unavailable rather than zero");
 
   const beforeCompilerLeak = await getPromptOptimization(created.plan.id);
-  const persistedPromptState = beforeCompilerLeak.items.map((item) => ({ id: item.id, promptVersion: item.promptVersion, chinesePrompt: item.chinesePrompt }));
   const persistedStyleIr = beforeCompilerLeak.plan.styleIr;
   await updateDatabase((db) => ({
     ...db,
@@ -1606,12 +1563,13 @@ async function main() {
       ? { ...plan, styleIr: { ...plan.styleIr, graphicMotifs: ["sharp diagonal highlight"] } }
       : plan)
   }));
-  await expectReject(() => generatePlanItems(created.plan.id, "designer_1"), "VALIDATION_ERROR", "Compiler language leakage aborts replanning before commit");
+  const multilingualReplanned = await generatePlanItems(created.plan.id, "designer_1");
   const afterCompilerLeak = await getPromptOptimization(created.plan.id);
-  expect(
-    JSON.stringify(afterCompilerLeak.items.map((item) => ({ id: item.id, promptVersion: item.promptVersion, chinesePrompt: item.chinesePrompt }))) === JSON.stringify(persistedPromptState),
-    "Compiler leakage failure leaves persisted item ids, Prompt versions, and Chinese Prompts unchanged"
-  );
+  const persistedPromptState = afterCompilerLeak.items.map((item) => ({ id: item.id, promptVersion: item.promptVersion, chinesePrompt: item.chinesePrompt }));
+  expect(multilingualReplanned.items.every((item) => item.chinesePrompt.includes("sharp diagonal highlight")),
+    "English Style IR descriptions pass through planning and compilation");
+  expect(afterCompilerLeak.plan.styleIr.graphicMotifs[0] === "sharp diagonal highlight",
+    "Accepted multilingual Style IR remains persisted without recovery");
   await updateDatabase((db) => ({
     ...db,
     promptOptimizationPlans: db.promptOptimizationPlans.map((plan) => plan.id === created.plan.id

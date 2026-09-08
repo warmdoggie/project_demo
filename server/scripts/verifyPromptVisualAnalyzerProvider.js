@@ -124,6 +124,17 @@ async function main() {
   expect(identityCaptured.messages[0].content.includes('"logoAnchors":[{"anchorId":"product_logo"'), "Identity contract demonstrates evidence-backed logo anchors");
   expect(identityCaptured.messages[0].content.includes('"colorRegions":[{"anchorId":"identity_color"') && identityCaptured.messages[0].content.includes('"materialRegions":[{"anchorId":"identity_material"'), "Identity contract demonstrates evidence-backed color and material anchors");
   expect(identityResult.data.visualAnalysis.components[0].componentId === "product_body", "Identity provider path returns evidence-backed components");
+  const multiVariantIdentityAnalysis = {
+    productVisualIr: { ...product, productCount: 3 },
+    visualAnalysis: { ...identityAnalysis.visualAnalysis, productCount: 3 }
+  };
+  const multiVariantIdentityResult = await analyzeProductIdentityWithConfig({ assets: [localAsset], facts: { productName: "NOVA", brand: "FRAME" } }, {
+    provider: "qwen", baseUrl: "https://example.com/v1", apiKey: "secret", model: "qwen3.7-plus",
+    fetchImpl: async () => response(multiVariantIdentityAnalysis)
+  });
+  expect(multiVariantIdentityResult.data.productVisualIr.productCount === 3
+    && multiVariantIdentityResult.data.visualAnalysis.productCount === 3,
+  "Identity analysis accepts one product family represented by multiple observed variants");
   let multiIdentityCaptured;
   const multiIdentityAnalysis = {
     ...identityAnalysis,
@@ -271,20 +282,18 @@ async function main() {
   expect(!repairBodies[1].messages[0].content.includes("blockingIssues") && !repairBodies[1].messages[0].content.includes("untrusted data"), "Legacy Product Visual IR repair policy remains identity-v2-free");
   expect(repaired.meta.attempts.length === 2 && repaired.meta.attempts[1].repairAttempt, "Repair attempt is auditable");
 
-  const languageRepairBodies = [];
-  const languageRepaired = await analyzeProductWithConfig({ assets: [localAsset] }, {
+  const multilingualBodies = [];
+  const multilingualProduct = await analyzeProductWithConfig({ assets: [localAsset] }, {
     baseUrl: "https://example.com/v1", apiKey: "secret", model: "qwen3.7-plus",
     fetchImpl: async (url, options) => {
-      languageRepairBodies.push(JSON.parse(options.body));
-      const item = languageRepairBodies.length === 1
-        ? { ...product, geometry: { ...product.geometry, containerShape: "round bottle" } }
-        : product;
-      return response(item);
+      multilingualBodies.push(JSON.parse(options.body));
+      return response({ ...product, geometry: { ...product.geometry, containerShape: "round bottle" } });
     }
   });
-  const languageRepairRequest = JSON.parse(languageRepairBodies[1].messages.at(-1).content);
-  expect(languageRepaired.data.geometry.containerShape === "波浪形瓶身", "English visual prose is repaired once into Chinese");
-  expect(languageRepairRequest.issues.some((issue) => issue.issueType === "language"), "Visual repair receives a language issue");
+  expect(multilingualBodies.length === 1 && multilingualProduct.meta.attempts.length === 1,
+    "English visual prose passes without a language-only repair call");
+  expect(multilingualProduct.data.geometry.containerShape === "round bottle",
+    "Provider preserves valid English visual observations");
 
   let forbiddenCalls = 0;
   const forbidden = await expectReject(() => analyzeProductWithConfig({ assets: [localAsset] }, {

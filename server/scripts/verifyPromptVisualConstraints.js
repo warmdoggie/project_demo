@@ -29,9 +29,9 @@ expect(renderVerifiedConstraintRule({ code: "pattern_cosmetics.hero.product_effe
 expect(renderVerifiedConstraintRule({ code: "incorrect_sku", fieldId: null, strength: "negative", sourceKey: "pattern:cosmetics.hero.product_effect.v0", text: "Do not include incorrect_sku" }, ruleContext).includes("不得出现不正确的商品编号"), "Approved-pattern forbidden rules render in Chinese");
 expect(renderVerifiedConstraintRule({ code: "pattern_style_cosmetics.hero.product_effect.v0", fieldId: null, operator: undefined, value: undefined, text: "Use the approved pattern direction while avoiding cosmetics-heavy" }, ruleContext).includes("采用已批准模式方向"), "Approved pattern style rules render without a field id");
 expect(renderVerifiedConstraintRule({ code: "fabe_visual_test", fieldId: null, text: "Show 使用 FRAME SKU Logo TEMU 5 ml" }, ruleContext).includes("FRAME SKU Logo TEMU 5 ml"), "Permitted FABE originals remain exact");
-expectErrorCode(() => renderVerifiedConstraintRule({ code: "fabe_visual_test", fieldId: null, text: "Show 使用 FRAME" }, { allowedOriginals: [] }), "VISUAL_CONSTRAINT_REVIEW_LOCALIZATION_MISSING");
-expectErrorCode(() => renderVerifiedConstraintRule({ code: "fabe_visual_test", fieldId: null, text: "Show 使用 NOVA" }, ruleContext), "VISUAL_CONSTRAINT_REVIEW_LOCALIZATION_MISSING");
-expectErrorCode(() => renderVerifiedConstraintRule({ code: "fabe_visual_test", fieldId: null, text: "Show arbitrary English slogan" }, ruleContext), "VISUAL_CONSTRAINT_REVIEW_LOCALIZATION_MISSING");
+expect(renderVerifiedConstraintRule({ code: "fabe_visual_test", fieldId: null, text: "Show 使用 FRAME" }, { allowedOriginals: [] }).includes("FRAME"), "Recognized FABE rules no longer require English originals to be allowlisted for language review");
+expect(renderVerifiedConstraintRule({ code: "fabe_visual_test", fieldId: null, text: "Show 使用 NOVA" }, ruleContext).includes("NOVA"), "Recognized FABE rules accept mixed-language visual descriptions");
+expect(renderVerifiedConstraintRule({ code: "fabe_visual_test", fieldId: null, text: "Show arbitrary English visual" }, ruleContext).includes("arbitrary English visual"), "Recognized FABE rules accept English visual descriptions");
 expectErrorCode(() => renderVerifiedConstraintRule({ code: "unknown_rule", fieldId: null, text: "未知规则" }, ruleContext), "VISUAL_CONSTRAINT_REVIEW_LOCALIZATION_MISSING");
 
 const { baselineInput, optimizedInput, artifact, dependencies, authority } = createPromptVisualConstraintInputs();
@@ -44,7 +44,8 @@ expect(!localizedText.includes("Preserve product shape"), "Verified legacy Engli
 expect(artifact.payload.identityLocks.some((item) => item.sourceKey === "fact:brand_name"), "Localized rules retain their canonical source keys in the signed artifact");
 const unlocalizableFixture = createVisualConstraintFixture({ fabeText: { feature: "English applicator", advantage: "precise edge", benefit: "controlled application" } });
 const unlocalizableArtifact = compileVisualConstraintPack(unlocalizableFixture.dependencies, unlocalizableFixture.authority);
-expectError(() => renderVisualConstraintSections(unlocalizableArtifact, unlocalizableFixture.dependencies, unlocalizableFixture.authority), "VISUAL_CONSTRAINT_REVIEW_LOCALIZATION_MISSING");
+const englishConstraintSections = renderVisualConstraintSections(unlocalizableArtifact, unlocalizableFixture.dependencies, unlocalizableFixture.authority);
+expect(Object.values(englishConstraintSections).join("\n").includes("English applicator"), "Signed visual constraints accept English descriptions after signature and schema verification");
 const baseline = compilePromptItem(baselineInput);
 const optimized = compilePromptItem(optimizedInput);
 const expectedUnrestrictedBaselineV2 = copy(expectedBaselineV2);

@@ -1,5 +1,4 @@
 const { createHttpError } = require("../utils/errors");
-const { assertGeneratedChinese } = require("../services/promptReviewLocalization");
 const { validateProductIdentityIr } = require("../services/productIdentityIr");
 
 const STYLE_IR_ENUMS = Object.freeze({
@@ -91,18 +90,16 @@ function validateProductVisualIr(value, assets = []) {
   const geometry = object(ir.geometry, "productVisualIr.geometry");
   exactKeys(geometry, ["containerShape", "capShape", "proportions"], "productVisualIr.geometry");
   for (const key of ["containerShape", "capShape", "proportions"]) {
-    assertGeneratedChinese(text(geometry[key], `productVisualIr.geometry.${key}`), `productVisualIr.geometry.${key}`);
+    text(geometry[key], `productVisualIr.geometry.${key}`);
   }
-  textList(ir.materials, "productVisualIr.materials", { max: 20 })
-    .forEach((material, index) => assertGeneratedChinese(material, `productVisualIr.materials[${index}]`));
-  textList(ir.uncertainties, "productVisualIr.uncertainties", { max: 20 })
-    .forEach((uncertainty, index) => assertGeneratedChinese(uncertainty, `productVisualIr.uncertainties[${index}]`));
+  textList(ir.materials, "productVisualIr.materials", { max: 20 });
+  textList(ir.uncertainties, "productVisualIr.uncertainties", { max: 20 });
 
   if (!Array.isArray(ir.colors) || ir.colors.length > 20) fail("productVisualIr.colors has an invalid item count", { field: "productVisualIr.colors" });
   ir.colors.forEach((entry, index) => {
     object(entry, `productVisualIr.colors[${index}]`);
     exactKeys(entry, ["role", "value", "confidence"], `productVisualIr.colors[${index}]`);
-    assertGeneratedChinese(text(entry.role, `productVisualIr.colors[${index}].role`), `productVisualIr.colors[${index}].role`);
+    text(entry.role, `productVisualIr.colors[${index}].role`);
     text(entry.value, `productVisualIr.colors[${index}].value`);
     confidence(entry.confidence, `productVisualIr.colors[${index}].confidence`);
   });
@@ -136,8 +133,8 @@ function validateStyleIr(value, assets = []) {
   const palette = object(ir.palette, "styleIr.palette");
   const typography = object(ir.typography, "styleIr.typography");
   const styleDescription = (value, field) => {
-    const normalized = text(value, field);
-    return ir.sourceType === "image_reference" ? assertGeneratedChinese(normalized, field) : normalized;
+    // Language is descriptive metadata, not a validity boundary. Schema and enum checks remain below.
+    return text(value, field);
   };
   exactKeys(composition, ["layoutFamily", "visualDensity", "negativeSpace"], "styleIr.composition");
   exactKeys(camera, ["viewAngle", "lensCharacter"], "styleIr.camera");

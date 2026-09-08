@@ -1,5 +1,45 @@
 # FRAME Error Catalog
 
+## `productVisualIr.uncertainties[0] must use Simplified Chinese` for visible English package text
+
+- Module: `server/agents/visualIrValidator.js`, `server/services/promptCompiler.js`, `server/visualOntology/promptConstraintAdapter.js`
+- Trigger: Freeform套图视觉分析或 Prompt 生成返回英文/中英混合的产品观察、不确定性、参考风格描述或已签名视觉规则。
+- Error signature: HTTP 400 `VALIDATION_ERROR` with `productVisualIr.<field> must use Simplified Chinese`; deterministic slots could also emit `PROMPT_MANUAL_STYLE_CHINESE_REQUIRED`, and signed visual rules could emit `VISUAL_CONSTRAINT_REVIEW_LOCALIZATION_MISSING`。
+- Misleading wrapper: The visible text may quote immutable English package text such as `WATERPROOF` or `HIGH PIGMENT`, but the failure is a generated-language gate rather than a schema, evidence, identity, or Claim failure。
+- Root cause: Product/Style Visual IR, deterministic visual-style compilation, and signed-rule review rendering treated Simplified Chinese as a hard validity boundary. This rejected valid English originals and mixed-language visual observations before later identity and product-count gates could run。
+- Fix: Remove only the language-only rejection from the套图 visual IR and Prompt compilation path. Preserve non-empty text/schema checks, controlled enums, evidence and asset ownership, signatures, identity fidelity, Claim authorization, copy safety, and unknown-rule rejection. English remains a model-output preference where applicable, not an input rejection condition。
+- Regression test: `server/scripts/verifyPromptVisualIr.js` accepts English and mixed-language Product/Style IR descriptions; `server/scripts/verifyPromptVisualAnalyzerProvider.js` confirms no language-only repair call; `server/scripts/verifyPromptCompiler.js` accepts English image-reference style in deterministic slots; `server/scripts/verifyPromptVisualConstraints.js` accepts signed English visual prose while rejecting unknown rules; `server/scripts/verifyPromptOptimization.js` confirms historical English Style IR proceeds without recovery。
+- Verification: `node server/scripts/verifyPromptVisualIr.js`; `node server/scripts/verifyPromptVisualAnalyzerProvider.js`; `node server/scripts/verifyPromptCompiler.js`; `node server/scripts/verifyPromptVisualConstraints.js`; `node server/scripts/verifyPromptOptimization.js`; `node server/scripts/verifyPromptSuiteGeneration.js`; `node server/scripts/verifyPromptAgentProvider.js`
+- Evidence: Working-tree RED/GREEN reproduction on `2026-09-07`.
+- Confirmed: `2026-09-07`
+- Supersedes: None
+
+## `Product identity cannot be established from the supplied assets` for `productCount > 1`
+
+- Module: `server/services/productIdentityIr.js`
+- Trigger: Visual analysis identifies multiple observed products or color variants while the supplied reference assets still contain a resolvable canonical identity.
+- Error signature: HTTP 400 `VALIDATION_ERROR` with `details.issues: [{ type: "different_products", productCount: 2|3|... }]`.
+- Root cause: The identity builder treated the analyzer's count as proof of different product identities, even when the image showed one product family with multiple shades.
+- Fix: Temporarily stop deriving a blocking `different_products` issue from numeric `productCount`. Explicit identity-conflict signals, occlusion, and ambiguous asset roles remain blocking.
+- Regression test: `server/scripts/verifyPromptVisualIr.js` accepts a three-variant Product Visual IR for identity construction while retaining explicit blocking-issue tests.
+- Verification: `node server/scripts/verifyPromptVisualIr.js`; `node server/scripts/verifyPromptAgentProvider.js`; `node server/scripts/verifyPromptOptimization.js`
+- Evidence: Working-tree RED/GREEN reproduction on `2026-09-08`.
+- Confirmed: `2026-09-08`
+- Supersedes: The numeric-count portion of the earlier multiple-product identity gate; explicit conflict signals are unchanged.
+
+## `Product identity analysis must describe exactly one consistent product` for matching multi-variant counts
+
+- Module: `server/agents/openaiCompatiblePromptVisualAnalyzer.js`
+- Trigger: Combined identity analysis returns the same non-1 count in both `productVisualIr.productCount` and `visualAnalysis.productCount`, such as three color variants of one product family.
+- Error signature: HTTP 400 `VALIDATION_ERROR` at `productIdentityAnalysis.productCount` with `issueType: "identity_conflict"`.
+- Root cause: The combined analyzer validator conflated “one consistent product family” with a literal count of one, despite both sub-analyses agreeing on the observed variant count.
+- Fix: Require the two product counts to agree, but allow matching counts greater than one. A count mismatch remains a hard identity conflict.
+- Regression test: `server/scripts/verifyPromptVisualAnalyzerProvider.js` accepts matching `productCount: 3` values and continues to reject contradictory counts.
+- Verification: `node server/scripts/verifyPromptVisualAnalyzerProvider.js`; `node server/scripts/verifyPromptVisualIr.js`; `node server/scripts/verifyPromptOptimization.js`
+- Evidence: Working-tree RED/GREEN reproduction on `2026-09-08`.
+- Confirmed: `2026-09-08`
+- Supersedes: The literal-single-product portion of the identity analysis count gate.
+
 ## `hero.composition.productCount is outside the allowed range` after reviewing multiple products
 
 - Module: `server/services/temuSlotSkills.js`, `server/agents/openaiCompatibleTemuPromptAgent.js`, `server/agents/creativeIrValidator.js`, `server/scripts/verifyPromptAgentProvider.js`

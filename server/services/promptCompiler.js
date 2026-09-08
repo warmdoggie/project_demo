@@ -3,7 +3,7 @@ const { buildAssetManifest, createExecutionPackage } = require("./promptExecutio
 const { adaptPromptSections } = require("./promptProviderAdapter");
 const { COMMON_PRODUCT_IDENTITY_LOCKS, NEGATIVE_TEXT_BY_CODE } = require("./productRetouchPolicy");
 const { renderVisualConstraintSections } = require("../visualOntology/promptConstraintAdapter");
-const { defaultCopyMeaning, isGeneratedChinese, reviewLabel } = require("./promptReviewLocalization");
+const { defaultCopyMeaning, reviewLabel } = require("./promptReviewLocalization");
 
 const PRODUCT_IDENTITY_LOCK_TEXT_BY_CODE = Object.freeze({
   shape: "产品形状",
@@ -89,19 +89,8 @@ function reviewVisualStyle(creativeIr, constraints, registry, slotInstanceId) {
   const semanticStyle = String(
     styleIr?.composition?.layoutFamily || constraints?.visualStyle || "干净、清晰、专业的电商商品视觉"
   ).trim();
-  if (styleIr?.sourceType === "user_text") return semanticStyle;
-  const languageContext = {
-    allowedOriginals: (registry?.facts || []).filter((fact) => fact.lockLevel === "exact").map((fact) => fact.value),
-    allowedIdentifiers: ["Logo", "SKU", "TEMU"]
-  };
-  if (isGeneratedChinese(semanticStyle, languageContext)) return semanticStyle;
-  throw createHttpError(400, "PROMPT_MANUAL_STYLE_CHINESE_REQUIRED", "确定性图位无法自动转换当前风格描述，请将风格要求改为简体中文后重新生成 Prompt。", {
-    field: "visualStyle",
-    action: "edit_style",
-    slotInstanceId,
-    repairable: false,
-    issues: [{ field: "visualStyle", issueType: "language", expected: "Simplified Chinese or an exact verified product original", actual: semanticStyle.slice(0, 120) }]
-  });
+  // Keep the observed/user-provided style verbatim; language alone must not block compilation.
+  return semanticStyle;
 }
 
 function atmosphereLines(creativeIr, constraints, registry, slotInstanceId) {

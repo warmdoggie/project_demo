@@ -818,6 +818,21 @@ async function main() {
     expect(deterministicUserStyle.renderedPromptText.includes(visualStyle),
       "Deterministic slots preserve mixed-language user style as an authorized original");
   }
+  const deterministicImageReferenceStyle = compilePromptItem({
+    ...base,
+    slotInstanceId: "image_reference_style_english",
+    facts: deterministicManualFacts,
+    registry: buildFactRegistry(deterministicManualFacts),
+    skill: getSlotSkill("dimensions"),
+    creativeIr: null,
+    constraints: {
+      ...base.constraints,
+      visualStyle: "clean pale blue commercial studio",
+      styleIr: { ...styleFixture, composition: { ...styleFixture.composition, layoutFamily: "clean editorial grid" } }
+    }
+  });
+  expect(deterministicImageReferenceStyle.renderedPromptText.includes("视觉风格：clean editorial grid"),
+    "Deterministic slots accept an English image-reference style description");
   const deterministicChineseStyle = compilePromptItem({
     ...base,
     slotInstanceId: "manual_style_chinese",

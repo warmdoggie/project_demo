@@ -372,10 +372,13 @@ for (const hiddenTarget of [
     "allowedChanges cannot hide immutable ids in nested target forms"
   );
 }
-expectValidationError(
-  () => buildProductIdentityIr({ facts: identityFacts, identityAssets, visualAnalysis: { ...visualAnalysis, productCount: 2 } }),
-  "Multiple observed products block identity construction"
-);
+const multiShadeIdentity = buildProductIdentityIr({
+  facts: identityFacts,
+  identityAssets,
+  visualAnalysis: { ...visualAnalysis, productCount: 3 }
+});
+expect(multiShadeIdentity.referenceAssets.length === identityAssets.length,
+  "Multiple observed color variants remain eligible for identity construction");
 expectValidationError(
   () => buildProductIdentityIr({
     facts: identityFacts,
@@ -461,22 +464,32 @@ const schemaError = expectValidationError(() => {
 expect(schemaError.details.issues.some((issue) => issue.issueType === "missing" && issue.field === "productVisualIr.geometry"), "Missing schema fields are structured");
 expect(schemaError.details.issues.some((issue) => issue.issueType === "unknown" && issue.field === "productVisualIr.shape"), "Unknown schema fields are structured");
 expectValidationError(() => validateProductVisualIr({ ...product, colors: [{ ...product.colors[0], confidence: 1.1 }] }, assets), "Out-of-range confidence is rejected");
-expectValidationError(
-  () => validateProductVisualIr({ ...product, geometry: { ...product.geometry, containerShape: "round bottle" } }, assets),
-  "English product geometry is rejected"
-);
-expectValidationError(
-  () => validateStyleIr({ ...style, lighting: { ...style.lighting, key: "soft upper left" } }, assets),
-  "English style prose is rejected"
-);
-for (const [field, palette] of [
-  ["styleIr.palette.dominant[0]", { ...style.palette, dominant: ["soft white"] }],
-  ["styleIr.palette.accent[0]", { ...style.palette, accent: ["rose pink"] }]
-]) {
-  const error = expectValidationError(() => validateStyleIr({ ...style, palette }, assets), `${field} rejects English style colors`);
-  expect(error.details?.issues?.some((issue) => issue.field === field && issue.issueType === "language"),
-    `${field} returns a structured language issue`);
-}
+const multilingualProduct = validateProductVisualIr({
+  ...product,
+  geometry: {
+    containerShape: "slim cylindrical eyeliner body",
+    capShape: "tapered black cap",
+    proportions: "long and compact"
+  },
+  materials: ["plastic and metallic finish"],
+  colors: [{ role: "body color", value: "Rose Gold", confidence: 0.9 }],
+  uncertainties: ["包装上可见 WATERPROOF、HIGH PIGMENT，但未作为已验证卖点"]
+}, assets);
+expect(multilingualProduct.uncertainties[0].includes("WATERPROOF"),
+  "Product Visual IR accepts English and mixed-language observation descriptions without weakening schema validation");
+const multilingualStyle = validateStyleIr({
+  ...style,
+  composition: { ...style.composition, layoutFamily: "clean editorial grid" },
+  camera: { ...style.camera, lensCharacter: "commercial macro lens" },
+  lighting: { ...style.lighting, key: "soft upper-left key light", shadow: "soft contact shadow" },
+  palette: { dominant: ["soft white"], accent: ["rose pink"], relationship: "warm analogous palette" },
+  materials: ["translucent acrylic"],
+  typography: { hierarchy: "single-line headline", character: "modern sans serif" },
+  graphicMotifs: ["Y2K chrome line"],
+  excludedIdentity: ["reference product Logo and package"]
+}, assets);
+expect(multilingualStyle.graphicMotifs[0] === "Y2K chrome line",
+  "Image-reference Style IR accepts English observation descriptions while retaining controlled-enum gates");
 expect(
   validateStyleIr({
     ...style,
@@ -507,7 +520,7 @@ async function main() {
   const styleResult = await analyzeStyle({ assets: [{ id: "asset_style" }] });
   expect(validateProductVisualIr(productResult.data, assets).productCount === 1, "Mock Product Visual IR validates");
   expect(validateStyleIr(styleResult.data, assets).sourceAssetIds[0] === "asset_style", "Mock Style IR validates");
-  console.log(JSON.stringify({ ok: true, cases: 117 }, null, 2));
+  console.log(JSON.stringify({ ok: true, cases: 119 }, null, 2));
 }
 
 main().catch((error) => {

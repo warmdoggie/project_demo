@@ -319,7 +319,8 @@ function normalizedUncertainty(item, fallbackId, reason, source) {
 
 function blockingIssues(visualAnalysis, identityAssets) {
   const issues = [...(Array.isArray(visualAnalysis.blockingIssues) ? visualAnalysis.blockingIssues : [])];
-  if (visualAnalysis.productCount !== undefined && visualAnalysis.productCount !== 1) issues.push({ type: "different_products", productCount: visualAnalysis.productCount });
+  // Multiple observed products or color variants are allowed to proceed; explicit
+  // differentProducts/identityConflict signals remain blocking below.
   if (visualAnalysis.differentProducts === true || visualAnalysis.identityConflict === true) issues.push({ type: "different_products" });
   if (visualAnalysis.keyRegionOccluded === true || visualAnalysis.criticalIdentityOccluded === true) issues.push({ type: "key_region_occluded" });
   if (visualAnalysis.assetRoleAmbiguous === true) issues.push({ type: "asset_role_ambiguous" });

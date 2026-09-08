@@ -341,8 +341,8 @@ function analyzeProductIdentityWithConfig(input, config) {
         });
         throw error;
       }
-      if (productVisualIr.productCount !== 1 || visualAnalysis.productCount !== 1 || productVisualIr.productCount !== visualAnalysis.productCount) {
-        const error = new Error("Product identity analysis must describe exactly one consistent product");
+      if (productVisualIr.productCount !== visualAnalysis.productCount) {
+        const error = new Error("Product identity analysis must describe a consistent product count");
         Object.assign(error, {
           code: "VALIDATION_ERROR", status: 400,
           details: {
