@@ -29,7 +29,7 @@ const {
   ownerSummary
 } = require("./workspaceAccessService");
 
-const WORKFLOW_TYPES = new Set(["suite", "single", "precision", "sku_image"]);
+const WORKFLOW_TYPES = new Set(["suite", "single", "single_conversation", "precision", "sku_image"]);
 const PRODUCT_IMAGE_ASSET_TYPES = {
   primary: "product_white_bg",
   angle: "product_angle",
@@ -154,7 +154,7 @@ function normalizeTaskInput(input) {
   }
 
   if (!WORKFLOW_TYPES.has(workflowType)) {
-    throw createHttpError(400, "VALIDATION_ERROR", "workflowType must be suite, single, precision, or sku_image");
+    throw createHttpError(400, "VALIDATION_ERROR", "workflowType must be suite, single, single_conversation, precision, or sku_image");
   }
 
   return {

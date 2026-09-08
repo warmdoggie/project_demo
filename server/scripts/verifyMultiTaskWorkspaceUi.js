@@ -111,6 +111,7 @@ const grouped = groupWorkspaceEntries([
   { id: "suite_old", workflowType: "suite", updatedAt: "2026-08-01T01:00:00Z" },
   { id: "precision_new", workflowType: "precision", updatedAt: "2026-08-01T03:00:00Z" },
   { id: "suite_new", workflowType: "suite", updatedAt: "2026-08-01T02:00:00Z" },
+  { id: "conversation_new", workflowType: "single_conversation", updatedAt: "2026-08-01T03:15:00Z" },
   { id: "sku_old", workflowType: "sku_image", updatedAt: "2026-08-01T03:30:00Z" },
   { id: "sku_new", workflowType: "sku_image", updatedAt: "2026-08-01T04:00:00Z" }
 ]);
@@ -120,6 +121,10 @@ assert.deepEqual(grouped.suite.entries.map((entry) => entry.id), ["suite_new", "
 assert.equal(grouped.single.count, 0);
 assert.equal(grouped.single.latest, null);
 assert.equal(grouped.precision.latest.id, "precision_new");
+assert.ok(grouped.single_conversation,
+  "The task list must expose a conversational single-image group");
+assert.equal(grouped.single_conversation?.latest.id, "conversation_new",
+  "Conversational tasks must not be mixed into the legacy single-image group");
 assert.equal(grouped.sku_image.count, 2);
 assert.equal(grouped.sku_image.latest.id, "sku_new");
 assert.deepEqual(grouped.sku_image.entries.map((entry) => entry.id), ["sku_new", "sku_old"]);
@@ -135,6 +140,12 @@ dispatchGenerationWorkspace(precisionWorkspace, precisionContext, {
   precision: (workspace, context) => { dispatchedPrecision = { workspace, context }; }
 });
 assert.deepEqual(dispatchedPrecision, { workspace: precisionWorkspace, context: precisionContext });
+let dispatchedConversation = null;
+dispatchGenerationWorkspace({ workflowType: "single_conversation" }, precisionContext, {
+  single_conversation: (workspace) => { dispatchedConversation = workspace; }
+});
+assert.equal(dispatchedConversation.workflowType, "single_conversation",
+  "Conversational tasks must route back to the conversational workspace");
 
 async function verifyNewSkuWaitsForWorkspaceDeactivation() {
   const newWorkflowEffects = [];
@@ -167,8 +178,12 @@ async function verifyHomepageEntryCreatesIsolatedSuiteAndSingleDrafts() {
 
   assert.deepEqual(await launch("suite"), { id: "draft-suite", workflowType: "suite" });
   assert.deepEqual(await launch("single"), { id: "draft-single", workflowType: "single" });
-  assert.deepEqual(created, ["suite", "single"], "Homepage entries must create separate workflow-scoped drafts");
-  assert.equal(refreshes, 2, "Each created draft must become visible in the task sidebar immediately");
+  assert.deepEqual(await launch("single_conversation"), {
+    id: "draft-single_conversation", workflowType: "single_conversation"
+  });
+  assert.deepEqual(created, ["suite", "single", "single_conversation"],
+    "Homepage entries must create separate workflow-scoped drafts");
+  assert.equal(refreshes, 3, "Each created draft must become visible in the task sidebar immediately");
 
   const unavailable = createGenerationWorkflowEntry({ getCoordinator: () => null });
   await assert.rejects(
@@ -184,7 +199,7 @@ async function verifyHomepageButtonsUseTheWorkspaceEntryProducer() {
     app.indexOf('document.querySelectorAll("[data-method]")'),
     app.indexOf('document.querySelectorAll(".choice")')
   );
-  const buttons = ["suite", "single"].map((method) => ({
+  const buttons = ["suite", "single", "singleConversation"].map((method) => ({
     dataset: { method },
     listeners: {},
     addEventListener(type, listener) { this.listeners[type] = listener; }
@@ -215,9 +230,10 @@ async function verifyHomepageButtonsUseTheWorkspaceEntryProducer() {
 
   buttons[0].listeners.click();
   buttons[1].listeners.click();
+  buttons[2].listeners.click();
   await new Promise((resolve) => setImmediate(resolve));
-  assert.deepEqual(launched, ["suite", "single"]);
-  assert.deepEqual(shownViews, [], "Homepage suite/single buttons must not bypass draft activation with showView");
+  assert.deepEqual(launched, ["suite", "single", "single_conversation"]);
+  assert.deepEqual(shownViews, [], "Homepage generation buttons must not bypass draft activation with showView");
 
   launchError = new Error("工作区尚未准备好，请登录后重试。");
   buttons[0].listeners.click();
@@ -811,10 +827,22 @@ assert(html.includes('id="newSuiteTask"'));
 assert(html.includes('id="newSingleTask"'));
 assert(html.includes('id="newSkuImageTask"'));
 assert(html.includes('id="newPrecisionTask"'));
-for (const workflow of ["suite", "single", "sku_image", "precision"]) {
+for (const workflow of ["suite", "single", "single_conversation", "sku_image", "precision"]) {
   assert(html.includes(`data-generation-task-group="${workflow}"`));
   assert(html.includes(`data-task-workflow="${workflow}"`));
 }
+assert(
+  styles.includes('body[data-view="singleConversation"] .context-task-sidebar [data-generation-task-group="single_conversation"]'),
+  "The conversational view must reveal its own task group"
+);
+assert(
+  /item\.dataset\.view === "singleConversation"[\s\S]*?launchGenerationWorkflow\("single_conversation"\)/.test(app),
+  "The dock conversation entry must create a coordinated draft instead of opening an unmanaged singleton"
+);
+assert(
+  /generationActiveWorkspaceRef\?\.workflowType === "single_conversation"[\s\S]*?showView\("singleConversation"\)/.test(app),
+  "The dock conversation entry must return to an active conversation instead of accumulating empty drafts"
+);
 assert(workspaceTaskListSource.includes("GROUPED_WORKFLOWS.forEach((item) => expanded.set(item, false))"),
   "Opening one task group closes the previously expanded group");
 assert(workspaceTaskListSource.includes("setActiveWorkflow"),

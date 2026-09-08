@@ -630,7 +630,9 @@ expect(app.includes('revisionPrompt: "#temuSuiteRevisionPrompt"'), "Suite intera
 expect(!app.includes('saveSelection: "#temuSaveSelectedSuite"'), "Suite UI config no longer references the removed save button");
 expect(!html.includes('id="suiteCandidateCount"'), "Suite UI must not describe six outputs as candidates");
 expect(!html.includes('id="suitePlatform"') && !html.includes('id="singlePlatform"') && !html.includes('id="platform"'), "Platform selectors must be removed");
-expect(app.includes("void launchGenerationWorkflow(method).catch"), "Primary suite and single entries must activate isolated drafts before opening their workbenches");
+expect(app.includes('method === "singleConversation" ? "single_conversation" : method')
+  && app.includes("void launchGenerationWorkflow(workflowType).catch"),
+"Primary suite, single, and conversational entries must activate isolated drafts before opening their workbenches");
 expect(!app.includes("selectedSuiteCandidateCount"), "Legacy candidate-count semantics must be removed");
 expect(!app.includes("requestedCount: 6,"), "Suite submission should not hard-code six candidates");
 expect(styles.includes(".assistant-message"), "Assistant status card should have an explicit visual treatment");
@@ -793,6 +795,14 @@ expect(singleGenerationSection.indexOf("workspaceHandle?.promote(task.id, { task
 expect(singleGenerationSection.includes("signal: singleWorkspaceRuntime.pollController.signal"), "Single detail polling is cancellable after workspace handoff");
 expect(singleGenerationSection.includes('if (error.name === "AbortError") return undefined'), "Leaving a single workspace ignores its polling abort");
 expect(app.includes("captureSingleDraft") && app.includes("restoreSingleDraft") && app.includes("openSingleServerTask") && app.includes("disposeSingleTask"), "Single workspace exposes capture, restore, server-open, and dispose adapters");
+expect(
+  app.includes("formState: projection?.formState || projection"),
+  "Draft autosave stores the conversational capture payload at the same formState depth used by restore"
+);
+expect(
+  /workspaceRef\.source !== "local-draft"[\s\S]*?workspaceRef\.workflowType === "single_conversation"[\s\S]*?disposeActiveTask/.test(app),
+  "Leaving a server-backed conversational workspace deactivates its renderer while background work continues"
+);
 expect(!app.includes("currentSingleGeneration") && !app.includes("selectedSingleTargets"), "Single workspace no longer uses legacy singleton generation state");
 expect(app.includes('singleWorkspaceRuntime.generation?.fidelityVerificationEnabled === false'), "Single save accepts not-required versions only while fidelity remains paused");
 expect(app.includes('version?.verificationStatus === "not_required" && fidelityVerificationPaused'), "Single result copy distinguishes currently paused fidelity");

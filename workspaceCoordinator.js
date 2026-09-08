@@ -6,7 +6,7 @@
   if (root) root.FrameWorkspaceCoordinator = api;
 }(typeof window !== "undefined" ? window : globalThis, (draftModel) => {
   const SOURCES = new Set(["local-draft", "server-task"]);
-  const WORKFLOW_TYPES = new Set(["suite", "single", "sku_image", "precision"]);
+  const WORKFLOW_TYPES = new Set(["suite", "single", "single_conversation", "sku_image", "precision"]);
 
   function normalizeRef(workspaceRef) {
     const source = String(workspaceRef?.source || "");

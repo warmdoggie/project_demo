@@ -883,13 +883,15 @@ function activeGenerationDraftAutosaveOperation() {
   const handle = window.FrameGenerationWorkspace?.captureDraftHandle?.(workspaceRef);
   const capture = workspaceRef.workflowType === "suite"
     ? () => window.TemuPromptOptimization?.captureDraft?.()
-    : () => window.FrameSingleWorkspace?.captureSingleDraft?.();
+    : workspaceRef.workflowType === "single_conversation"
+      ? () => singleConversationWorkspace?.captureDraft?.()
+      : () => window.FrameSingleWorkspace?.captureSingleDraft?.();
   return {
     workspaceRef,
     capture,
     write: (projection) => handle?.update({
       title: projection?.title,
-      formState: projection,
+      formState: projection?.formState || projection,
       selectedAssets: projection?.selectedAssets || [],
       attachments: projection?.attachments || []
     })
@@ -933,6 +935,7 @@ async function disposeGenerationWorkspace() {
   Promise.resolve(window.FrameSingleWorkspace?.resetSingleTask?.()).catch((error) => {
     console.error("[single-workspace-purge]", error);
   });
+  singleConversationWorkspace?.reset?.();
   window.PrecisionWorkspace?.reset?.();
   window.FrameSkuImageWorkspace?.newTask?.();
   const precisionButton = document.querySelector("#newPrecisionTask");
@@ -963,16 +966,25 @@ async function initializeGenerationWorkspace(user, sessionToken = generationWork
     currentUserId: userId,
     loadServerTask: (taskId, { signal } = {}) => apiRequest(`/api/tasks/${taskId}`, { method: "GET", signal }),
     saveActiveView: async (workspaceRef) => {
-      if (workspaceRef.source !== "local-draft") return;
+      if (workspaceRef.source !== "local-draft") {
+        if (workspaceRef.workflowType === "single_conversation") {
+          singleConversationWorkspace?.disposeActiveTask?.();
+        }
+        return;
+      }
       const capture = workspaceRef.workflowType === "suite"
         ? () => window.TemuPromptOptimization?.captureDraft?.()
-        : () => window.FrameSingleWorkspace?.captureSingleDraft?.();
+        : workspaceRef.workflowType === "single_conversation"
+          ? () => singleConversationWorkspace?.captureDraft?.()
+          : () => window.FrameSingleWorkspace?.captureSingleDraft?.();
       const captured = capture();
       const draft = await draftStore.get(userId, workspaceRef.id);
       if (!draft) return;
       const dispose = draft.workflowType === "suite"
         ? () => window.TemuPromptOptimization?.disposeActiveTask?.()
-        : () => window.FrameSingleWorkspace?.disposeSingleTask?.();
+        : draft.workflowType === "single_conversation"
+          ? () => singleConversationWorkspace?.disposeActiveTask?.()
+          : () => window.FrameSingleWorkspace?.disposeSingleTask?.();
       await saveLocalDraftBeforeDispose({
         userId,
         draft,
@@ -1001,6 +1013,14 @@ async function initializeGenerationWorkspace(user, sessionToken = generationWork
           if (context.workspaceRef.source === "local-draft") await window.FrameSingleWorkspace?.restoreSingleDraft?.(workspace, context);
           else await window.FrameSingleWorkspace?.openSingleServerTask?.(workspace, context);
         },
+        single_conversation: async () => {
+          showView("singleConversation");
+          if (context.workspaceRef.source === "local-draft") {
+            await singleConversationWorkspace?.restoreDraft?.(workspace, context);
+          } else {
+            await singleConversationWorkspace?.openServerTask?.(workspace, context);
+          }
+        },
         precision: async () => {
           showView("precision");
           if (context.workspaceRef.source === "local-draft") {
@@ -1026,6 +1046,7 @@ async function initializeGenerationWorkspace(user, sessionToken = generationWork
     getActiveWorkflowType: () => ({
       promptOptimization: "suite",
       single: "single",
+      singleConversation: "single_conversation",
       skuImage: "sku_image",
       precision: "precision"
     })[document.body.dataset.view] || null,
@@ -1037,6 +1058,7 @@ async function initializeGenerationWorkspace(user, sessionToken = generationWork
         && generationActiveWorkspaceRef?.id === deleted.id;
       const wasActive = targetStillActive();
       if (deleted.workflowType === "suite") await window.TemuPromptOptimization?.evictWorkspace?.(deleted);
+      if (deleted.workflowType === "single_conversation") singleConversationWorkspace?.evictWorkspace?.(deleted);
       if (!wasActive || !targetStillActive()) return;
       if (deleted.workflowType === "single") await window.FrameSingleWorkspace?.resetSingleTask?.();
       if (deleted.workflowType === "precision") window.PrecisionWorkspace?.reset?.();
@@ -1211,7 +1233,9 @@ function showView(requestedName) {
   }
   if (name !== "visualResearch") directVisualAnalysisWorkspace?.hide();
   document.body.dataset.view = name;
-  const activeWorkflow = ({ promptOptimization: "suite", single: "single", skuImage: "sku_image" })[name] || null;
+  const activeWorkflow = ({
+    promptOptimization: "suite", single: "single", singleConversation: "single_conversation", skuImage: "sku_image"
+  })[name] || null;
   generationWorkspaceTaskList?.setActiveWorkflow?.(activeWorkflow);
   Object.entries(views).forEach(([key, view]) => {
     view.el.classList.toggle("active", key === name);
@@ -1241,6 +1265,7 @@ function showView(requestedName) {
       root: views.singleConversation.el,
       request: apiRequest,
       openImage: showImageLightbox,
+      getDraftHandle: (workspaceRef) => window.FrameGenerationWorkspace?.captureDraftHandle?.(workspaceRef),
       pollJob: ({ jobId, onUpdate }) => GenerationLifecycle.pollJob({
         jobId,
         onUpdate,
@@ -1268,7 +1293,20 @@ function showView(requestedName) {
 }
 
 document.querySelectorAll(".nav-item").forEach((item) => {
-  item.addEventListener("click", () => showView(item.dataset.view));
+  item.addEventListener("click", () => {
+    if (item.dataset.view === "singleConversation") {
+      if (generationActiveWorkspaceRef?.workflowType === "single_conversation") {
+        showView("singleConversation");
+        return;
+      }
+      void launchGenerationWorkflow("single_conversation").catch((error) => {
+        const message = document.querySelector("#workspaceMessage");
+        if (message) message.textContent = error.message || "新建任务失败，请重试。";
+      });
+      return;
+    }
+    showView(item.dataset.view);
+  });
 });
 
 document.querySelectorAll("[data-back]").forEach((button) => {
@@ -1283,14 +1321,15 @@ document.querySelectorAll("[data-method]").forEach((button) => {
   button.addEventListener("click", () => {
     const method = button.dataset.method;
     const notice = document.querySelector("#methodNotice");
-    if (method === "productLibrary" || method === "skuImage" || method === "singleConversation") {
+    if (method === "productLibrary" || method === "skuImage") {
       notice.classList.remove("show");
       showView(method);
       return;
     }
-    if (method === "suite" || method === "single") {
+    if (method === "suite" || method === "single" || method === "singleConversation") {
       notice.classList.remove("show");
-      void launchGenerationWorkflow(method).catch((error) => {
+      const workflowType = method === "singleConversation" ? "single_conversation" : method;
+      void launchGenerationWorkflow(workflowType).catch((error) => {
         notice.textContent = error.message || "新建任务失败，请重试。";
         notice.classList.add("show");
       });

@@ -21,6 +21,17 @@ assert.equal(draft.workflowType, "suite");
 assert.equal(draft.status, "draft");
 assert.equal(draft.createdAt, fixed);
 assert.equal(model.draftStorageKey("user_a", draft.id), `user_a:${draft.id}`);
+let conversationDraft;
+assert.doesNotThrow(() => {
+  conversationDraft = model.createDraft({
+    userId: "user_a",
+    workflowType: "single_conversation",
+    now: () => fixed,
+    randomUUID: () => uuid
+  });
+}, "Conversational single-image workspaces must be accepted as their own draft type");
+assert.equal(conversationDraft.workflowType, "single_conversation",
+  "Conversational single-image workspaces must persist as their own draft type");
 assert.throws(() => model.normalizeDraft({ ...draft, userId: "" }), /userId/);
 assert.throws(() => model.normalizeDraft({ ...draft, workflowType: "precision" }), /workflowType/);
 assert.throws(() => model.normalizeDraft({ ...draft, status: "submitted" }), /status/);
@@ -104,5 +115,5 @@ async function verifyDebouncedAndPagehideDraftPersistence() {
 }
 
 verifyDebouncedAndPagehideDraftPersistence()
-  .then(() => process.stdout.write(`${JSON.stringify({ ok: true, cases: 9 })}\n`))
+  .then(() => process.stdout.write(`${JSON.stringify({ ok: true, cases: 10 })}\n`))
   .catch((error) => { console.error(error); process.exitCode = 1; });
