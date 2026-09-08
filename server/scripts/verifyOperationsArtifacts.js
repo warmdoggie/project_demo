@@ -1795,8 +1795,8 @@ function verifyReleaseRuntime(temporaryRoot) {
   }
   assert.equal(eventIndex("docker:image rm -- frame-app:manual-debug"), -1,
     "Cleanup must not delete non-SHA FRAME image tags");
-  assert(eventIndex("docker:builder prune --force --filter until=168h") > eventIndex(`docker:image rm -- frame-app:${STALE_SHA}`),
-    "Old BuildKit cache must be pruned after obsolete release images");
+  assert(eventIndex("docker:builder prune --force:IMAGE_TAG=") > eventIndex(`docker:image rm -- frame-app:${STALE_SHA}`),
+    "All unused BuildKit cache must be pruned after obsolete release images");
 
   const cleanupFailure = scenario("cleanup-failure", {
     existingImages: [`frame-app:${NEW_SHA}`, `frame-app:${STALE_SHA}`],

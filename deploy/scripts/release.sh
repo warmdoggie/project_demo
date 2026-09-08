@@ -35,7 +35,6 @@ ORIGINAL_APP_VERSION_PRESENT="false"
 MIHOMO_ROUTE_ACTIVE="false"
 MIHOMO_ROUTE_REFRESH_CONFIRMED="false"
 FIXED_ROLLBACK_SHA="6918f33ad3f9e445b70d97a078d7b7c4efdb876e"
-BUILD_CACHE_RETENTION_HOURS="168"
 
 cleanup() {
   local exit_code="$?"
@@ -415,7 +414,7 @@ cleanup_old_release_artifacts() {
     docker image rm -- "$image" || cleanup_failed="true"
   done <<< "$listing"
 
-  docker builder prune --force --filter "until=${BUILD_CACHE_RETENTION_HOURS}h" || cleanup_failed="true"
+  docker builder prune --force || cleanup_failed="true"
   [[ "$cleanup_failed" == "false" ]]
 }
 
