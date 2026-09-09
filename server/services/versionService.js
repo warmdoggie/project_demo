@@ -4,6 +4,7 @@ const { appendAuditLog } = require("./auditService");
 const { createId } = require("../utils/ids");
 const { createHttpError } = require("../utils/errors");
 const { isFidelityVerificationEnabled } = require("../config/fidelityVerificationPolicy");
+const { createObjectStorage } = require("../storage/objectStorage");
 const { normalizeActor, ownershipInconsistent, requireOwnerWrite } = require("./workspaceAccessService");
 const {
   generatedAssetIdsOf,
@@ -12,6 +13,12 @@ const {
 } = require("./generationAdoptionMetricsDomain");
 
 const REVIEW_DECISIONS = new Set(["approve", "minor_revision", "redo", "reject"]);
+
+function assertVersionNotDeleting(version) {
+  if (version?.status === "deletion_pending") {
+    throw createHttpError(409, "VERSION_DELETION_PENDING", "This image is pending permanent deletion");
+  }
+}
 
 function normalizeString(value) {
   return typeof value === "string" ? value.trim() : "";
@@ -78,6 +85,7 @@ async function getVersionContext(versionId, actorInput) {
   if (!version) {
     throw createHttpError(404, "NOT_FOUND", "Generated version was not found");
   }
+  assertVersionNotDeleting(version);
 
   const task = db.tasks.find((item) => item.id === version.taskId);
 
@@ -109,7 +117,11 @@ async function createRevision(versionId, input = {}, actorInput) {
     createdAt: now
   };
 
-  await updateDatabase((db) => appendAuditLog({
+  await updateDatabase((db) => {
+    const currentVersion = db.generatedVersions.find((item) => item.id === version.id);
+    if (!currentVersion) throw createHttpError(404, "NOT_FOUND", "Generated version was not found");
+    assertVersionNotDeleting(currentVersion);
+    return appendAuditLog({
     ...db,
     tasks: db.tasks.map((item) => (
       item.id === task.id
@@ -140,7 +152,8 @@ async function createRevision(versionId, input = {}, actorInput) {
       targetScopes: revision.targetScopes
     },
     createdAt: now
-  }));
+    });
+  });
 
   try {
     const generationResult = await generationService.createGenerationJob(task.id, {
@@ -217,7 +230,7 @@ async function createRevision(versionId, input = {}, actorInput) {
           : item
       )),
       generatedVersions: db.generatedVersions.map((item) => (
-        item.id === version.id
+        item.id === version.id && item.status !== "deletion_pending"
           ? {
               ...item,
               status: "generated"
@@ -272,6 +285,9 @@ async function createReview(versionId, input = {}, actorInput) {
   let savedVersion;
 
   await updateDatabase((db) => {
+    const currentVersion = db.generatedVersions.find((item) => item.id === version.id);
+    if (!currentVersion) throw createHttpError(404, "NOT_FOUND", "Generated version was not found");
+    assertVersionNotDeleting(currentVersion);
     const generatedAssetIds = generatedAssetIdsOf(db.assets);
     const generatedVersions = db.generatedVersions.map((item) => {
       if (item.id !== version.id) return item;
@@ -356,10 +372,20 @@ async function deleteVersion(versionId, actorInput) {
     deletedBy: actorId
   };
 
-  await updateDatabase((db) => appendAuditLog({
+  await updateDatabase((db) => {
+    const currentVersion = db.generatedVersions.find((item) => item.id === version.id);
+    if (!currentVersion) throw createHttpError(404, "NOT_FOUND", "Generated version was not found");
+    assertVersionNotDeleting(currentVersion);
+    const currentDeletedVersion = {
+      ...currentVersion,
+      status: "deleted",
+      deletedAt: now,
+      deletedBy: actorId
+    };
+    return appendAuditLog({
     ...db,
     generatedVersions: db.generatedVersions.map((item) => (
-      item.id === version.id ? deletedVersion : item
+      item.id === version.id ? currentDeletedVersion : item
     )),
     tasks: db.tasks.map((item) => (
       item.id === task.id
@@ -380,10 +406,300 @@ async function deleteVersion(versionId, actorInput) {
       assetId: version.assetId
     },
     createdAt: now
-  }));
+    });
+  });
 
   return {
     version: deletedVersion
+  };
+}
+
+async function deleteVersions(versionIds, actorInput, options = {}) {
+  const actor = normalizeActor(actorInput);
+  const normalizedIds = [...new Set(Array.isArray(versionIds) ? versionIds.map(normalizeString).filter(Boolean) : [])];
+  if (!normalizedIds.length) throw createHttpError(400, "VALIDATION_ERROR", "versionIds is required");
+  if (normalizedIds.length > 100) throw createHttpError(400, "VALIDATION_ERROR", "A maximum of 100 versions can be deleted at once");
+
+  const objectStorage = options.objectStorage || createObjectStorage();
+  const logger = options.logger || console;
+  let deletedAssetCount = 0;
+  let deletedAssetIds = [];
+  let objectKeysToDelete = [];
+  let storageRetainedCount = 0;
+  let taskIds = [];
+  let deletionBatchId = "";
+
+  await updateDatabase((db) => {
+    const targets = db.generatedVersions.filter((item) => normalizedIds.includes(item.id));
+    if (targets.length !== normalizedIds.length) {
+      const foundIds = new Set(targets.map((item) => item.id));
+      throw createHttpError(404, "NOT_FOUND", "One or more generated versions were not found", {
+        missingVersionIds: normalizedIds.filter((id) => !foundIds.has(id))
+      });
+    }
+    const pendingTargets = targets.filter((target) => target.status === "deletion_pending");
+    if (pendingTargets.length) {
+      const candidateBatchId = normalizeString(pendingTargets[0].deletionBatchId);
+      const candidateIds = pendingTargets[0].deletionBatchVersionIds || [];
+      const exactRetry = pendingTargets.length === targets.length
+        && candidateBatchId
+        && targets.every((target) => target.deletionBatchId === candidateBatchId)
+        && candidateIds.length === normalizedIds.length
+        && normalizedIds.every((id) => candidateIds.includes(id));
+      if (!exactRetry) {
+        throw createHttpError(409, "VERSION_DELETION_OVERLAP", "One or more images belong to another pending deletion batch");
+      }
+      deletionBatchId = candidateBatchId;
+    } else {
+      deletionBatchId = createId("version_deletion");
+    }
+    for (const target of targets) {
+      const task = db.tasks.find((candidate) => candidate.id === target.taskId);
+      if (!task) ownershipInconsistent(actor, "Generated version parent task is missing");
+      requireOwnerWrite(actor, task.ownerUserId);
+      if (!new Set(["generated", "deletion_pending"]).has(target.status)) {
+        throw createHttpError(409, "VERSION_NOT_DELETABLE", "Only completed generated images can be permanently deleted");
+      }
+      if (selectionCountOf(target) > 0) {
+        throw createHttpError(409, "ADOPTED_VERSION_RETAINED", "Adopted images must be retained");
+      }
+      const slot = db.generationJobs
+        .flatMap((job) => Array.isArray(job.slots) ? job.slots : [])
+        .find((candidate) => candidate.versionId === target.id);
+      const activeDependentJob = db.generationJobs.find((job) => (
+        [job.parentVersionId, job.repairOfVersionId, job.sourceVersionId].includes(target.id)
+        && !new Set(["succeeded", "manual_review_required", "failed", "cancelled", "partial_failed", "partial_cancelled"]).has(job.status)
+      ));
+      if ((slot && !new Set(["succeeded", "manual_review_required", "failed", "cancelled"]).has(slot.status)) || activeDependentJob) {
+        throw createHttpError(409, "VERSION_GENERATION_ACTIVE", "Images still being generated or verified cannot be deleted");
+      }
+    }
+
+    const targetIds = new Set(normalizedIds);
+    const remainingVersions = db.generatedVersions.filter((item) => !targetIds.has(item.id));
+    const remainingVersionAssetIds = new Set(remainingVersions.map((item) => item.assetId).filter(Boolean));
+    const targetAssetIds = new Set(targets.map((item) => item.assetId).filter(Boolean));
+    const containsAsset = (value, assetId) => Array.isArray(value)
+      ? value.includes(assetId)
+      : value === assetId;
+    const assetReferencedElsewhere = (assetId) => (
+      db.generationJobs.some((job) => (
+        containsAsset(job.inputAssetIds, assetId)
+        || containsAsset(job.sourceImageId, assetId)
+        || containsAsset(job.requestedSourceAssetId, assetId)
+        || containsAsset(job.assetRoles?.sourceImageId, assetId)
+        || containsAsset(job.assetRoles?.replacementReferenceIds, assetId)
+        || containsAsset(job.assetRoles?.referenceIds, assetId)
+        || (job.slots || []).some((slot) => slot.assetId === assetId && !normalizedIds.includes(slot.versionId))
+      ))
+      || (db.imageProcessingJobs || []).some((job) => (
+        containsAsset(job.sourceAssetId, assetId)
+        || containsAsset(job.requestedSourceAssetId, assetId)
+        || containsAsset(job.outputAssetIds, assetId)
+      ))
+      || (db.precisionOperations || []).some((operation) => (
+        containsAsset(operation.sourceImageId, assetId)
+        || containsAsset(operation.replacementReferenceIds, assetId)
+        || containsAsset(operation.referenceIds, assetId)
+      ))
+    );
+    const deletedAssets = db.assets.filter((asset) => (
+      targetAssetIds.has(asset.id)
+      && !remainingVersionAssetIds.has(asset.id)
+      && !assetReferencedElsewhere(asset.id)
+    ));
+    const deletedAssetIdSet = new Set(deletedAssets.map((asset) => asset.id));
+    const remainingAssets = db.assets.filter((asset) => !deletedAssetIdSet.has(asset.id));
+    const remainingObjectKeys = new Set([
+      ...remainingAssets,
+      ...(db.referenceAssets || [])
+    ].map((asset) => normalizeString(asset.objectKey)).filter(Boolean));
+    const candidateObjectKeys = [...new Set(db.assets
+      .filter((asset) => targetAssetIds.has(asset.id))
+      .map((asset) => normalizeString(asset.objectKey)).filter(Boolean))];
+
+    deletedAssetCount = deletedAssets.length;
+    deletedAssetIds = [...deletedAssetIdSet];
+    taskIds = [...new Set(targets.map((item) => item.taskId))];
+    objectKeysToDelete = candidateObjectKeys.filter((key) => !remainingObjectKeys.has(key));
+    storageRetainedCount = candidateObjectKeys.length - objectKeysToDelete.length;
+    const now = new Date().toISOString();
+    return {
+      ...db,
+      assets: db.assets.map((asset) => deletedAssetIdSet.has(asset.id)
+        ? { ...asset, deletionPending: true }
+        : asset),
+      generatedVersions: db.generatedVersions.map((version) => targetIds.has(version.id)
+        ? {
+            ...version,
+            status: "deletion_pending",
+            deletionBatchId,
+            deletionBatchVersionIds: normalizedIds,
+            deletionRequestedAt: version.deletionRequestedAt || now,
+            deletionRequestedBy: actor.id
+          }
+        : version)
+    };
+  });
+
+  let storageDeletedCount = 0;
+  for (const objectKey of objectKeysToDelete) {
+    try {
+      await objectStorage.deleteObject({ key: objectKey });
+      storageDeletedCount += 1;
+    } catch (error) {
+      logger.error("Generated history object cleanup failed", { objectKey, deletionBatchId, error });
+      throw createHttpError(503, "HISTORY_STORAGE_CLEANUP_FAILED", "OSS cleanup failed; the deletion is pending and can be retried");
+    }
+  }
+
+  await updateDatabase((db) => {
+    const targetIds = new Set(normalizedIds);
+    let deletedAssetIdSet = new Set(deletedAssetIds);
+    const targets = db.generatedVersions.filter((item) => targetIds.has(item.id));
+    if (targets.length !== normalizedIds.length || targets.some((item) => (
+      item.status !== "deletion_pending" || item.deletionBatchId !== deletionBatchId
+    ))) {
+      throw createHttpError(409, "VERSION_DELETION_STATE_CHANGED", "Version deletion state changed; retry the request");
+    }
+    for (const target of targets) {
+      const task = db.tasks.find((candidate) => candidate.id === target.taskId);
+      if (!task) ownershipInconsistent(actor, "Generated version parent task is missing");
+      requireOwnerWrite(actor, task.ownerUserId);
+      if (selectionCountOf(target) > 0) {
+        throw createHttpError(409, "ADOPTED_VERSION_RETAINED", "Adopted images must be retained");
+      }
+      const ownSlotActive = db.generationJobs.some((job) => (job.slots || []).some((slot) => (
+        slot.versionId === target.id
+        && !new Set(["succeeded", "manual_review_required", "failed", "cancelled"]).has(slot.status)
+      )));
+      const dependentJobActive = db.generationJobs.some((job) => (
+        [job.parentVersionId, job.repairOfVersionId, job.sourceVersionId].includes(target.id)
+        && !new Set(["succeeded", "manual_review_required", "failed", "cancelled", "partial_failed", "partial_cancelled"]).has(job.status)
+      ));
+      if (ownSlotActive || dependentJobActive) {
+        throw createHttpError(409, "VERSION_GENERATION_ACTIVE", "Images still being generated or verified cannot be deleted");
+      }
+    }
+
+    const containsAsset = (value, assetId) => Array.isArray(value) ? value.includes(assetId) : value === assetId;
+    const nowReferenced = (assetId) => (
+      db.generatedVersions.some((version) => !targetIds.has(version.id) && version.assetId === assetId)
+      || db.generationJobs.some((job) => (
+        containsAsset(job.inputAssetIds, assetId)
+        || containsAsset(job.sourceImageId, assetId)
+        || containsAsset(job.requestedSourceAssetId, assetId)
+        || containsAsset(job.assetRoles?.sourceImageId, assetId)
+        || containsAsset(job.assetRoles?.replacementReferenceIds, assetId)
+        || containsAsset(job.assetRoles?.referenceIds, assetId)
+        || (job.slots || []).some((slot) => slot.assetId === assetId && !targetIds.has(slot.versionId))
+      ))
+      || (db.imageProcessingJobs || []).some((job) => (
+        containsAsset(job.sourceAssetId, assetId)
+        || containsAsset(job.requestedSourceAssetId, assetId)
+        || containsAsset(job.outputAssetIds, assetId)
+      ))
+      || (db.precisionOperations || []).some((operation) => (
+        containsAsset(operation.sourceImageId, assetId)
+        || containsAsset(operation.replacementReferenceIds, assetId)
+        || containsAsset(operation.referenceIds, assetId)
+      ))
+    );
+    deletedAssetIdSet = new Set([...deletedAssetIdSet].filter((assetId) => !nowReferenced(assetId)));
+    deletedAssetIds = [...deletedAssetIdSet];
+    deletedAssetCount = deletedAssetIds.length;
+    const remainingObjectKeys = new Set([
+      ...db.assets.filter((asset) => !deletedAssetIdSet.has(asset.id)),
+      ...(db.referenceAssets || [])
+    ].map((asset) => normalizeString(asset.objectKey)).filter(Boolean));
+    const allTargetObjectKeys = [...new Set(db.assets
+      .filter((asset) => targets.some((target) => target.assetId === asset.id))
+      .map((asset) => normalizeString(asset.objectKey)).filter(Boolean))];
+    objectKeysToDelete = [...new Set(db.assets
+      .filter((asset) => deletedAssetIdSet.has(asset.id))
+      .map((asset) => normalizeString(asset.objectKey)).filter(Boolean))]
+      .filter((key) => !remainingObjectKeys.has(key));
+    storageRetainedCount = allTargetObjectKeys.length - objectKeysToDelete.length;
+
+    const remainingVersions = db.generatedVersions.filter((item) => !targetIds.has(item.id));
+    const remainingAssets = db.assets
+      .filter((asset) => !deletedAssetIdSet.has(asset.id))
+      .map((asset) => {
+        const retained = { ...asset };
+        if (targets.some((target) => target.assetId === asset.id)) delete retained.deletionPending;
+        if (targetIds.has(asset.metadata?.sourceVersionId)) {
+          retained.metadata = { ...asset.metadata, sourceVersionId: undefined };
+        }
+        return retained;
+      });
+    const referencesTarget = (item) => targetIds.has(item.versionId) || targetIds.has(item.resultVersionId);
+    const now = new Date().toISOString();
+    const clearDeletedVersionFields = (item) => {
+      const next = { ...item };
+      for (const field of ["versionId", "assetId", "parentVersionId", "repairOfVersionId", "sourceVersionId"]) {
+        const matchesDeletedVersion = field === "assetId"
+          ? deletedAssetIdSet.has(next[field])
+          : targetIds.has(next[field]);
+        if (matchesDeletedVersion) delete next[field];
+      }
+      return next;
+    };
+    const next = {
+      ...db,
+      assets: remainingAssets,
+      generatedVersions: remainingVersions.map((version) => (
+        targetIds.has(version.parentVersionId) ? { ...version, parentVersionId: undefined } : version
+      )),
+      generationJobs: db.generationJobs.map((job) => {
+        const updated = clearDeletedVersionFields(job);
+        return {
+          ...updated,
+          slots: Array.isArray(job.slots) ? job.slots.map((slot) => {
+            const resultDeleted = targetIds.has(slot.versionId);
+            const cleared = clearDeletedVersionFields(slot);
+            return resultDeleted ? { ...cleared, resultDeletedAt: now } : cleared;
+          }) : job.slots
+        };
+      }),
+      generationOutcomes: (db.generationOutcomes || []).filter((item) => !referencesTarget(item)),
+      verificationReports: db.verificationReports.filter((item) => !referencesTarget(item)),
+      reviewRecords: db.reviewRecords.filter((item) => !referencesTarget(item)),
+      revisionRequests: db.revisionRequests.filter((item) => !referencesTarget(item)),
+      fidelityRepairContexts: db.fidelityRepairContexts.filter((item) => !targetIds.has(item.sourceVersionId)),
+      performanceFeedback: db.performanceFeedback.filter((item) => !referencesTarget(item)),
+      precisionItems: db.precisionItems.map((item) => {
+        if (!targetIds.has(item.adoptedVersionId) && !targetIds.has(item.sourceVersionId)) return item;
+        return {
+          ...item,
+          adoptedVersionId: targetIds.has(item.adoptedVersionId) ? undefined : item.adoptedVersionId,
+          sourceVersionId: targetIds.has(item.sourceVersionId) ? undefined : item.sourceVersionId,
+          updatedAt: now
+        };
+      })
+    };
+    return appendAuditLog(next, {
+      actorId: actor.id,
+      action: "version.batch_deleted",
+      entityType: "generatedVersion",
+      entityId: normalizedIds.join(","),
+      metadata: {
+        deletedCount: normalizedIds.length,
+        deletedAssetCount,
+        storageDeletedCount,
+        storageRetainedCount,
+        taskIds
+      },
+      createdAt: now
+    });
+  });
+
+  return {
+    deletedVersionIds: normalizedIds,
+    deletedCount: normalizedIds.length,
+    deletedAssetCount,
+    storageDeletedCount,
+    storageRetainedCount,
+    storageCleanupFailedCount: 0
   };
 }
 
@@ -406,6 +722,7 @@ async function selectVersions(versionIds, actorInput) {
       if (!task) ownershipInconsistent(actor, "Generated version parent task is missing");
       requireOwnerWrite(actor, task.ownerUserId);
     }
+    targets.forEach(assertVersionNotDeleting);
     targets.forEach(assertFidelityPassed);
 
     const targetIds = new Set(normalizedIds);
@@ -461,6 +778,7 @@ module.exports = {
   createReview,
   createRevision,
   deleteVersion,
+  deleteVersions,
   selectVersion,
   selectVersions
 };
