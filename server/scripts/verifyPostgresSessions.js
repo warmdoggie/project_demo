@@ -81,7 +81,8 @@ async function verifyCurrentUserResolution() {
     name: activeUser.name,
     email: activeUser.email,
     role: activeUser.role,
-    status: activeUser.status
+    status: activeUser.status,
+    preferences: {}
   }, "matching sessions must resolve a fresh public user record");
 
   for (const [label, user, sessionVersion] of [
