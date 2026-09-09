@@ -353,11 +353,12 @@ async function main() {
   assert.equal(otherPack.compositionTargets.length, 0, "category and slot scope exclude non-matching rules");
   assert.deepEqual(otherPack.identityLocks.map((item) => item.code), ["critical-accepted"], "unscoped accepted rules remain applicable");
 
-  assert.throws(
-    () => renderVisualConstraintSections(packArtifact, { knowledgeArtifact, task }, authority),
-    { code: "VISUAL_CONSTRAINT_REVIEW_LOCALIZATION_MISSING" },
-    "signed English research rules cannot bypass the Chinese review Prompt gate"
-  );
+  const multilingualSections = renderVisualConstraintSections(packArtifact, { knowledgeArtifact, task }, authority);
+  const multilingualRendered = [multilingualSections.visualRequirements, multilingualSections.visualEvidence, multilingualSections.visualReview].join("\n");
+  assert.match(multilingualRendered, /Keep the confirmed product category unchanged\./,
+    "signed English research identity rules remain available to multilingual prompts");
+  assert.match(multilingualRendered, /Place the product centrally with clear breathing room\./,
+    "signed English research composition rules remain available to multilingual prompts");
   const localizedKnowledgeArtifact = createVisualResearchKnowledgeArtifact({
     run: storedRun("run-render-localized", {
       decisions: [
