@@ -29,6 +29,8 @@ async function main() {
     }
   }, actor);
 
+  await fs.mkdir(path.join(process.env.STORAGE_DIR, "uploads"), { recursive: true });
+  await fs.writeFile(path.join(process.env.STORAGE_DIR, "uploads", "reference.png"), "reference");
   const asset = await assetService.createAsset(task.id, {
     type: "reference_layout",
     fileName: "reference.png",
