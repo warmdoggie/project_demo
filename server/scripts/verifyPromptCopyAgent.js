@@ -152,6 +152,21 @@ async function main() {
   expect(forbiddenCalls === 1 && forbidden.failureCategory === "authentication", "Copy authorization failure bypasses repair");
   expect(forbidden.provider === "apimart", "Copy errors retain the configured provider");
 
+  let transientCopyAttempts = 0;
+  const recoveredCopy = await suggestCopiesWithConfig({ claims, slots }, {
+    baseUrl: "https://example.com/v1", apiKey: "secret", model: "qwen3.7-plus",
+    fetchImpl: async () => {
+      transientCopyAttempts += 1;
+      if (transientCopyAttempts <= 2) {
+        throw new Error("fetch failed", { cause: new Error("Client network socket disconnected before secure TLS connection was established") });
+      }
+      return { ok: true, status: 200, json: async () => ({ model: "qwen-copy-resolved", choices: [{ finish_reason: "stop", message: { content: JSON.stringify({ items: validItems }) } }] }) };
+    },
+    sleep: async () => {}
+  });
+  expect(transientCopyAttempts === 3 && recoveredCopy.items.length === claims.length,
+    "Copy agent retries two pre-TLS network failures and recovers");
+
   const reviewableRegulatedCopy = validateCopySuggestions({ items: [
     { claimId: "claim_001", copyId: "copy_bad", text: "CLINICALLY PROVEN SHINE" },
     { claimId: "claim_002", copyId: "copy_claim_002_01", text: "CLEAR BOTTLE DESIGN" }
@@ -180,7 +195,7 @@ async function main() {
     { claimId: "claim_numeric", copyId: "copy_numeric_bad", text: "12" }
   ] }, numericClaim)), "VALIDATION_ERROR", "A letterless copy cannot replace the registered numeric source");
 
-  console.log(JSON.stringify({ ok: true, cases: 25 }, null, 2));
+  console.log(JSON.stringify({ ok: true, cases: 26 }, null, 2));
 }
 
 main().catch((error) => {
