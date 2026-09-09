@@ -71,7 +71,7 @@ async function main() {
       fetchImpl: async () => {
         cappedCalls += 1;
         if (cappedCalls === 1) return new Response(JSON.stringify({ code: 200, data: {} }), { status: 200 });
-        const content = cappedCalls === 2 ? { unexpected: "field" } : { answer: "ok" };
+        const content = { unexpected: "field" };
         return new Response(JSON.stringify({
           model: "vision-test-resolved",
           choices: [{ finish_reason: "stop", message: { content: JSON.stringify(content) } }]
@@ -88,8 +88,8 @@ async function main() {
       }
       return value;
     }
-  }), (error) => error.failureCategory === "invalid_response" && error.providerCallCount === 2);
-  assert.equal(cappedCalls, 2, "transient recovery and schema repair share the two-completion image budget");
+  }), (error) => error.code === "VALIDATION_ERROR" && error.providerCallCount === 3);
+  assert.equal(cappedCalls, 3, "transient recovery and schema repair share the three-completion image budget");
 
   let incompleteCalls = 0;
   await assert.rejects(() => requestStructuredVision({

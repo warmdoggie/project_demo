@@ -92,32 +92,42 @@ async function suggestCopiesWithConfig(input, config) {
   const providerMetas = [];
 
   async function requestCompletion(messages) {
-    const startedAt = Date.now();
+    const maxAttempts = Math.min(Math.max(Number(config.transientResponseAttempts ?? process.env.PROMPT_AGENT_TRANSIENT_RESPONSE_ATTEMPTS ?? 3) || 3, 1), 3);
+    let startedAt;
     let response;
-    try {
-      await (config.proxyPreflight || assertLocalProxyAvailable)(config.proxyUrl);
-      const dispatcher = String(config.proxyUrl || "").trim()
-        ? (config.dispatcherFactory ? config.dispatcherFactory(config.proxyUrl) : new ProxyAgent(config.proxyUrl))
-        : undefined;
-      response = await fetchImpl(endpoint(config.baseUrl, config.path), {
-        method: "POST",
-        headers: { Authorization: `Bearer ${config.apiKey}`, "Content-Type": "application/json" },
-        body: JSON.stringify({
-          model: config.model,
-          stream: false,
-          temperature: 0.2,
-          max_tokens: Number(config.maxTokens || 1200),
-          response_format: { type: "json_object" },
-          messages
-        }),
-        signal: AbortSignal.timeout(Number(config.timeoutMs || 120000)),
-        dispatcher
-      });
-    } catch (error) {
-      const diagnostic = classifyTransportError(error, { proxyUrl: config.proxyUrl });
-      throw providerError(`Prompt copy request failed: ${diagnostic.userMessage}`, {
-        provider, model: config.model, failureCategory: diagnostic.failureCategory, providerLatencyMs: Date.now() - startedAt
-      });
+    for (let attemptNumber = 1; attemptNumber <= maxAttempts; attemptNumber += 1) {
+      startedAt = Date.now();
+      try {
+        await (config.proxyPreflight || assertLocalProxyAvailable)(config.proxyUrl);
+        const dispatcher = String(config.proxyUrl || "").trim()
+          ? (config.dispatcherFactory ? config.dispatcherFactory(config.proxyUrl) : new ProxyAgent(config.proxyUrl))
+          : undefined;
+        response = await fetchImpl(endpoint(config.baseUrl, config.path), {
+          method: "POST",
+          headers: { Authorization: `Bearer ${config.apiKey}`, "Content-Type": "application/json" },
+          body: JSON.stringify({
+            model: config.model,
+            stream: false,
+            temperature: 0.2,
+            max_tokens: Number(config.maxTokens || 1200),
+            response_format: { type: "json_object" },
+            messages
+          }),
+          signal: AbortSignal.timeout(Number(config.timeoutMs || 120000)),
+          dispatcher
+        });
+        break;
+      } catch (error) {
+        const diagnostic = classifyTransportError(error, { proxyUrl: config.proxyUrl });
+        if (diagnostic.failureCategory === "pre_tls_network" && attemptNumber < maxAttempts) {
+          const delayMs = Number(config.retryDelayMs ?? process.env.PROMPT_AGENT_RETRY_DELAY_MS ?? 500);
+          await (config.sleep || ((ms) => new Promise((resolve) => setTimeout(resolve, ms))))(Number.isFinite(delayMs) ? Math.max(0, delayMs) : 500);
+          continue;
+        }
+        throw providerError(`Prompt copy request failed: ${diagnostic.userMessage}`, {
+          provider, model: config.model, failureCategory: diagnostic.failureCategory, providerLatencyMs: Date.now() - startedAt
+        });
+      }
     }
     const payload = await response.json().catch(() => null);
     const providerRequestId = response.headers?.get?.("x-request-id") || payload?.request_id || payload?.data?.request_id || null;

@@ -6,7 +6,7 @@ const { contractInstruction } = require("./promptResponseContracts");
 const { runPromptContract } = require("./promptContractRunner");
 const { responseKeys } = require("../services/promptModelDiagnostics");
 
-const MAX_PROVIDER_CALLS_PER_IMAGE = 2;
+const MAX_PROVIDER_CALLS_PER_IMAGE = 3;
 
 function endpoint(baseUrl, requestPath = "/chat/completions") {
   return `${String(baseUrl || "").replace(/\/$/, "")}/${String(requestPath).replace(/^\//, "")}`;
@@ -59,8 +59,8 @@ async function requestStructuredVision({ assets, config, contractName, contractE
   let providerCallCount = 0;
 
   async function requestCompletion(messages) {
-    const configuredAttempts = Number(config.transientResponseAttempts ?? process.env.PROMPT_AGENT_TRANSIENT_RESPONSE_ATTEMPTS ?? 2);
-    const maxAttempts = Number.isInteger(configuredAttempts) ? Math.min(Math.max(configuredAttempts, 1), 2) : 2;
+    const configuredAttempts = Number(config.transientResponseAttempts ?? process.env.PROMPT_AGENT_TRANSIENT_RESPONSE_ATTEMPTS ?? 3);
+    const maxAttempts = Number.isInteger(configuredAttempts) ? Math.min(Math.max(configuredAttempts, 1), 3) : 3;
     let startedAt;
     let response;
     let payload;
@@ -98,6 +98,11 @@ async function requestStructuredVision({ assets, config, contractName, contractE
       } catch (error) {
         if (error?.code === "VALIDATION_ERROR") throw error;
         const diagnostic = classifyTransportError(error, { proxyUrl: config.proxyUrl });
+        if (diagnostic.failureCategory === "pre_tls_network" && attemptNumber < maxAttempts) {
+          const delayMs = Number(config.retryDelayMs ?? process.env.PROMPT_AGENT_RETRY_DELAY_MS ?? 500);
+          await (config.sleep || ((ms) => new Promise((resolve) => setTimeout(resolve, ms))))(Number.isFinite(delayMs) ? Math.max(0, delayMs) : 500);
+          continue;
+        }
         throw providerError(safeFailureMessage(diagnostic.failureCategory), {
           provider, model: config.model, failureCategory: diagnostic.failureCategory, providerLatencyMs: Date.now() - startedAt, providerCallCount
         });

@@ -377,7 +377,22 @@ async function main() {
   }), "VALIDATION_ERROR", "A second invalid Style IR enum fails after the single repair");
   expect(twiceInvalidCalls === 2 && twiceInvalid.details?.issues?.some((issue) => issue.issueType === "enum" && issue.actual === " cinematic"), "Style enum repair never makes a second repair attempt and preserves the terminal raw token");
 
-  console.log(JSON.stringify({ ok: true, cases: 51, storageDir }, null, 2));
+  let transientVisualAttempts = 0;
+  const recoveredVisual = await analyzeProductWithConfig({ assets: [localAsset] }, {
+    baseUrl: "https://example.com/v1", apiKey: "secret", model: "qwen3.7-plus",
+    fetchImpl: async () => {
+      transientVisualAttempts += 1;
+      if (transientVisualAttempts <= 2) {
+        throw new Error("fetch failed", { cause: new Error("Client network socket disconnected before secure TLS connection was established") });
+      }
+      return response(product);
+    },
+    sleep: async () => {}
+  });
+  expect(transientVisualAttempts === 3 && recoveredVisual.data.productCount === 1,
+    "Visual analysis retries two pre-TLS network failures and recovers");
+
+  console.log(JSON.stringify({ ok: true, cases: 52, storageDir }, null, 2));
 }
 
 main().catch((error) => {
