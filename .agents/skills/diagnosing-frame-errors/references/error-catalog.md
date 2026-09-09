@@ -1,5 +1,19 @@
 # FRAME Error Catalog
 
+## AI 套图提示词分析网络中断后原任务持续显示“正在分析”且无法重试
+
+- Module: `suiteWorkspaceState.js`, `promptOptimizationWorkspace.js`, `productCardUiAdapters.js`, `server/scripts/verifyPromptOptimizationUi.js`
+- Trigger: AI 套图提示词分析已经在服务端持久化为 `started` 后，浏览器连接中断或未收到分析响应；用户随后重新打开原任务。
+- Error signature: 原 Plan 仍为 `draft` 且最新 Prompt Execution 为 `started`；页面恢复 `activity.planning: true` 并禁用“生成提示词分析”操作。重复请求还可能收到 HTTP 409 `PROMPT_EXECUTION_IN_PROGRESS`，用户只能新建任务重新填写。
+- Misleading wrapper: 页面持续显示“正在分析商品与风格，请稍等”，但不会主动重新读取服务端终态，因此看起来像分析仍在正常推进。
+- Root cause: 任务读模型会在执行租约内把持久化的 `started` 状态恢复成防重复提交锁，但前端既未轮询原任务，也未在 `pending` 重放分支继续状态协调；同任务旧刷新响应还可能覆盖更新后的终态。
+- Fix: 对恢复中的准备/分析执行按任务工作区键轮询任务详情；保留原 `task`、详情、表单和素材快照，服务端成功时恢复结果、失败或租约失效时解锁原操作。使用每任务刷新版本拒绝晚到的旧响应，并保留服务端并发执行保护；更新脚本缓存版本确保浏览器加载修复。
+- Regression test: `server/scripts/verifyPromptOptimizationUi.js` 的 `verifyReloadedActiveAnalysisReconcilesWithoutReentry` 覆盖 `started -> started -> failed`、继续轮询、保留原输入并只对原 Plan 调用 `/analyze`；`verifyStaleRecoveryResponseCannotRelockReopenedTask` 覆盖同任务旧响应晚到不能重新锁住任务。两项断言均在修复前 RED、修复后 GREEN。
+- Verification: `npm.cmd run verify:prompt-optimization-ui`; `npm.cmd run verify:suite-workspace-state`; `npm.cmd run verify:product-card-ui`; `npm.cmd run verify:prompt-optimization`; `npm.cmd run verify:prompt-suite-generation`; `npm.cmd run verify:workspace-isolation`; `npm.cmd run verify:multi-task-workspace-ui`; `npm.cmd run verify:ui-v2`; `npm.cmd run encoding:check`; `git diff --check`
+- Evidence: `2026-09-09` 工作树 RED/GREEN 回归及只读代码复核。
+- Confirmed: `2026-09-09`
+- Supersedes: None
+
 ## `productVisualIr.uncertainties[0] must use Simplified Chinese` for visible English package text
 
 - Module: `server/agents/visualIrValidator.js`, `server/services/promptCompiler.js`, `server/visualOntology/promptConstraintAdapter.js`

@@ -119,6 +119,9 @@ if (typeof document !== "undefined") (function definePromptOptimizationWorkspace
   let renderSequence = 0;
   let replanDirectionSnapshotKey = "";
   const renderTokensByKey = new Map();
+  const restoredPreparationRefreshTimers = new Map();
+  const restoredPreparationRefreshVersions = new Map();
+  const RESTORED_PREPARATION_REFRESH_MS = 2000;
   const suiteStore = global.FrameSuiteWorkspaceState.createSuiteWorkspaceStore({
     onActiveChange(snapshot) {
       const renderToken = ++renderSequence;
@@ -171,6 +174,52 @@ if (typeof document !== "undefined") (function definePromptOptimizationWorkspace
       ...snapshot,
       activity: { ...(snapshot.activity || {}), ...activity }
     }));
+  }
+
+  function invalidateRestoredPreparationRefresh(key) {
+    const timer = restoredPreparationRefreshTimers.get(key);
+    if (timer !== undefined && typeof global.clearTimeout === "function") global.clearTimeout(timer);
+    restoredPreparationRefreshTimers.delete(key);
+    restoredPreparationRefreshVersions.set(key, (restoredPreparationRefreshVersions.get(key) || 0) + 1);
+  }
+
+  function scheduleRestoredPreparationRefresh(ref) {
+    const key = global.FrameSuiteWorkspaceState.suiteWorkspaceKey(ref);
+    const snapshot = suiteStore.get(key);
+    if (!snapshot?.activity?.restoredPreparationPending || !snapshot.task?.id
+      || restoredPreparationRefreshTimers.has(key) || typeof global.setTimeout !== "function") return;
+    const refreshVersion = restoredPreparationRefreshVersions.get(key) || 0;
+    const timer = global.setTimeout(async () => {
+      restoredPreparationRefreshTimers.delete(key);
+      const current = suiteStore.get(key);
+      if (!current?.activity?.restoredPreparationPending) return;
+      try {
+        const detail = await apiRequest(`/api/tasks/${encodeURIComponent(current.task.id)}`, { method: "GET" });
+        if ((restoredPreparationRefreshVersions.get(key) || 0) !== refreshVersion) return;
+        const latest = suiteStore.get(key);
+        if (!latest) return;
+        const restored = global.FrameSuiteWorkspaceState.snapshotFromTaskDetail(detail);
+        const readOnly = Boolean(
+          detail?.readOnly
+          || (detail?.task && !window.FrameWorkspaceAccess?.canMutate(detail.task.ownerUserId))
+        );
+        suiteStore.replace(key, {
+          ...restored,
+          task: detail.task,
+          resultDetail: detail,
+          resultContext: latest.resultContext,
+          analysisReviewExpanded: latest.analysisReviewExpanded,
+          readOnly,
+          loadError: null,
+          activity: { ...restored.activity, loading: false }
+        });
+      } catch {
+        // A temporary network failure must not discard the original task checkpoint.
+      }
+      if ((restoredPreparationRefreshVersions.get(key) || 0) !== refreshVersion) return;
+      if (suiteStore.get(key)?.activity?.restoredPreparationPending) scheduleRestoredPreparationRefresh(ref);
+    }, RESTORED_PREPARATION_REFRESH_MS);
+    restoredPreparationRefreshTimers.set(key, timer);
   }
 
   function applyReadOnlyState() {
@@ -557,6 +606,7 @@ if (typeof document !== "undefined") (function definePromptOptimizationWorkspace
 
   async function evictWorkspace(ref) {
     const key = global.FrameSuiteWorkspaceState.suiteWorkspaceKey(ref);
+    invalidateRestoredPreparationRefresh(key);
     const wasActive = suiteStore.getActiveKey() === key;
     suiteStore.remove(key);
     renderTokensByKey.delete(key);
@@ -566,6 +616,10 @@ if (typeof document !== "undefined") (function definePromptOptimizationWorkspace
   }
 
   async function purgeWorkspaces() {
+    new Set([
+      ...restoredPreparationRefreshTimers.keys(),
+      ...restoredPreparationRefreshVersions.keys()
+    ]).forEach(invalidateRestoredPreparationRefresh);
     suiteStore.clear();
     renderTokensByKey.clear();
     await renderInactiveProjection();
@@ -1518,7 +1572,11 @@ if (typeof document !== "undefined") (function definePromptOptimizationWorkspace
       });
       if (creation.sessionExpired) return;
       clearUploadedLocalFiles(operation);
-      if (creation.pending) return;
+      if (creation.pending) {
+        updateOperationActivity(operation, { restoredPreparationPending: true });
+        scheduleRestoredPreparationRefresh(operation.workspaceRef);
+        return;
+      }
       if (taskPromotion) await taskPromotion;
       let completedPlan = creation.plan;
       let completedItems = [];
@@ -2005,6 +2063,7 @@ if (typeof document !== "undefined") (function definePromptOptimizationWorkspace
     },
     async openServerTask(detail, context = {}) {
       const ref = context.workspaceRef || { source: "server-task", id: detail.task.id };
+      invalidateRestoredPreparationRefresh(global.FrameSuiteWorkspaceState.suiteWorkspaceKey(ref));
       const readOnly = Boolean(
         detail?.readOnly
         || (detail?.task && !window.FrameWorkspaceAccess?.canMutate(detail.task.ownerUserId))
@@ -2019,7 +2078,8 @@ if (typeof document !== "undefined") (function definePromptOptimizationWorkspace
         loadError: null,
         activity: { ...restoredSnapshot.activity, loading: false }
       });
-      return activeRender;
+      await activeRender;
+      scheduleRestoredPreparationRefresh(ref);
     },
     disposeActiveTask() {
       workspaceEpoch += 1;

@@ -378,7 +378,7 @@ expect(styles.includes(".temu-suite-results .suite-artboards"), "Final results u
 expect(styles.includes(".temu-verification-status"), "Verification states have explicit styling");
 expect(!styles.includes('[data-slot-status="manual_review_required"]::before'), "Manual review never covers the generated image");
 expect(styles.includes(".suite-fidelity-badge"), "Manual review uses a compact badge");
-expect(html.includes('<script src="promptOptimizationWorkspace.js?v=upload-picker-v2"></script>'), "Workspace script is loaded with the upload-picker cache version");
+expect(html.includes('<script src="promptOptimizationWorkspace.js?v=prompt-recovery-v1"></script>'), "Workspace script cache version ships the prompt recovery behavior");
 expect(
   !["temuIngredients", "temuAccessories", "temuCraft", "temuAfterSales"]
     .some((id) => html.includes(`id="${id}"`) || app.includes(`"${id}"`) || workspace.includes(`"${id}"`)),
@@ -475,6 +475,7 @@ function createWorkspaceBehaviorHarness(behavior = {}) {
   const promotions = [];
   const activations = [];
   const selectedAssets = new Map();
+  const scheduledCallbacks = [];
   const elementFor = (selector) => {
     if (selector === "#promptOptimizationView") return rootElement;
     if (selector === "#temuSuitePositions") return suitePositions;
@@ -573,7 +574,12 @@ function createWorkspaceBehaviorHarness(behavior = {}) {
       isForeignAdmin: () => behavior.foreignAdmin === true
     },
     crypto: { randomUUID: () => behavior.copyRequestId || "d446a16e-583e-438a-97e4-bd2518bf61b8" },
-    location: { origin: "https://example.test", protocol: "https:" }
+    location: { origin: "https://example.test", protocol: "https:" },
+    setTimeout(callback) {
+      scheduledCallbacks.push(callback);
+      return scheduledCallbacks.length;
+    },
+    clearTimeout() {}
   };
   window.window = window;
   const context = {
@@ -594,6 +600,12 @@ function createWorkspaceBehaviorHarness(behavior = {}) {
     openedDetails,
     promotions,
     rootElement,
+    async runNextScheduledCallback() {
+      const callback = scheduledCallbacks.shift();
+      if (callback) await callback();
+    },
+    takeNextScheduledCallback: () => scheduledCallbacks.shift(),
+    scheduledCallbackCount: () => scheduledCallbacks.length,
     selectedAssets,
     window
   };
@@ -791,6 +803,125 @@ async function verifyFailedDraftPlanRetriesAnalysisInPlace() {
   assert.equal(workspaceApi.getWorkspaceSnapshot(`server-task:${detail.task.id}`).plan.status, "analyzed");
   assert.equal(workspaceApi.getWorkspaceSnapshot(`server-task:${detail.task.id}`).standardAssets[0].id, "asset_failed_retry");
   assert.equal(workspaceApi.getWorkspaceSnapshot(`server-task:${detail.task.id}`).activity.tone, "success");
+}
+
+async function verifyReloadedActiveAnalysisReconcilesWithoutReentry() {
+  let creationCalls = 0;
+  const requests = [];
+  const startedAt = new Date().toISOString();
+  const activePlan = {
+    ...planResultFor("task_active_analysis_recovery", "Active Recovery"),
+    status: "draft",
+    promptExecutions: [{
+      id: "prompt_execution_active_recovery",
+      kind: "analysis",
+      status: "started",
+      startedAt,
+      stages: [{ stage: "product_visual_analysis", status: "started" }]
+    }]
+  };
+  const failedPlan = {
+    ...activePlan,
+    promptExecutions: [{
+      ...activePlan.promptExecutions[0],
+      status: "failed",
+      completedAt: new Date().toISOString(),
+      stages: [{ stage: "product_visual_analysis", status: "failed", errorCode: "NETWORK_ERROR" }]
+    }]
+  };
+  const analyzedPlan = { ...failedPlan, status: "analyzed" };
+  const activeDetail = taskDetailFor("task_active_analysis_recovery", "Keep My Product", { plan: activePlan });
+  activeDetail.assets = [{ id: "asset_active_analysis_recovery", type: "product_standard" }];
+  const failedDetail = taskDetailFor("task_active_analysis_recovery", "Keep My Product", { plan: failedPlan });
+  failedDetail.assets = activeDetail.assets;
+  let refreshCount = 0;
+  const harness = createWorkspaceBehaviorHarness({
+    async runPromptOptimizationPlanCreation() {
+      creationCalls += 1;
+      throw new Error("Recovery must reuse the existing task and Plan");
+    }
+  });
+  const workspaceApi = harness.mount({ request: async (apiPath, options = {}) => {
+    requests.push([apiPath, options.method || "GET"]);
+    if (options.method === "GET") {
+      refreshCount += 1;
+      return refreshCount === 1 ? activeDetail : failedDetail;
+    }
+    return { plan: analyzedPlan, items: [] };
+  } });
+
+  await workspaceApi.openServerTask(activeDetail, {
+    workspaceRef: { source: "server-task", id: activeDetail.task.id }
+  });
+  assert.equal(harness.byId("temuCreatePlan").disabled, true,
+    "A live restored execution remains protected from duplicate submission while its state is checked");
+  assert.equal(harness.scheduledCallbackCount(), 1,
+    "Reopening a live analysis schedules reconciliation instead of leaving the task permanently locked");
+
+  await harness.runNextScheduledCallback();
+
+  assert.equal(workspaceApi.getWorkspaceSnapshot("server-task:task_active_analysis_recovery").task.id,
+    "task_active_analysis_recovery", "A still-running refresh retains the task identity needed for another poll");
+  assert.equal(harness.scheduledCallbackCount(), 1,
+    "A still-running execution schedules another reconciliation check");
+  await harness.runNextScheduledCallback();
+
+  assert.equal(harness.byId("temuCreatePlan").disabled, false,
+    "A reconciled failed execution unlocks the original preparation action");
+  assert.equal(harness.byId("temuProductName").value, "Keep My Product",
+    "Reconciliation preserves the original task input");
+  await workspaceApi.createPromptOptimizationPlan();
+  assert.equal(creationCalls, 0);
+  assert.deepEqual(requests, [
+    ["/api/tasks/task_active_analysis_recovery", "GET"],
+    ["/api/tasks/task_active_analysis_recovery", "GET"],
+    ["/api/prompt-optimizations/plan_active_analysis_recovery/analyze", "POST"]
+  ], "The unlocked action retries only the failed analysis on the original Plan");
+}
+
+async function verifyStaleRecoveryResponseCannotRelockReopenedTask() {
+  const oldRefresh = deferred();
+  const startedPlan = {
+    ...planResultFor("task_stale_recovery", "Stale Recovery"),
+    status: "draft",
+    promptExecutions: [{
+      id: "prompt_execution_stale_recovery",
+      kind: "analysis",
+      status: "started",
+      startedAt: new Date().toISOString(),
+      stages: [{ stage: "product_visual_analysis", status: "started" }]
+    }]
+  };
+  const failedPlan = {
+    ...startedPlan,
+    promptExecutions: [{
+      ...startedPlan.promptExecutions[0],
+      status: "failed",
+      stages: [{ stage: "product_visual_analysis", status: "failed", errorCode: "NETWORK_ERROR" }]
+    }]
+  };
+  const startedDetail = taskDetailFor("task_stale_recovery", "Stale Recovery Product", { plan: startedPlan });
+  const failedDetail = taskDetailFor("task_stale_recovery", "Stale Recovery Product", { plan: failedPlan });
+  const harness = createWorkspaceBehaviorHarness();
+  const workspaceApi = harness.mount({ request: async () => oldRefresh.promise });
+
+  await workspaceApi.openServerTask(startedDetail, {
+    workspaceRef: { source: "server-task", id: startedDetail.task.id }
+  });
+  const staleCallback = harness.takeNextScheduledCallback();
+  const staleRequest = staleCallback();
+  await workspaceApi.openServerTask(failedDetail, {
+    workspaceRef: { source: "server-task", id: failedDetail.task.id }
+  });
+  oldRefresh.resolve(startedDetail);
+  await staleRequest;
+
+  const snapshot = workspaceApi.getWorkspaceSnapshot("server-task:task_stale_recovery");
+  assert.equal(snapshot.plan.promptExecutions[0].status, "failed",
+    "An older in-flight refresh cannot replace a newer same-task checkpoint");
+  assert.equal(snapshot.activity.planning, false,
+    "An older in-flight refresh cannot relock a task that has already reached failure");
+  assert.equal(harness.scheduledCallbackCount(), 0);
 }
 
 async function verifyConfirmedPlanResumeSkipsPlanCreation() {
@@ -2716,6 +2847,8 @@ async function verifyPromptExecutionLogSeparatesLatestFromHistory() {
     verifyCuratedTemplatePathStaysIsolatedFromFreeformPlanning,
     verifyServerRetryBindsExistingTask,
     verifyFailedDraftPlanRetriesAnalysisInPlace,
+    verifyReloadedActiveAnalysisReconcilesWithoutReentry,
+    verifyStaleRecoveryResponseCannotRelockReopenedTask,
     verifyConfirmedPlanResumeSkipsPlanCreation,
     verifyNewTaskUploadRetryDoesNotFork,
     verifyEditedServerTaskForksNewAnalysis,

@@ -91,7 +91,7 @@
       jobs: [],
       versions: [],
       stage: "facts",
-      activity: { planning: false, approving: false, generating: false }
+      activity: { planning: false, approving: false, generating: false, restoredPreparationPending: false }
     };
   }
 
@@ -164,28 +164,28 @@
     let activity = snapshot.activity;
     if (activeExecution) {
       activity = startedExecution.kind === "planning"
-        ? { ...activity, approving: true, message: "正在规划套图差异并生成 Prompt，请稍等…", tone: "working" }
-        : { ...activity, planning: true, message: "正在分析商品与风格，请稍等…", tone: "working" };
+        ? { ...activity, approving: true, restoredPreparationPending: true, message: "正在规划套图差异并生成 Prompt，请稍等…", tone: "working" }
+        : { ...activity, planning: true, restoredPreparationPending: true, message: "正在分析商品与风格，请稍等…", tone: "working" };
     } else if (activeIdentityPlanning) {
-      activity = { ...activity, approving: true, message: "正在规划套图差异并生成 Prompt，请稍等…", tone: "working" };
+      activity = { ...activity, approving: true, restoredPreparationPending: true, message: "正在规划套图差异并生成 Prompt，请稍等…", tone: "working" };
     } else if (abandonedExecution) {
       activity = {
-        ...activity, planning: false,
+        ...activity, planning: false, restoredPreparationPending: false,
         message: "上一次商品与风格分析已中断，可以确认素材后重新提交。", tone: "error"
       };
     } else if (abandonedIdentityPlanning) {
       activity = {
-        ...activity, approving: false,
+        ...activity, approving: false, restoredPreparationPending: false,
         message: "上一次套图 Prompt 规划已中断，可以从原方向继续。", tone: "error"
       };
     } else if (planHandoffPending) {
       activity = {
-        ...activity, planning: true,
+        ...activity, planning: true, restoredPreparationPending: true,
         message: "素材已上传，正在启动商品与风格分析…", tone: "working"
       };
     } else if (failedExecution && plan?.status === "draft") {
       activity = {
-        ...activity, planning: false,
+        ...activity, planning: false, restoredPreparationPending: false,
         message: failedStage?.errorCode === "MODEL_NOT_AUTHORIZED"
           ? "视觉分析模型未授权，请检查模型权限或更换已开通的模型。"
           : failedStage?.errorMessage || "商品与风格分析失败，请检查运行日志后重试。",
@@ -193,12 +193,12 @@
       };
     } else if (taskPreparationActive) {
       activity = {
-        ...activity, planning: true,
+        ...activity, planning: true, restoredPreparationPending: true,
         message: "正在上传素材并分析商品与风格…", tone: "working"
       };
     } else if (taskPreparationPending) {
       activity = {
-        ...activity, planning: false,
+        ...activity, planning: false, restoredPreparationPending: false,
         message: "上一次素材准备已中断，可以检查素材后重新提交。", tone: "error"
       };
     }
