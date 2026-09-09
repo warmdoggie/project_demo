@@ -164,6 +164,7 @@ async function main() {
     assert.equal(unsupported.body.error.code, "PROVIDER_CAPABILITY_UNSUPPORTED");
     process.env.APIMART_EXACT_EDIT_ENABLED = "true";
 
+    await fs.writeFile(path.join(uploadsDir, "exact-apple.png"), pngFixture);
     const replacement = await request(`/api/tasks/${taskId}/assets`, "POST", {
       type: "replacement_reference", fileName: "exact-apple.png", url: "/uploads/exact-apple.png",
       metadata: { precisionItemId: itemId }
