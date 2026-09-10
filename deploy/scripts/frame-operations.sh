@@ -37,6 +37,7 @@ ASSETS=(
   "deploy/scripts/frame-mihomo-refresh.sh"
   "deploy/scripts/frame-mihomo-rollback.sh"
   "deploy/scripts/mihomo-stage-a.sh"
+  "deploy/scripts/mihomo-fixed-socks5.sh"
   "deploy/scripts/mihomo-stage-b.sh"
   "deploy/scripts/mihomo-stage-b-update.sh"
   "deploy/scripts/mihomo-subscription-rotate.sh"
@@ -396,6 +397,12 @@ dispatch() {
       local candidate="${OPERATIONS_SNAPSHOT_ROOT##*/}"
       exec /usr/bin/env -i PATH=/usr/sbin:/usr/bin:/sbin:/bin /usr/bin/bash "$OPERATIONS_SNAPSHOT_ROOT/deploy/scripts/mihomo-subscription-rotate.sh" --snapshot-sha "$candidate"
       ;;
+    mihomo-fixed-socks5)
+      [[ "$#" -eq 0 ]] || die "mihomo-fixed-socks5 accepts no arguments"
+      local candidate="${OPERATIONS_SNAPSHOT_ROOT##*/}"
+      authorize_mihomo_stage_a
+      exec /usr/bin/env -i PATH=/usr/sbin:/usr/bin:/sbin:/bin /usr/bin/bash "$OPERATIONS_SNAPSHOT_ROOT/deploy/scripts/mihomo-fixed-socks5.sh" --snapshot-sha "$candidate"
+      ;;
     *) die "unknown root operations command: $verb" ;;
   esac
   exec /usr/bin/bash "$OPERATIONS_SNAPSHOT_ROOT/$script" "$@"
@@ -446,7 +453,7 @@ main() {
         dispatch_current "$@"
       fi
       ;;
-    release|backup|restore|check|switch|mihomo-stage-a|mihomo-stage-b|mihomo-stage-b-update)
+    release|backup|restore|check|switch|mihomo-stage-a|mihomo-stage-b|mihomo-stage-b-update|mihomo-subscription-rotate|mihomo-fixed-socks5)
       if running_from_published_snapshot; then dispatch_from_published_snapshot "$@"; else dispatch_current "$@"; fi
       ;;
     *)
