@@ -293,6 +293,21 @@ async function verifyGeneratedConversationImageOpensPreview() {
       0,
       "The conversation context row should start empty"
     );
+    let pastePrevented = false;
+    await elements.singleConversationPrompt.dispatch("paste", {
+      clipboardData: {
+        files: [{ name: "pasted-reference.png", type: "image/png" }]
+      },
+      preventDefault() { pastePrevented = true; }
+    });
+    assert.equal(
+      elements.singleConversationContextList.children.length,
+      1,
+      "Pasting an image into the prompt should add it as a conversation reference"
+    );
+    assert.equal(pastePrevented, true,
+      "Image pastes should be handled by the composer instead of inserting an object into the prompt");
+    controller.removeFile(controller.getState().fixedFiles[0].id);
     elements.singleConversationFiles.files = [{ name: "asset_1788332204642_long-file-name.png", type: "image/png" }];
     await elements.singleConversationFiles.dispatch("change");
     assert.equal(

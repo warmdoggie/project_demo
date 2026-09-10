@@ -564,6 +564,17 @@
       filesInput.value = "";
       renderContext();
     });
+    promptInput.addEventListener("paste", (event) => {
+      const pastedImages = Array.from(event.clipboardData?.files || [])
+        .filter((file) => String(file.type || "").startsWith("image/"));
+      if (!pastedImages.length) return;
+      event.preventDefault();
+      controller.addFiles(pastedImages);
+      markContextDirty();
+      syncPartition();
+      renderContext();
+      status.textContent = `${pastedImages.length} 张图片已从剪贴板加入本次对话`;
+    });
     promptInput.addEventListener("keydown", (event) => {
       if ((event.metaKey || event.ctrlKey) && event.key === "Enter") form.requestSubmit();
     });
