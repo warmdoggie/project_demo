@@ -151,7 +151,9 @@ main() {
   validate_snapshot || fail
   require_root_regular "$CONFIG_PATH" 644 || fail
   require_root_directory "$PROVIDER_DIRECTORY" 700 || fail
-  require_root_regular "$MIHOMO_BINARY" 755 || fail
+  local mihomo_binary_real
+  mihomo_binary_real="$(realpath -e -- "$MIHOMO_BINARY")" || fail
+  require_root_regular "$mihomo_binary_real" 755 || fail
   [[ "$(systemctl is-active "$MIHOMO_SERVICE" 2>/dev/null || true)" == inactive ]] || fail
   [[ -z "$(ip -o link show type tun 2>/dev/null || true)" ]] || fail
   acquire_lock || fail

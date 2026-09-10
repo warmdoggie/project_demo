@@ -17,6 +17,7 @@ assert.match(source, /printf 'SOCKS5 password: ' > \/dev\/tty/);
 assert.match(source, /type: socks5/);
 assert.match(source, /udp: false/);
 assert.match(source, /valid_server\(\)/);
+assert.match(source, /mihomo_binary_real=.*realpath -e/);
 const domainProbe = childProcess.spawnSync(
   bash,
   ["-c", `source "${path.join(projectRoot, "deploy/scripts/mihomo-fixed-socks5.sh")}"; valid_server hr.sunipip.com; rc=$?; trap - EXIT; exit $rc`],
