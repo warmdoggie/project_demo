@@ -207,14 +207,22 @@ verify_resolved_handoff() {
 verify_mihomo_listeners() {
   local listeners line local_endpoint
   listeners="$(ss -lntup 2>/dev/null)" || return 1
+  valid_tun_endpoint() {
+    local endpoint="$1" port
+    [[ "$endpoint" =~ ^(0[.]0[.]0[.]0|198[.]18[.]0[.]1):([0-9]+)$ ]] || return 1
+    port="${BASH_REMATCH[2]}"
+    ((port >= 32768 && port <= 65535))
+  }
   while IFS= read -r line; do
     [[ "$line" == *mihomo* ]] || continue
     if [[ "$line" =~ ^(tcp[[:space:]]+)?LISTEN ]]; then
       local_endpoint="$(awk '{print ($1 == "tcp" ? $5 : $4)}' <<< "$line")"
-      [[ "$local_endpoint" == "127.0.0.1:7890" || "$local_endpoint" == "127.0.0.1:1053" ]] || return 1
-    elif [[ "$line" =~ ^(udp[[:space:]]+)?UNCONN ]] &&
-      [[ "$line" =~ (127[.]0[.]0[.]1:7890|127[.]0[.]0[.]1:1053|0[.]0[.]0[.]0:7890|0[.]0[.]0[.]0:1053|\[::\]:7890|\[::\]:1053) ]]; then
-      local_endpoint="$(awk '{print $5}' <<< "$line")"
+      if [[ "$local_endpoint" != "127.0.0.1:7890" &&
+        "$local_endpoint" != "127.0.0.1:1053" ]]; then
+        valid_tun_endpoint "$local_endpoint" || return 1
+      fi
+    elif [[ "$line" =~ ^(udp[[:space:]]+)?UNCONN ]]; then
+      local_endpoint="$(awk '{print ($1 == "udp" ? $5 : $4)}' <<< "$line")"
       [[ "$local_endpoint" == "127.0.0.1:7890" || "$local_endpoint" == "127.0.0.1:1053" ]] || return 1
     fi
   done <<< "$listeners"

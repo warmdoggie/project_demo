@@ -254,17 +254,27 @@ function verifyStageBListenerBoundaryFixtures() {
     'tcp LISTEN 0 4096 127.0.0.1:7890 0.0.0.0:* users:(("mihomo",pid=123,fd=3))',
     'tcp LISTEN 0 4096 127.0.0.1:1053 0.0.0.0:* users:(("mihomo",pid=123,fd=8))'
   ].join("\n") + "\n";
-  const wildcard = `${baseline}LISTEN 0 4096 0.0.0.0:35087 0.0.0.0:* users:(("mihomo",pid=123,fd=13))\n`;
-  const vpc = `${baseline}LISTEN 0 4096 198.18.0.1:40573 0.0.0.0:* users:(("mihomo",pid=123,fd=12))\n`;
+  const tunInternal = [
+    baseline.trimEnd(),
+    'tcp LISTEN 0 4096 198.18.0.1:39461 0.0.0.0:* users:(("mihomo",pid=123,fd=12))',
+    'tcp LISTEN 0 4096 0.0.0.0:33673 0.0.0.0:* users:(("mihomo",pid=123,fd=13))'
+  ].join("\n") + "\n";
+  const wildcard = `${baseline}LISTEN 0 4096 0.0.0.0:8080 0.0.0.0:* users:(("mihomo",pid=123,fd=13))\n`;
+  const vpc = `${baseline}LISTEN 0 4096 10.0.0.1:40573 0.0.0.0:* users:(("mihomo",pid=123,fd=12))\n`;
   const baselineResult = runStageBListenerBoundaryFixture(baseline);
   assert.equal(baselineResult.status, 0,
     `Stage B must accept only the two loopback listeners: ${baselineResult.stderr}`);
   assert.equal(runStageBListenerBoundaryFixture(netidBaseline).status, 0,
     "Stage B must accept ss output with explicit tcp netid columns");
+  assert.equal(runStageBListenerBoundaryFixture(tunInternal).status, 0,
+    "Stage B must accept Mihomo TUN internal high-port listeners");
   assert.notEqual(runStageBListenerBoundaryFixture(wildcard).status, 0,
     "Stage B must reject wildcard Mihomo listeners");
   assert.notEqual(runStageBListenerBoundaryFixture(vpc).status, 0,
     "Stage B must reject non-loopback Mihomo listeners");
+  assert.notEqual(runStageBListenerBoundaryFixture(
+    `${baseline}LISTEN 0 4096 0.0.0.0:8080 0.0.0.0:* users:(("mihomo",pid=123,fd=13))\n`
+  ).status, 0, "Stage B must reject fixed low-port wildcard listeners");
 }
 
 function runResolvedHandoffFixture(address) {
