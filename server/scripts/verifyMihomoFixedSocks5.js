@@ -12,8 +12,8 @@ const bash = process.platform === "win32" ? "C:/Program Files/Git/bin/bash.exe" 
 
 const syntax = childProcess.spawnSync(bash, ["-n", path.join(projectRoot, "deploy/scripts/mihomo-fixed-socks5.sh")], { encoding: "utf8" });
 assert.equal(syntax.status, 0, syntax.stderr);
-assert.match(source, /read -r -s -p "SOCKS5 server:/);
-assert.match(source, /read -r -s -p "SOCKS5 password:/);
+assert.match(source, /printf 'SOCKS5 server: ' > \/dev\/tty/);
+assert.match(source, /printf 'SOCKS5 password: ' > \/dev\/tty/);
 assert.match(source, /type: socks5/);
 assert.match(source, /udp: false/);
 assert.match(source, /valid_server\(\)/);

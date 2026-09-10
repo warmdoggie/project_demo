@@ -82,10 +82,14 @@ valid_port() { [[ "$1" =~ ^[0-9]{1,5}$ && "$1" -ge 1 && "$1" -le 65535 ]]; }
 valid_secret() { [[ -n "$1" && "$1" != *$'\n'* && "$1" != *$'\r'* && "$1" != *$'\t'* ]]; }
 
 read_credentials() {
-  IFS= read -r -s -p "SOCKS5 server: " SERVER < /dev/tty || return 1; printf '\n' > /dev/tty
-  IFS= read -r -s -p "SOCKS5 port: " PORT < /dev/tty || return 1; printf '\n' > /dev/tty
-  IFS= read -r -s -p "SOCKS5 username: " USERNAME < /dev/tty || return 1; printf '\n' > /dev/tty
-  IFS= read -r -s -p "SOCKS5 password: " PASSWORD < /dev/tty || return 1; printf '\n' > /dev/tty
+  printf 'SOCKS5 server: ' > /dev/tty
+  IFS= read -r -s SERVER < /dev/tty || return 1; printf '\n' > /dev/tty
+  printf 'SOCKS5 port: ' > /dev/tty
+  IFS= read -r -s PORT < /dev/tty || return 1; printf '\n' > /dev/tty
+  printf 'SOCKS5 username: ' > /dev/tty
+  IFS= read -r -s USERNAME < /dev/tty || return 1; printf '\n' > /dev/tty
+  printf 'SOCKS5 password: ' > /dev/tty
+  IFS= read -r -s PASSWORD < /dev/tty || return 1; printf '\n' > /dev/tty
   valid_server "$SERVER" && valid_port "$PORT" && valid_secret "$USERNAME" && valid_secret "$PASSWORD"
 }
 
