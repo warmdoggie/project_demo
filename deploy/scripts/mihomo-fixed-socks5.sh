@@ -64,7 +64,7 @@ validate_snapshot() {
   (cd "$SNAPSHOT" && sha256sum --check --strict manifest.sha256 >/dev/null) || return 1
   require_root_regular "$SNAPSHOT/deploy/mihomo/config.stage-a.yaml" 644 || return 1
   require_root_regular "$SNAPSHOT/deploy/scripts/mihomo-fixed-socks5.sh" 755 || return 1
-  cmp -s -- "$SNAPSHOT/deploy/scripts/mihomo-fixed-socks5.sh" "$0"
+  cmp -s -- "$SNAPSHOT/deploy/scripts/mihomo-fixed-socks5.sh" "${BASH_SOURCE[0]}"
 }
 
 acquire_lock() {
