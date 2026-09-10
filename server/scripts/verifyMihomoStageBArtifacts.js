@@ -250,11 +250,17 @@ function verifyStageBListenerBoundaryFixtures() {
     'LISTEN 0 4096 127.0.0.1:7890 0.0.0.0:* users:(("mihomo",pid=123,fd=3))',
     'LISTEN 0 4096 127.0.0.1:1053 0.0.0.0:* users:(("mihomo",pid=123,fd=8))'
   ].join("\n") + "\n";
+  const netidBaseline = [
+    'tcp LISTEN 0 4096 127.0.0.1:7890 0.0.0.0:* users:(("mihomo",pid=123,fd=3))',
+    'tcp LISTEN 0 4096 127.0.0.1:1053 0.0.0.0:* users:(("mihomo",pid=123,fd=8))'
+  ].join("\n") + "\n";
   const wildcard = `${baseline}LISTEN 0 4096 0.0.0.0:35087 0.0.0.0:* users:(("mihomo",pid=123,fd=13))\n`;
   const vpc = `${baseline}LISTEN 0 4096 198.18.0.1:40573 0.0.0.0:* users:(("mihomo",pid=123,fd=12))\n`;
   const baselineResult = runStageBListenerBoundaryFixture(baseline);
   assert.equal(baselineResult.status, 0,
     `Stage B must accept only the two loopback listeners: ${baselineResult.stderr}`);
+  assert.equal(runStageBListenerBoundaryFixture(netidBaseline).status, 0,
+    "Stage B must accept ss output with explicit tcp netid columns");
   assert.notEqual(runStageBListenerBoundaryFixture(wildcard).status, 0,
     "Stage B must reject wildcard Mihomo listeners");
   assert.notEqual(runStageBListenerBoundaryFixture(vpc).status, 0,
@@ -505,6 +511,12 @@ function verifyResolvedRollbackFixtures() {
       assert.match(events, /systemctl restart systemd-resolved\.service/);
       assert.match(events, /resolvectl flush-caches/);
       assert.match(events, /systemctl stop mihomo\.service/);
+      const refreshStopIndex = events.indexOf("systemctl stop frame-mihomo-refresh.timer");
+      const mihomoStopIndex = events.indexOf("systemctl stop mihomo.service");
+      assert(
+        refreshStopIndex >= 0 && refreshStopIndex < mihomoStopIndex,
+        "Rollback must stop the refresh timer before stopping Mihomo"
+      );
       assert.doesNotMatch(events, /systemctl start mihomo\.service/);
       assert.equal(fs.readFileSync(result.fixture.mihomoActivePath, "utf8"), "inactive\n");
       assert.equal(fs.readFileSync(result.fixture.mihomoEnabledPath, "utf8"), "disabled\n");
@@ -739,7 +751,8 @@ function verifyScripts() {
     "  [[ -L /etc/resolv.conf ]] || return 1",
     "  actual_digest=\"$(readlink -f /etc/resolv.conf | sha256sum | awk '{print $1}')\" || return 1"
   ], "Rollback may reference /etc/resolv.conf only through its exact read-only link checks");
-  assert.doesNotMatch(rollback, /nft\s+flush|iptables\s+-F|systemctl\s+(?:restart|stop)\s+(?:docker|gitlab|nginx|postgres|frame)/);
+  assert.doesNotMatch(rollback,
+    /nft\s+flush|iptables\s+-F|systemctl\s+(?:restart|stop)\s+(?:docker|gitlab|nginx|postgres|frame(?!-mihomo-refresh\.timer))/);
 }
 
 function verifyOperationsDispatch() {

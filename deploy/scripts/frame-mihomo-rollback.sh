@@ -109,9 +109,11 @@ main() {
   local snapshot tun_links
   snapshot="$(resolve_snapshot)" || fail
   preflight_resolved_baseline || fail
+  systemctl stop frame-mihomo-refresh.timer || fail
+  systemctl disable frame-mihomo-refresh.timer >/dev/null 2>&1 || fail
   systemctl stop mihomo.service || fail
   restore_resolved_baseline || fail
-  systemctl disable mihomo.service frame-mihomo-refresh.timer >/dev/null 2>&1 || fail
+  systemctl disable mihomo.service >/dev/null 2>&1 || fail
   for _ in {1..20}; do
     tun_links="$(ip -o link show type tun 2>/dev/null || true)"
     [[ -z "$tun_links" ]] && break
