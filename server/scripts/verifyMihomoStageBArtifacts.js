@@ -227,6 +227,40 @@ function verifyMihomoDnsListenerFixtures() {
   }
 }
 
+function runStageBListenerBoundaryFixture(listeners) {
+  const fixtureRoot = fs.mkdtempSync(path.join(os.tmpdir(), "mihomo-stage-b-listeners-"));
+  const shimDirectory = path.join(fixtureRoot, "bin");
+  const harnessPath = path.join(fixtureRoot, "verify-stage-b-listeners.sh");
+  fs.mkdirSync(shimDirectory);
+  writeExecutable(path.join(shimDirectory, "ss"), `#!/usr/bin/env bash
+printf '%s' "$FIXTURE_LISTENERS"
+`);
+  let stageB = readRequired("deploy/scripts/mihomo-stage-b.sh");
+  stageB = replaceRequired(stageB, "PATH=/usr/sbin:/usr/bin:/sbin:/bin",
+    `PATH=${toBashPath(shimDirectory)}:/usr/sbin:/usr/bin:/sbin:/bin`);
+  stageB = replaceRequired(stageB, 'main "$@"', "verify_mihomo_listeners");
+  writeExecutable(harnessPath, stageB);
+  const result = runBash(harnessPath, { FIXTURE_LISTENERS: listeners });
+  fs.rmSync(fixtureRoot, { recursive: true, force: true });
+  return result;
+}
+
+function verifyStageBListenerBoundaryFixtures() {
+  const baseline = [
+    'LISTEN 0 4096 127.0.0.1:7890 0.0.0.0:* users:(("mihomo",pid=123,fd=3))',
+    'LISTEN 0 4096 127.0.0.1:1053 0.0.0.0:* users:(("mihomo",pid=123,fd=8))'
+  ].join("\n") + "\n";
+  const wildcard = `${baseline}LISTEN 0 4096 0.0.0.0:35087 0.0.0.0:* users:(("mihomo",pid=123,fd=13))\n`;
+  const vpc = `${baseline}LISTEN 0 4096 198.18.0.1:40573 0.0.0.0:* users:(("mihomo",pid=123,fd=12))\n`;
+  const baselineResult = runStageBListenerBoundaryFixture(baseline);
+  assert.equal(baselineResult.status, 0,
+    `Stage B must accept only the two loopback listeners: ${baselineResult.stderr}`);
+  assert.notEqual(runStageBListenerBoundaryFixture(wildcard).status, 0,
+    "Stage B must reject wildcard Mihomo listeners");
+  assert.notEqual(runStageBListenerBoundaryFixture(vpc).status, 0,
+    "Stage B must reject non-loopback Mihomo listeners");
+}
+
 function runResolvedHandoffFixture(address) {
   const fixtureRoot = fs.mkdtempSync(path.join(os.tmpdir(), "mihomo-resolved-handoff-"));
   const shimDirectory = path.join(fixtureRoot, "bin");
@@ -745,6 +779,7 @@ function main() {
   verifyStageBConfigValidationFixture();
   verifyResolvedBaselineDigestFailureFixture();
   verifyMihomoDnsListenerFixtures();
+  verifyStageBListenerBoundaryFixtures();
   verifyResolvedHandoffCidrFixtures();
   verifyArmWatchdogFailureFixtures();
   verifyResolvedRollbackFixtures();

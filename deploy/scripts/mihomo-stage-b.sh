@@ -204,14 +204,29 @@ verify_resolved_handoff() {
   [[ "$address" == 198.18.* ]]
 }
 
+verify_mihomo_listeners() {
+  local listeners line local_endpoint
+  listeners="$(ss -lntup 2>/dev/null)" || return 1
+  while IFS= read -r line; do
+    [[ "$line" == *mihomo* ]] || continue
+    if [[ "$line" =~ ^(tcp[[:space:]]+)?LISTEN ]]; then
+      local_endpoint="$(awk '{print $4}' <<< "$line")"
+      [[ "$local_endpoint" == "127.0.0.1:7890" || "$local_endpoint" == "127.0.0.1:1053" ]] || return 1
+    elif [[ "$line" =~ ^(udp[[:space:]]+)?UNCONN ]] &&
+      [[ "$line" =~ (127[.]0[.]0[.]1:7890|127[.]0[.]0[.]1:1053|0[.]0[.]0[.]0:7890|0[.]0[.]0[.]0:1053|\[::\]:7890|\[::\]:1053) ]]; then
+      local_endpoint="$(awk '{print $5}' <<< "$line")"
+      [[ "$local_endpoint" == "127.0.0.1:7890" || "$local_endpoint" == "127.0.0.1:1053" ]] || return 1
+    fi
+  done <<< "$listeners"
+}
+
 verify_stage_b() {
   local listeners resolved_address
   CURRENT_STAGE=tun
   systemctl is-active --quiet mihomo.service || return 1
   [[ -n "$(ip -o link show type tun 2>/dev/null)" ]] || return 1
   CURRENT_STAGE=listeners
-  listeners="$(ss -lntup 2>/dev/null)" || return 1
-  ! grep -E 'mihomo.*(0\.0\.0\.0|\[::\]):' <<< "$listeners" || return 1
+  verify_mihomo_listeners || return 1
   CURRENT_STAGE=dns-apimart-fake
   resolved_address="$(getent ahostsv4 api.apimart.ai 2>/dev/null | awk 'NR == 1 { print $1 }')" || return 1
   [[ "$resolved_address" == 198.18.* ]] || return 1
