@@ -17,7 +17,12 @@ assert.match(source, /read -r -s -p "SOCKS5 password:/);
 assert.match(source, /type: socks5/);
 assert.match(source, /udp: false/);
 assert.match(source, /valid_server\(\)/);
-assert.match(source, /\^\[A-Za-z0-9\.\-\]\+\$/);
+const domainProbe = childProcess.spawnSync(
+  bash,
+  ["-c", `source "${path.join(projectRoot, "deploy/scripts/mihomo-fixed-socks5.sh")}"; valid_server hr.sunipip.com; rc=$?; trap - EXIT; exit $rc`],
+  { encoding: "utf8" },
+);
+assert.equal(domainProbe.status, 0, "valid_server must accept a normal dotted hostname");
 assert.match(source, /mv -T -- "\$PROVIDER_TEMP" "\$PROVIDER_CACHE"/);
 assert.match(source, /mv -T -- "\$PROVIDER_BACKUP" "\$PROVIDER_CACHE"/);
 assert.match(source, /timeout 30 openssl s_client -proxy 127\.0\.0\.1:7890/);
