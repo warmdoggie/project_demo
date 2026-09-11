@@ -6,9 +6,9 @@ This is a current non-secret state ledger, not a substitute for root-only eviden
 
 | Item | Current record |
 | --- | --- |
-| Current deployment SHA | `d4b70ce088005cf515e66680b08b7f4f784a4271` |
+| Current deployment SHA | `e0d6276d548263b0d3cae25fd415ca8b8c9493af` |
 | Approved application rollback SHA | `6918f33ad3f9e445b70d97a078d7b7c4efdb876e` |
-| GitLab `main` at release | `d4b70ce088005cf515e66680b08b7f4f784a4271` |
+| GitLab `main` at release | `e0d6276d548263b0d3cae25fd415ca8b8c9493af` |
 
 ## Authorization context
 
@@ -16,11 +16,25 @@ This is a current non-secret state ledger, not a substitute for root-only eviden
 - Historical approvals and completed operations do not authorize a later release, provider request, protected-configuration change, account mutation, OSS mutation, or network change.
 - GitLab, GitHub, local `main`, and production are independent identities. The recorded GitLab and production SHA does not assert that local `main` or GitHub `main` is synchronized.
 
+## Identity reconciliation (2026-09-11)
+
+Four identities were compared independently on 2026-09-11 during a read-only diagnostic session:
+
+| Identity | Observed value | How it was observed |
+| --- | --- | --- |
+| Production | `e0d6276d548263b0d3cae25fd415ca8b8c9493af` | Read-only: `docker exec frame-app printenv APP_VERSION` on the approved ECS |
+| GitLab `main` | `e0d6276d548263b0d3cae25fd415ca8b8c9493af` | Last local remote-tracking ref; **not** freshly fetched (the fetch needs credentials this workstation does not have) |
+| GitHub `main` | `a5e228a54404d3afdf711ac49ecef2ae1fa4bc88` | Last local remote-tracking ref; **not** freshly fetched, and older than both of the above |
+| Local `main` | Advanced past production by four commits | Local checkout only |
+
+Production and GitLab `main` matched; that agreement alone is not treated as proof that the other two identities are synchronized. The authoritative state file, build evidence, and health records for `e0d6276d…` were not re-verified in that session, so this reconciliation supersedes the stale `d4b70ce0…` identity in this ledger and in the production configuration inventory without asserting the release-time evidence that belongs to `e0d6276d…`.
+
 ## Accepted and unresolved results
 
 | Area | Status | Non-secret conclusion |
 | --- | --- | --- |
-| Exact-SHA production release | Accepted | The root operations snapshot, clean checkout, image labels, runtime `APP_VERSION`, release state, loopback health, and public HTTPS health identified `d4b70ce088005cf515e66680b08b7f4f784a4271`; the previous release recorded by the atomic state file is `2f8ef906f10e0648e40fde8301e68656ea661a37`. |
+| Exact-SHA production release | Superseded | A release identified `d4b70ce088005cf515e66680b08b7f4f784a4271` by root operations snapshot, clean checkout, image labels, runtime `APP_VERSION`, release state, loopback health, and public HTTPS health; the previous release recorded by the atomic state file was `2f8ef906f10e0648e40fde8301e68656ea661a37`. Production has since advanced to `e0d6276d…`, whose own release evidence is not recorded here. |
+| Identity reconciliation for `e0d6276d…` | Requires result-specific evidence | The running `frame-app` reported `APP_VERSION=e0d6276d…` and served the same-SHA frontend assets in a read-only session, but the root operations snapshot, build archive and its SHA-256, verified pre-release backup, loopback and public health, and the atomic release state for this SHA were not re-checked. Treat it as reconciled, not accepted; re-verify before relying on it as release evidence. |
 | PostgreSQL pre-release backup | Accepted | The release completed a verified PostgreSQL backup to the approved private OSS backup scope before activation. Checksums and object identity remain root-only evidence. |
 | Visual artifact authority | Accepted | The non-secret key ID is configured and the approval secret is present in the protected root environment. Presence and format were verified without displaying the secret. An isolated candidate probe passed before the successful same-SHA retry. |
 | Prompt workspace request injection | Accepted | The suite prompt workspace uses an explicitly injected request client and loads before the main application script; the exact release includes the regression coverage. |
