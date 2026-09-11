@@ -10,6 +10,7 @@ const TOS_GPT = "tos:gpt-image-2";
 const catalog = [
   { id: GEMINI, label: "Nano Banana Pro", provider: "apimart" },
   { id: GPT, label: "GPT Image 2", provider: "apimart" },
+  { id: "gpt-image-2.5-flare", label: "GPT Image 2.5 Flare", provider: "apimart" },
   { id: "tos:gpt-image-2", label: "GPT Image 2 · tos.run", provider: "tos" },
   { id: "tos:gemini-3.1-flash-image", label: "Nano Banana 2 · tos.run", provider: "tos" },
   { id: "tos:gemini-3-pro-image", label: "Nano Banana Pro · tos.run", provider: "tos" },
@@ -79,6 +80,14 @@ async function main() {
   const headerSelector = createSelect();
   authenticated.mountSelector(headerSelector, { includeFollowDefault: false, useDefaultModel: true });
   assert.equal(headerSelector.value, GPT, "the header selector renders the authenticated GPT default");
+  const flareSelector = createSelect();
+  flareSelector.value = "gpt-image-2.5-flare";
+  authenticated.mountSelector(flareSelector, { includeFollowDefault: false });
+  const flareConfig = authenticated.resolveModelConfig(flareSelector);
+  assert.equal(flareConfig.provider, "apimart");
+  assert.equal(flareConfig.model, "gpt-image-2.5-flare");
+  assert.equal(flareConfig.version, undefined,
+    "GPT Image 2.5 Flare is addressed by its upstream model id, without a separate version field");
   await authenticated.setDefaultModelId(GEMINI);
   assert.equal(authenticatedRequests.at(-1).url, "/api/image-model-preferences");
   assert.equal(authenticatedRequests.at(-1).options.method, "PUT");

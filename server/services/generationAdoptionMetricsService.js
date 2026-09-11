@@ -17,7 +17,7 @@ const QUERY_DIMENSIONS = Object.freeze(["pipelineVersion", "model", "productCate
 const QUERY_VALUE_ALLOWLISTS = Object.freeze({
   pipelineVersion: new Set(["legacy_v5", "identity_creative_v1"]),
   model: new Set([
-    "mock", "gpt-image-1", "gpt-image-2", "gemini-3-pro-image-preview",
+    "mock", "gpt-image-1", "gpt-image-2", "gpt-image-2.5-flare", "gemini-3-pro-image-preview",
     "gemini-3-pro-image-preview-official", "nano-banana-pro-ext", "nano-banana-pro"
   ]),
   productCategory: new Set(["general", "beauty", "home", "electronics", "apparel", "accessories", "health", "food"]),

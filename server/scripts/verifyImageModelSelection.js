@@ -38,6 +38,7 @@ function verifyCatalog() {
   assert.deepEqual(listPublicImageModels(), [
     { id: gemini, label: "Nano Banana Pro", provider: "apimart" },
     { id: gpt, label: "GPT Image 2", provider: "apimart" },
+    { id: "gpt-image-2.5-flare", label: "GPT Image 2.5 Flare", provider: "apimart" },
     { id: "tos:gpt-image-2", label: "GPT Image 2 · tos.run", provider: "tos" },
     { id: "tos:gemini-3.1-flash-image", label: "Nano Banana 2 · tos.run", provider: "tos" },
     { id: "tos:gemini-3-pro-image", label: "Nano Banana Pro · tos.run", provider: "tos" },
@@ -45,6 +46,7 @@ function verifyCatalog() {
   ], "the public catalog adds tos.run without changing the existing APIMart choices");
   assert.deepEqual(Object.keys(listPublicImageModels()[0]).sort(), ["id", "label", "provider"]);
   assert.equal(assertSelectableImageModel({ provider: "apimart", model: gpt }).id, gpt);
+  assert.equal(assertSelectableImageModel({ provider: "apimart", model: "gpt-image-2.5-flare" }).label, "GPT Image 2.5 Flare");
   assert.equal(assertSelectableImageModel({ provider: "tos", model: "tos:gpt-image-2" }).provider, "tos");
   assert.throws(
     () => assertSelectableImageModel({ provider: "openai", model: gpt }),
@@ -141,6 +143,7 @@ async function verifyHttp() {
       models: [
         { id: "gemini-3-pro-image-preview-official", label: "Nano Banana Pro", provider: "apimart" },
         { id: "gpt-image-2", label: "GPT Image 2", provider: "apimart" },
+        { id: "gpt-image-2.5-flare", label: "GPT Image 2.5 Flare", provider: "apimart" },
         { id: "tos:gpt-image-2", label: "GPT Image 2 · tos.run", provider: "tos" },
         { id: "tos:gemini-3.1-flash-image", label: "Nano Banana 2 · tos.run", provider: "tos" },
         { id: "tos:gemini-3-pro-image", label: "Nano Banana Pro · tos.run", provider: "tos" },

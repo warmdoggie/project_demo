@@ -36,11 +36,12 @@ async function main() {
 
     const { assertSelectableImageModel, listPublicImageModels } = require("../config/imageModelCatalog");
     const catalog = listPublicImageModels();
-    assert.deepEqual(catalog.slice(0, 2), [
+    assert.deepEqual(catalog.slice(0, 3), [
       { id: "gemini-3-pro-image-preview-official", label: "Nano Banana Pro", provider: "apimart" },
-      { id: "gpt-image-2", label: "GPT Image 2", provider: "apimart" }
+      { id: "gpt-image-2", label: "GPT Image 2", provider: "apimart" },
+      { id: "gpt-image-2.5-flare", label: "GPT Image 2.5 Flare", provider: "apimart" }
     ], "existing APIMart choices and their order remain unchanged");
-    assert.deepEqual(catalog.slice(2), [
+    assert.deepEqual(catalog.slice(3), [
       { id: "tos:gpt-image-2", label: "GPT Image 2 · tos.run", provider: "tos" },
       { id: "tos:gemini-3.1-flash-image", label: "Nano Banana 2 · tos.run", provider: "tos" },
       { id: "tos:gemini-3-pro-image", label: "Nano Banana Pro · tos.run", provider: "tos" },
@@ -53,7 +54,7 @@ async function main() {
       "a tos.run selection cannot be forged onto the APIMart provider"
     );
     delete process.env.TOS_API_KEY;
-    assert.deepEqual(listPublicImageModels(), catalog.slice(0, 2),
+    assert.deepEqual(listPublicImageModels(), catalog.slice(0, 3),
       "an unconfigured optional provider is not advertised");
     assert.throws(
       () => assertSelectableImageModel({ provider: "tos", model: "tos:gpt-image-2" }),
