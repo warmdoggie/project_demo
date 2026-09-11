@@ -27,12 +27,18 @@ function loadImageModelCatalog() {
 function verifyCatalog() {
   const {
     DEFAULT_IMAGE_MODEL_ID,
+    LEGACY_SUITE_IMAGE_MODEL_IDS,
     assertSelectableImageModel,
     listPublicImageModels
   } = require("../config/imageModelCatalog");
   const gemini = "gemini-3-pro-image-preview-official";
   const gpt = "gpt-image-2";
   const tosGpt = "tos:gpt-image-2";
+
+  assert.deepEqual([...LEGACY_SUITE_IMAGE_MODEL_IDS], [gpt, "gpt-image-2.5-flare", tosGpt],
+    "legacy Prompt suites accept the reviewed GPT Image 2 family routes");
+  assert.equal(LEGACY_SUITE_IMAGE_MODEL_IDS.includes(gemini), false,
+    "legacy Prompt suites keep rejecting Nano Banana, whose request contract differs");
 
   assert.equal(DEFAULT_IMAGE_MODEL_ID, tosGpt, "TOS GPT Image 2 is the system default when tos.run is configured");
   assert.deepEqual(listPublicImageModels(), [

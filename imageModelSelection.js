@@ -17,7 +17,7 @@
     identity_creative_v1: NANO_MODEL_ID
   });
   const PIPELINE_ALLOWED_MODEL_IDS = Object.freeze({
-    legacy_v5: Object.freeze([GPT_MODEL_ID, TOS_GPT_MODEL_ID])
+    legacy_v5: Object.freeze([GPT_MODEL_ID, GPT_IMAGE_25_MODEL_ID, TOS_GPT_MODEL_ID])
   });
   const REVIEWED_MODELS = Object.freeze([
     Object.freeze({ id: NANO_MODEL_ID, label: "Nano Banana Pro", provider: "apimart" }),

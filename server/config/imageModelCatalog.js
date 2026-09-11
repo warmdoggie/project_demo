@@ -15,6 +15,13 @@ const DEFAULT_IMAGE_MODEL_ID = String(process.env.TOS_API_KEY || "").trim()
 const PIPELINE_IMAGE_MODEL_IDS = Object.freeze({
   identity_creative_v1: NANO_BANANA_MODEL_ID
 });
+// Legacy Prompt suites only accept reviewed GPT Image 2 family routes. The Nano
+// models carry a different request contract, so they stay out of this list.
+const LEGACY_SUITE_IMAGE_MODEL_IDS = Object.freeze([
+  GPT_IMAGE_MODEL_ID,
+  GPT_IMAGE_25_MODEL_ID,
+  TOS_GPT_IMAGE_MODEL_ID
+]);
 const IMAGE_MODELS = Object.freeze([
   Object.freeze({ id: NANO_BANANA_MODEL_ID, label: "Nano Banana Pro", provider: "apimart" }),
   Object.freeze({ id: GPT_IMAGE_MODEL_ID, label: "GPT Image 2", provider: "apimart" }),
@@ -57,6 +64,7 @@ module.exports = {
   DEFAULT_IMAGE_MODEL_ID,
   GPT_IMAGE_25_MODEL_ID,
   GPT_IMAGE_MODEL_ID,
+  LEGACY_SUITE_IMAGE_MODEL_IDS,
   NANO_BANANA_MODEL_ID,
   TOS_GPT_IMAGE_MODEL_ID,
   TOS_NANO_BANANA_MODEL_IDS,
