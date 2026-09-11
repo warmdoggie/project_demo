@@ -1,5 +1,6 @@
 {
   "scripts": {
+    "verify:suite-studio": "node server/scripts/verifySuiteStudio.js",
     "start": "node server/index.js",
     "dev": "node server/index.js",
     "load:suite": "node tools/suite-load-test/run.js",

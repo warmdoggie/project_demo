@@ -1,13 +1,16 @@
 const { createResponseAccumulator } = require("./collectorCore");
 const { isEligibleJsonResponse, safeReportUrl } = require("./lingxingResponse");
+const { DEFAULT_MAX_PAGES, collectPages } = require("./lingxingPagination");
 const {
+  DEFAULT_MAX_DETAIL_TARGETS,
+  collectDetailTargets,
   collectDetailTrafficRows,
-  createSerialRequestGate,
-  extractDetailTargets
+  createSerialRequestGate
 } = require("./lingxingDetail");
 
 const LIST_ENDPOINT = "https://gw.lingxingerp.com/bd/bgMpProductAnalysis/api/temu/list";
 const DETAIL_ENDPOINT = "https://gw.lingxingerp.com/bd/bgMpProductAnalysis/api/temu/detail";
+const LIST_PAGE_SIZE = 20;
 
 function buildTargetListRequest(baseRequest, options = {}) {
   return {
@@ -16,9 +19,18 @@ function buildTargetListRequest(baseRequest, options = {}) {
     search_value: [...new Set((options.platformSpus || []).map((value) => String(value).trim()).filter(Boolean))],
     start_date: options.requestedFrom || baseRequest.start_date,
     end_date: options.requestedTo || baseRequest.end_date,
-    page_num: 1,
-    page_size: 20
+    page_num: Math.max(1, Number(options.pageNum) || 1),
+    page_size: Math.max(1, Number(options.pageSize) || LIST_PAGE_SIZE)
   };
+}
+
+function selectListRows(payload) {
+  if (payload?.code !== 1 || !Array.isArray(payload?.data?.data)) {
+    const error = new Error("Lingxing main-list request did not return a usable result");
+    error.code = "LINGXING_LIST_REQUEST_FAILED";
+    throw error;
+  }
+  return payload.data.data;
 }
 
 function findReportPage(pages) {
@@ -60,6 +72,9 @@ async function captureTrafficFromPage({
   requestDetail,
   requestList,
   refreshRequest = {},
+  maxPages = DEFAULT_MAX_PAGES,
+  maxDetailTargets = DEFAULT_MAX_DETAIL_TARGETS,
+  listPageSize = LIST_PAGE_SIZE,
   now = Date.now,
   wait
 }) {
@@ -112,22 +127,36 @@ async function captureTrafficFromPage({
     const snapshot = accumulator.snapshot({ sourcePageUrl: page.url() });
     if (snapshot.rows.length || !listCapture) return snapshot;
     const requestGate = createSerialRequestGate({ now, ...(wait ? { wait } : {}) });
-    let targetCapture = listCapture;
+    let listPayloads = [listCapture.payload];
+    let targetListRequest = listCapture.requestBody;
     if (refreshRequest.platformSpus?.length) {
-      const requestBody = buildTargetListRequest(listCapture.requestBody, refreshRequest);
-      const payload = await requestGate.run(() => (
-        requestList || createPageRequester(page, listCapture.requestHeaders, LIST_ENDPOINT)
-      )(requestBody));
-      targetCapture = { ...listCapture, payload, requestBody };
+      targetListRequest = buildTargetListRequest(listCapture.requestBody, {
+        ...refreshRequest,
+        pageSize: listPageSize
+      });
+      const requestPage = requestList
+        || createPageRequester(page, listCapture.requestHeaders, LIST_ENDPOINT);
+      const collectedList = await collectPages({
+        requestPage: (pageNum) => requestPage({ ...targetListRequest, page_num: pageNum }),
+        selectRows: selectListRows,
+        pageSize: listPageSize,
+        maxPages,
+        requestGate
+      });
+      listPayloads = collectedList.pages;
     }
     const requestedSpus = new Set(refreshRequest.platformSpus || []);
-    const targets = extractDetailTargets(targetCapture.payload, targetCapture.requestBody)
-      .filter((target) => !requestedSpus.size || requestedSpus.has(target.platformSpu));
+    const targets = collectDetailTargets({
+      pages: listPayloads,
+      listRequest: targetListRequest,
+      maxTargets: maxDetailTargets
+    }).targets.filter((target) => !requestedSpus.size || requestedSpus.has(target.platformSpu));
     if (!targets.length) return snapshot;
     const rows = await collectDetailTrafficRows({
       targets,
       requestDetail: requestDetail || createPageDetailRequester(page, listCapture.requestHeaders),
-      requestGate
+      requestGate,
+      maxPages
     });
     return {
       ...snapshot,
@@ -163,6 +192,8 @@ async function createLingxingBrowserCollector(options) {
         page,
         reportUrl: options.reportUrl,
         captureWaitMs: options.captureWaitMs,
+        maxPages: options.maxPages,
+        maxDetailTargets: options.maxDetailTargets,
         refreshRequest
       });
     },
@@ -173,11 +204,13 @@ async function createLingxingBrowserCollector(options) {
 }
 
 module.exports = {
+  LIST_PAGE_SIZE,
   buildTargetListRequest,
   captureTrafficFromPage,
   createPageDetailRequester,
   createLingxingBrowserCollector,
   detailRequestHeaders,
   findReportPage,
-  launchLingxingBrowser
+  launchLingxingBrowser,
+  selectListRows
 };

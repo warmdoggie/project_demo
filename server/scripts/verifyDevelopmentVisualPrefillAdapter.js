@@ -1,7 +1,8 @@
 const assert = require("node:assert/strict");
 const { getOntologyCatalog, VISUAL_ONTOLOGY_VERSION } = require("../visualOntology/ontologyCatalog");
 const { selectApplicableFields } = require("../visualOntology/annotationSchema");
-const { analyzeVisualAnnotation } = require("../agents/visualAnnotationModelAdapter");
+const { ANNOTATION_POLICY, EXAMPLE_VALUE_PLACEHOLDER, analyzeVisualAnnotation, buildContractExample, exampleValueForField, publicFieldPrompt } = require("../agents/visualAnnotationModelAdapter");
+const { ROLE_SPECS, getPromptRoleConfig, roleMaxTokens, roleTimeoutMs } = require("../config/promptModelRoles");
 const { assertDevelopmentAdmin, reviewFlags } = require("../services/developmentVisualPrefillPolicy");
 
 const context = { category: "face", slotId: "hero", hasCopy: false, hasPerson: false, hasProps: false, isSuite: false, isComparison: false, isSkuSeries: false };
@@ -129,8 +130,76 @@ async function main() {
   assert.throws(() => assertDevelopmentAdmin({ role: "operator" }, { NODE_ENV: "development" }), /development administrator/i);
   assert.throws(() => assertDevelopmentAdmin({ role: "admin" }, { NODE_ENV: "production" }), /development administrator/i);
   assert.doesNotThrow(() => assertDevelopmentAdmin({ role: "admin" }, { NODE_ENV: "development" }));
+  // The contract example is what the model mirrors. An example whose every entry is `unknown` was
+  // measured to produce 66/66 unknown answers, so the demonstrated branch must stay `observed` and
+  // must show a real normalized evidence rectangle.
+  const example = exampleValueForField(applicableFields[0]);
+  assert.equal(example.state, "observed", "The contract example must demonstrate the observed branch");
+  assert.ok(Array.isArray(example.evidenceRegions) && example.evidenceRegions.length > 0,
+    "The contract example must demonstrate a normalized evidence rectangle");
+  const region = example.evidenceRegions[0];
+  assert.ok(["x", "y", "width", "height"].every((key) => Number.isFinite(region[key]))
+    && region.x >= 0 && region.y >= 0 && region.width > 0 && region.height > 0
+    && region.x + region.width <= 1 && region.y + region.height <= 1,
+    "The demonstrated evidence region must be a valid normalized rectangle");
+  assert.ok(applicableFields.every((field) => !field.allowedValues.includes(EXAMPLE_VALUE_PLACEHOLDER)),
+    "The example placeholder must never be a legal enum value, so copying it cannot pass validation silently");
+  assert.match(ANNOTATION_POLICY, /every fieldId listed in task\.fields/i, "The policy must demand one entry per applicable field");
+  assert.match(ANNOTATION_POLICY, /never copy them/i, "The policy must forbid copying the example placeholders");
+  assert.match(ANNOTATION_POLICY, /Prefer state \\?"observed\\?"/i, "The policy must prefer observed over missing-value states");
+
+  // The annotation path needs its own output ceiling: `requestStructuredVision` falls back to 3000
+  // tokens when the role carries no maxTokens, which truncates a 66-entry annotation mid-JSON.
+  const visualTokens = getPromptRoleConfig("visual_analyzer").maxTokens;
+  assert.ok(Number.isInteger(visualTokens) && visualTokens >= 12000,
+    `visual_analyzer must declare an annotation-sized output budget, got ${visualTokens}`);
+  assert.equal(roleMaxTokens(ROLE_SPECS.visual_analyzer, {}), ROLE_SPECS.visual_analyzer.defaultMaxTokens,
+    "An unset override must fall back to the declared default");
+  assert.equal(roleMaxTokens(ROLE_SPECS.visual_analyzer, { VISUAL_ANALYZER_MAX_TOKENS: "20000" }), 20000,
+    "An explicit override must win");
+  assert.equal(roleMaxTokens(ROLE_SPECS.visual_analyzer, { VISUAL_ANALYZER_MAX_TOKENS: "abc" }), ROLE_SPECS.visual_analyzer.defaultMaxTokens,
+    "An unusable override must fall back instead of disabling the budget");
+  assert.equal(getPromptRoleConfig("copy_agent").maxTokens, undefined,
+    "Text agent roles must keep their previous behaviour");
+  // Filling 66 entries with values, evidence rectangles and notes takes far longer than a text call,
+  // so the role must also own its request deadline instead of inheriting the 120s text-agent default.
+  const visualTimeout = getPromptRoleConfig("visual_analyzer").timeoutMs;
+  assert.ok(Number.isInteger(visualTimeout) && visualTimeout >= 240000,
+    `visual_analyzer must declare an annotation-sized request deadline, got ${visualTimeout}`);
+  assert.equal(roleTimeoutMs(ROLE_SPECS.visual_analyzer, {}), ROLE_SPECS.visual_analyzer.defaultTimeoutMs,
+    "An unset deadline override must fall back to the declared default");
+  assert.equal(roleTimeoutMs(ROLE_SPECS.visual_analyzer, { VISUAL_ANALYZER_TIMEOUT_MS: "450000" }), 450000,
+    "An explicit deadline override must win");
+  assert.equal(roleTimeoutMs(ROLE_SPECS.visual_analyzer, { VISUAL_ANALYZER_TIMEOUT_MS: "0" }), ROLE_SPECS.visual_analyzer.defaultTimeoutMs,
+    "An unusable deadline override must fall back instead of disabling the deadline");
+  assert.equal(getPromptRoleConfig("copy_agent").timeoutMs, undefined,
+    "Text agent roles must keep their previous deadline behaviour");
+  // Every other contract in this codebase demos its shape with one entry; the annotation example must
+  // stay short for the same reason, so it never scales with the applicable field count.
+  const contractExample = buildContractExample(applicableFields);
+  assert.equal(contractExample.values.length, 2, "The contract example must stay a short shape demo");
+  assert.equal(contractExample.values[0].state, "observed", "The example must demonstrate the observed branch");
+  assert.equal(contractExample.values[1].state, "not_applicable", "The example must demonstrate the missing-value branch");
+  assert.equal(contractExample.values[1].value, null, "A missing-value example must carry a null value");
+  assert.ok(JSON.stringify(contractExample).length < 600,
+    "The contract example must not scale with the applicable field count");
+  // `allowedValues` is overloaded: only enum fields hold legal values there. Number and array fields
+  // hold constraints such as "0_to_1" or "positive_integer", and leaking them as choices made the
+  // model emit those tokens as values, which the ontology then rejected as a value-type error.
+  const numberPrompt = publicFieldPrompt(applicableFields.find((field) => field.dataType === "number"));
+  assert.equal(numberPrompt.allowedValues, undefined,
+    "Non-enum fields must not expose constraint tokens as allowed values");
+  assert.match(numberPrompt.valueShape, /^JSON (number|integer)/, "Number fields must advertise a numeric shape");
+  const enumPrompt = publicFieldPrompt(applicableFields.find((field) => field.dataType === "enum"));
+  assert.ok(Array.isArray(enumPrompt.allowedValues) && enumPrompt.allowedValues.length > 0,
+    "Enum fields must still expose their real allowed values");
+  assert.equal(enumPrompt.valueShape, undefined, "Enum fields must not advertise a value shape");
+  assert.equal(publicFieldPrompt(applicableFields.find((field) => field.dataType === "string")).valueShape, "free-form string",
+    "String fields must advertise free text");
+  assert.match(publicFieldPrompt(applicableFields.find((field) => field.dataType === "array")).valueShape, /^JSON array/,
+    "Array fields must advertise a JSON array shape");
   assert.equal(VISUAL_ONTOLOGY_VERSION, getOntologyCatalog().version, "The adapter must use the public ontology version");
-  console.log(JSON.stringify({ ok: true, cases: 20 }, null, 2));
+  console.log(JSON.stringify({ ok: true, cases: 47 }, null, 2));
 }
 
 main().catch((error) => { console.error(error); process.exit(1); });

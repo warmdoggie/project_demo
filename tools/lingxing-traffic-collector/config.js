@@ -1,6 +1,9 @@
 const path = require("node:path");
 const os = require("node:os");
 
+const MINIMUM_RENEW_MS = 30000;
+const DEFAULT_REFRESH_LEASE_MS = 300000;
+
 function required(env, key) {
   const value = String(env[key] || "").trim();
   if (!value) throw new Error(`${key} is required`);
@@ -26,6 +29,11 @@ function readCollectorConfig(env = process.env) {
     throw new Error("FRAME_BASE_URL must use HTTPS or a loopback HTTP address");
   }
   const userDataRoot = String(env.LOCALAPPDATA || env.XDG_DATA_HOME || path.join(os.homedir(), ".frame-data"));
+  const refreshLeaseMs = positiveInteger(
+    env.COMMERCE_TRAFFIC_REFRESH_LEASE_MS,
+    DEFAULT_REFRESH_LEASE_MS,
+    "COMMERCE_TRAFFIC_REFRESH_LEASE_MS"
+  );
   return {
     frameBaseUrl: frameUrl.origin,
     collectorToken: required(env, "COMMERCE_TRAFFIC_COLLECTOR_TOKEN"),
@@ -38,8 +46,12 @@ function readCollectorConfig(env = process.env) {
     executablePath: String(env.LINGXING_CHROME_EXECUTABLE_PATH || "").trim() || undefined,
     reportUrl: "https://erp.lingxing.com/erp/mmulti/TemuProductAnalysis",
     pollMs: positiveInteger(env.LINGXING_COLLECTOR_POLL_MS, 15000, "LINGXING_COLLECTOR_POLL_MS"),
-    captureWaitMs: positiveInteger(env.LINGXING_CAPTURE_WAIT_MS, 10000, "LINGXING_CAPTURE_WAIT_MS")
+    captureWaitMs: positiveInteger(env.LINGXING_CAPTURE_WAIT_MS, 10000, "LINGXING_CAPTURE_WAIT_MS"),
+    maxPages: positiveInteger(env.LINGXING_COLLECTOR_MAX_PAGES, 200, "LINGXING_COLLECTOR_MAX_PAGES"),
+    maxDetailTargets: positiveInteger(env.LINGXING_MAX_DETAIL_TARGETS, 200, "LINGXING_MAX_DETAIL_TARGETS"),
+    refreshLeaseMs,
+    renewMs: Math.max(MINIMUM_RENEW_MS, Math.floor(refreshLeaseMs / 2))
   };
 }
 
-module.exports = { readCollectorConfig };
+module.exports = { DEFAULT_REFRESH_LEASE_MS, MINIMUM_RENEW_MS, readCollectorConfig };

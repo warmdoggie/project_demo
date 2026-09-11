@@ -1,0 +1,457 @@
+const assert = require("assert/strict");
+const fs = require("fs/promises");
+const path = require("path");
+const { pathToFileURL } = require("url");
+const { chromium } = require("playwright-core");
+
+const projectRoot = path.join(__dirname, "..", "..");
+const browserCandidates = [
+  process.env.CHROME_PATH,
+  "C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe",
+  "C:\\Program Files\\Microsoft\\Edge\\Application\\msedge.exe",
+  "C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe",
+  "C:\\Program Files (x86)\\Google\\Chrome\\Application\\chrome.exe"
+].filter(Boolean);
+
+async function findBrowser() {
+  for (const candidate of browserCandidates) {
+    try {
+      await fs.access(candidate);
+      return candidate;
+    } catch { /* try the next installed browser */ }
+  }
+  throw new Error("Chrome or Edge is required for suite studio verification");
+}
+
+const PNG_1X1 = Buffer.from(
+  "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8DwHwAFAAH/q842iQAAAABJRU5ErkJggg==",
+  "base64"
+);
+
+function imageFile(name, lastModified = 1, padding = 0) {
+  return new File([PNG_1X1, Buffer.alloc(padding)], name, { type: "image/png", lastModified });
+}
+
+function textFile(name) {
+  return new File(["not an image"], name, { type: "text/plain", lastModified: 1 });
+}
+
+function identityOf(file) {
+  return `${file.name}::${file.size}::${file.lastModified}`;
+}
+
+async function main() {
+  const serverSource = await fs.readFile(path.join(projectRoot, "server", "index.js"), "utf8");
+  assert.match(serverSource, /app\.get\(\[[^\]]*"\/suiteStudio\.js"/s,
+    "The full FRAME server must serve the standalone suite studio module");
+
+  const studio = require(path.join(projectRoot, "suiteStudio"));
+  const state = studio.createSuiteStudioState();
+
+  const firstTask = state.createTask("task-a");
+  const secondTask = state.createTask("task-b");
+  assert.equal(firstTask.mode, null);
+  assert.equal(secondTask.mode, null);
+
+  state.selectMode("task-a", "single");
+  state.selectMode("task-b", "multi");
+  assert.deepEqual(state.readTask("task-a"), {
+    id: "task-a", mode: "single", currentStep: 1, totalSteps: 3, productImages: [], referenceImages: [], prompt: ""
+  });
+  assert.deepEqual(state.readTask("task-b"), {
+    id: "task-b", mode: "multi", currentStep: 1, totalSteps: 4, productImages: [], referenceImages: [], prompt: ""
+  });
+  assert.throws(() => state.selectMode("task-a", "multi"), /已锁定/);
+
+  assert.equal(state.isBasicInfoReady(state.readTask("task-a")), false, "基础资料 needs product images and a prompt");
+  assert.throws(() => state.nextStep("task-a"), /产品图/, "产品图 is required before leaving 基础资料");
+  assert.equal(state.readTask("task-a").currentStep, 1, "a blocked advance must not move the step cursor");
+
+  const firstImage = imageFile("a.png", 1);
+  const firstAdd = state.addImages("task-a", "product", [firstImage, textFile("notes.txt")]);
+  assert.equal(firstAdd.addedCount, 1, "non-image files must never reach a paste window");
+  assert.equal(state.isBasicInfoReady(state.readTask("task-a")), false, "基础资料 also needs the supplementary prompt");
+  assert.throws(() => state.nextStep("task-a"), /补充提示词/, "the supplementary prompt is required");
+  assert.equal(state.readTask("task-b").productImages.length, 0, "product images stay inside their own task");
+
+  const duplicateAdd = state.addImages("task-a", "product", [firstImage]);
+  assert.equal(duplicateAdd.addedCount, 0);
+  assert.equal(duplicateAdd.duplicateCount, 1, "identical product images must be deduplicated");
+  assert.equal(state.readTask("task-a").productImages.length, 1);
+
+  const extras = Array.from({ length: 10 }, (_, index) => imageFile(`extra-${index}.png`, index + 2));
+  const overflowAdd = state.addImages("task-a", "product", extras);
+  assert.equal(state.readTask("task-a").productImages.length, studio.IMAGE_LIMITS.product);
+  assert.equal(overflowAdd.overflowCount, 3, "images past the limit must be reported instead of silently dropped");
+  assert.equal(state.removeImage("task-a", "product", identityOf(extras[0])).length, 1);
+  assert.equal(state.readTask("task-a").productImages.length, studio.IMAGE_LIMITS.product - 1);
+  assert.equal(state.readTask("task-a").productImages.some((file) => identityOf(file) === identityOf(extras[0])), false);
+
+  const referenceFiles = Array.from({ length: 6 }, (_, index) => imageFile(`ref-${index}.png`, index + 40));
+  const referenceAdd = state.addImages("task-a", "reference", referenceFiles);
+  assert.equal(state.readTask("task-a").referenceImages.length, studio.IMAGE_LIMITS.reference,
+    "参考图 keeps its own budget");
+  assert.equal(referenceAdd.overflowCount, 2);
+  assert.equal(state.readTask("task-a").productImages.length, studio.IMAGE_LIMITS.product - 1,
+    "参考图 must not consume the 产品图 budget");
+  assert.equal(studio.IMAGE_LIMITS.reference < studio.IMAGE_LIMITS.product, true);
+  assert.throws(() => state.addImages("task-a", "style", [firstImage]), /图片字段无效/);
+  assert.equal(state.addImages("task-a", "product", []).addedCount, 0, "an empty selection is a no-op");
+
+  assert.equal(state.setPrompt("task-a", "补".repeat(1200)).length, studio.PROMPT_LIMIT, "the supplementary prompt is capped");
+  assert.equal(state.readTask("task-a").prompt.length, studio.PROMPT_LIMIT);
+  assert.equal(state.readTask("task-b").prompt, "", "the supplementary prompt must not leak across tasks");
+  assert.equal(state.setPrompt("task-a", "   "), "   ");
+  assert.equal(state.isBasicInfoReady(state.readTask("task-a")), false, "a whitespace-only prompt must not unlock the step");
+  assert.throws(() => state.nextStep("task-a"), /补充提示词/);
+
+  assert.equal(state.setPrompt("task-a", "主推豆沙色号"), "主推豆沙色号");
+  assert.equal(state.isBasicInfoReady(state.readTask("task-a")), true);
+  assert.equal(state.blockingReason(state.readTask("task-a")), null);
+
+  state.nextStep("task-a");
+  assert.equal(state.readTask("task-a").currentStep, 2);
+  assert.equal(state.readTask("task-b").currentStep, 1);
+
+  state.previousStep("task-a");
+  assert.equal(state.readTask("task-a").currentStep, 1);
+  state.previousStep("task-a");
+  assert.equal(state.readTask("task-a").currentStep, 1, "Rolling back on the first step must clamp instead of underflowing");
+  assert.equal(state.readTask("task-b").currentStep, 1, "Rolling back one task must not touch its sibling tasks");
+  state.nextStep("task-a");
+  state.nextStep("task-a");
+  state.nextStep("task-a");
+  assert.equal(state.readTask("task-a").currentStep, 3);
+
+  const browser = await chromium.launch({ executablePath: await findBrowser(), headless: true });
+  try {
+    const page = await browser.newPage();
+    await page.setViewportSize({ width: 1280, height: 720 });
+    await page.setContent('<main class="main" style="height:240px;overflow:auto"><div style="height:120px"></div><section id="fixture"></section></main>');
+    await page.addStyleTag({ path: path.join(projectRoot, "styles.css") });
+    await page.addScriptTag({ path: path.join(projectRoot, "uploadFileCollection.js") });
+    await page.addScriptTag({ path: path.join(projectRoot, "suiteStudio.js") });
+    await page.evaluate(() => { document.body.dataset.view = "suiteStudio"; });
+    await page.evaluate(() => window.FrameSuiteStudio.mount({
+      root: document.querySelector("#fixture"), taskId: "browser-task"
+    }));
+
+    assert.equal(await page.locator(".suite-studio-task-rail").evaluate((element) => getComputedStyle(element).position), "fixed");
+    assert.equal(Math.round(await page.locator(".suite-studio-task-rail").evaluate((element) => element.getBoundingClientRect().left)), 10,
+      "The floating task rail should align with the viewport edge like other modules");
+    assert.equal(await page.locator(".suite-studio-shell").evaluate((element) => getComputedStyle(element).borderTopWidth), "0px");
+    assert.equal(await page.locator(".suite-studio-main").evaluate((element) => getComputedStyle(element).borderTopWidth), "1px",
+      "The suite workspace should be an independent rounded surface like the existing task modules");
+    assert.notEqual(await page.locator(".suite-studio-main").evaluate((element) => getComputedStyle(element).borderTopLeftRadius), "0px");
+    assert.equal(Math.round(await page.locator(".suite-studio-task-rail").evaluate((element) => element.getBoundingClientRect().width)), 46);
+    assert.equal(await page.locator(".suite-studio-task-peek").isVisible(), true);
+    const mainMarginBeforeHover = await page.locator(".main").evaluate((element) => getComputedStyle(element).marginLeft);
+    await page.locator(".suite-studio-task-rail").hover();
+    await page.waitForTimeout(300);
+    assert.equal(Math.round(await page.locator(".suite-studio-task-rail").evaluate((element) => element.getBoundingClientRect().width)), 244);
+    assert.equal(await page.locator(".main").evaluate((element) => getComputedStyle(element).marginLeft), mainMarginBeforeHover,
+      "Expanding the floating task rail must not reflow the main workspace");
+    assert.equal(await page.getByRole("button", { name: "＋ 新建套图" }).isVisible(), true);
+    await page.mouse.move(700, 10);
+    await page.waitForTimeout(300);
+    assert.equal(Math.round(await page.locator(".suite-studio-task-rail").evaluate((element) => element.getBoundingClientRect().width)), 46);
+
+    await page.setViewportSize({ width: 640, height: 720 });
+    assert.equal(await page.locator(".suite-studio-task-rail").evaluate((element) => getComputedStyle(element).position), "fixed",
+      "The task rail must remain an independent floating sidebar on narrow screens");
+    await page.setViewportSize({ width: 1280, height: 720 });
+
+    await page.evaluate(() => { document.querySelector(".main").scrollTop = 120; });
+    assert.equal(await page.getByRole("button", { name: "返回上一步" }).count(), 0,
+      "Mode selection has no previous step, so the rollback control must stay hidden");
+    await page.getByRole("button", { name: "选择单色号模式" }).click();
+    assert.equal(await page.locator("[data-suite-step]").count(), 3);
+    assert.equal(await page.locator("[data-suite-step].is-current").count(), 1);
+    assert.equal(await page.locator("[data-suite-mode-picker]").count(), 0);
+    assert.match(await page.locator("[data-suite-mode-lock]").innerText(), /模式已锁定/);
+    assert.equal(await page.locator(".main").evaluate((element) => element.scrollTop), 0);
+
+    const backButton = page.getByRole("button", { name: "返回上一步" });
+    assert.equal(await backButton.isVisible(), true, "The rollback control must be visible inside the workflow");
+    assert.equal(await backButton.isDisabled(), true, "The first step has nothing to roll back to");
+    const backBox = await backButton.boundingBox();
+    const viewport = page.viewportSize();
+    assert.ok(backBox.x < viewport.width / 3 && backBox.y + backBox.height > viewport.height * 0.75,
+      `The rollback control must sit in the bottom-left corner, got ${JSON.stringify(backBox)}`);
+    assert.equal(await page.locator(".suite-studio-back").evaluate((element) => getComputedStyle(element).position), "fixed");
+
+    // Step 01 · 基础资料：产品图 + 参考图两个粘贴窗口，加一个必填的补充提示词输入框。
+    const nextButton = page.getByRole("button", { name: /保存并进入下一步/ });
+    assert.equal(await page.locator("[data-suite-image-zone]").count(), 2, "基础资料 keeps exactly two paste windows");
+    assert.equal(await page.locator('[data-suite-image-zone="product"]').count(), 1);
+    assert.equal(await page.locator('[data-suite-image-zone="reference"]').count(), 1);
+    assert.equal(await page.locator(".suite-studio-dropzone-empty").count(), 2);
+    assert.equal(await page.locator("[data-suite-image-thumb]").count(), 0);
+    assert.equal(await page.locator('[data-suite-image-count="product"]').innerText(), "已添加 0 / 8 张");
+    assert.equal(await page.locator('[data-suite-image-count="reference"]').innerText(), "已添加 0 / 4 张");
+    assert.match(await page.locator('[data-suite-image-field="product"] h3').innerText(), /产品图[\s\S]*必填/);
+    assert.match(await page.locator('[data-suite-image-field="reference"] h3').innerText(), /参考图[\s\S]*选填/);
+    assert.equal(await page.locator(".suite-studio-badge.is-required").count(), 2,
+      "产品图 and 补充提示词 are both required");
+    assert.equal(await page.locator("[data-suite-prompt]").count(), 1, "基础资料 carries the supplementary prompt field");
+    assert.equal((await page.locator("[data-suite-prompt]").getAttribute("placeholder"))?.length > 0, true);
+    assert.match(await page.locator("[data-suite-prompt-hint]").innerText(), /必填/);
+    assert.equal(await nextButton.isDisabled(), true, "基础资料 is incomplete while empty");
+
+    const productEmptyBox = await page.locator('[data-suite-image-zone="product"]').boundingBox();
+    assert.ok(productEmptyBox.height <= 115,
+      `The 产品图 window must stay compact, got ${productEmptyBox.height}px`);
+    const promptBox = await page.locator("[data-suite-prompt]").boundingBox();
+    assert.ok(promptBox.height >= 270, `The supplementary prompt must stay roomy, got ${promptBox.height}px`);
+
+    // 图片两栏在左、提示词在右，而不是上下堆叠。
+    assert.equal(await page.locator('[data-suite-basic-column="media"] [data-suite-image-zone]').count(), 2,
+      "both paste windows belong to the media column");
+    assert.equal(await page.locator('[data-suite-basic-column="prompt"] [data-suite-prompt]').count(), 1,
+      "the supplementary prompt belongs to its own column");
+    const referenceEmptyBox = await page.locator('[data-suite-image-zone="reference"]').boundingBox();
+    assert.ok(productEmptyBox.x + productEmptyBox.width <= promptBox.x + 1,
+      `图片窗口必须排在补充提示词左边, ${JSON.stringify([productEmptyBox.x + productEmptyBox.width, promptBox.x])}`);
+    assert.ok(Math.abs(productEmptyBox.y - promptBox.y) <= 40,
+      "两列必须并排，而不是上下堆叠");
+    assert.ok(referenceEmptyBox.y >= productEmptyBox.y + productEmptyBox.height - 1,
+      "参考图必须排在产品图下方");
+    assert.ok(Math.abs(referenceEmptyBox.x - productEmptyBox.x) < 1, "两个图片窗口必须左对齐");
+    const cardBox = await page.locator(".suite-studio-stage-card").boundingBox();
+    assert.ok(cardBox.width >= 900, `宽屏下基础资料卡片必须用上横向空间, got ${cardBox.width}px`);
+
+    // 粘贴框按输入框来用：点进框内只聚焦，不弹选择文件的窗口。
+    let unexpectedChoosers = 0;
+    page.on("filechooser", () => { unexpectedChoosers += 1; });
+    const productWell = page.locator('[data-suite-image-zone="product"]');
+    await productWell.click({ position: { x: 6, y: 6 } });
+    assert.equal(await productWell.evaluate((element) => element === document.activeElement), true,
+      "点进框内必须把焦点交给这个框");
+    assert.equal(unexpectedChoosers, 0, "点进框内不应该弹出选择文件的窗口");
+    assert.equal(await productWell.evaluate((element) => element.classList.contains("is-focused")), true);
+    assert.match(await page.locator('[data-suite-image-hint="product"]').innerText(), /已聚焦产品图/);
+    assert.equal(await page.locator('[data-suite-image-field="product"] .suite-studio-copy-focused').isVisible(), true,
+      "聚焦后框内文案要换成粘贴提示");
+    assert.equal(await page.locator('[data-suite-image-field="product"] .suite-studio-copy-idle').isVisible(), false);
+    const wellDepth = await productWell.boundingBox();
+    assert.ok(wellDepth.height >= 100, `粘贴框要像输入框一样有进深, got ${wellDepth.height}px`);
+    assert.equal(await productWell.evaluate((element) => getComputedStyle(element).cursor), "text",
+      "粘贴框的指针应该是输入框那种");
+
+    // 选择图片 opens a multi-select picker for its own window and makes that window the paste target.
+    const [productChooser] = await Promise.all([
+      page.waitForEvent("filechooser"),
+      page.locator('[data-suite-image-add="product"]').click()
+    ]);
+    assert.equal(productChooser.isMultiple(), true, "the product image window accepts several images at once");
+
+    await page.setInputFiles('[data-suite-image-input="product"]', [
+      { name: "front.png", mimeType: "image/png", buffer: PNG_1X1 },
+      { name: "opened.png", mimeType: "image/png", buffer: Buffer.concat([PNG_1X1, Buffer.alloc(3)]) }
+    ]);
+    assert.equal(await page.locator('[data-suite-image-thumb="product"]').count(), 2, "every picked image becomes a thumbnail");
+    assert.equal(await page.locator(".suite-studio-dropzone-empty").count(), 1, "the 参考图 window stays empty");
+    assert.equal(await page.locator('[data-suite-image-count="product"]').innerText(), "已添加 2 / 8 张");
+    assert.equal(await page.locator('[data-suite-image-thumb="product"] > span').first().innerText(), "P1");
+    assert.equal((await page.locator('[data-suite-image-thumb="product"] img').first().getAttribute("src"))?.startsWith("blob:"), true);
+    assert.equal(await nextButton.isDisabled(), true, "产品图 alone must not unlock the step");
+    const productFilledBox = await page.locator('[data-suite-image-zone="product"]').boundingBox();
+    assert.ok(productFilledBox.height <= 190,
+      `A few 产品图 thumbnails must stay on one compact row, got ${productFilledBox.height}px`);
+
+    const pasteOnce = (name, lastModified) => page.evaluate(([fileName, stamp]) => {
+      const bytes = Uint8Array.from(
+        atob("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8DwHwAFAAH/q842iQAAAABJRU5ErkJggg=="),
+        (char) => char.charCodeAt(0)
+      );
+      const transfer = new DataTransfer();
+      transfer.items.add(new File([bytes], fileName, { type: "image/png", lastModified: stamp }));
+      document.dispatchEvent(new ClipboardEvent("paste", { clipboardData: transfer, bubbles: true, cancelable: true }));
+    }, [name, lastModified]);
+
+    await pasteOnce("pasted.png", 7);
+    assert.equal(await page.locator('[data-suite-image-thumb="product"]').count(), 3,
+      "pasting joins the window the user last opened");
+    assert.equal(await page.locator('[data-suite-image-note="product"]').innerText(), "1 张图片已加入产品图");
+
+    const [referenceChooser] = await Promise.all([
+      page.waitForEvent("filechooser"),
+      page.locator('[data-suite-image-add="reference"]').click()
+    ]);
+    assert.equal(referenceChooser.isMultiple(), true);
+    await pasteOnce("style-ref.png", 8);
+    assert.equal(await page.locator('[data-suite-image-thumb="reference"]').count(), 1,
+      "opening 参考图 makes it the paste target");
+    assert.equal(await page.locator('[data-suite-image-count="reference"]').innerText(), "已添加 1 / 4 张");
+    assert.equal(await page.locator('[data-suite-image-thumb="reference"] > span').first().innerText(), "R1");
+    assert.equal(await page.locator('[data-suite-image-note="reference"]').innerText(), "1 张图片已加入参考图");
+    assert.equal(await page.locator('[data-suite-image-thumb="product"]').count(), 3,
+      "参考图 must not absorb 产品图");
+
+    // 粘贴跟着「当前聚焦的框」走：点回产品图，之后 Ctrl+V 就进产品图。
+    await page.locator('[data-suite-image-zone="product"]').click({ position: { x: 6, y: 6 } });
+    assert.match(await page.locator('[data-suite-image-hint="reference"]').innerText(), /^已添加 1 张参考图/,
+      "焦点移走后另一个框的提示要复原");
+    await pasteOnce("focus-route.png", 11);
+    assert.equal(await page.locator('[data-suite-image-thumb="product"]').count(), 4,
+      "粘贴必须跟着当前聚焦的框走");
+    assert.equal(await page.locator('[data-suite-image-thumb="reference"]').count(), 1,
+      "参考图不该被这次粘贴影响");
+
+    const typedPrompt = "主推豆沙色号，突出雾面持妆";
+    await page.locator("[data-suite-prompt]").fill(typedPrompt);
+    assert.equal(await page.locator("[data-suite-prompt-count]").innerText(), `${typedPrompt.length} / 1000`);
+    assert.match(await page.locator("[data-suite-prompt-hint]").innerText(), /已填写/);
+    assert.equal(await nextButton.isDisabled(), false, "产品图 + 参考图 + 提示词 satisfies 基础资料");
+
+    const thumbBox = await page.locator('[data-suite-image-thumb="product"]').first().boundingBox();
+    assert.ok(thumbBox.width <= 72, `The 产品图 thumbnails must stay small, got ${thumbBox.width}px`);
+
+    await page.locator('[data-suite-image-thumb="product"]').first().hover();
+    await page.locator('[data-suite-image-remove="product"]').first().click();
+    assert.equal(await page.locator('[data-suite-image-thumb="product"]').count(), 3);
+    assert.equal(await page.locator('[data-suite-image-count="product"]').innerText(), "已添加 3 / 8 张");
+
+    await nextButton.click();
+    assert.equal(await page.locator('[data-suite-step="2"]').getAttribute("aria-current"), "step");
+    assert.equal(await page.locator('[data-suite-step="1"] > span').evaluate((element) => getComputedStyle(element).backgroundColor), "rgba(0, 0, 0, 0)");
+
+    assert.equal(await backButton.isDisabled(), false, "Rollback must be available from the second step onward");
+    await backButton.click();
+    assert.equal(await page.locator('[data-suite-step="1"]').getAttribute("aria-current"), "step",
+      "Clicking the rollback control must return the workflow to the previous step");
+    assert.equal(await backButton.isDisabled(), true);
+    assert.equal(await page.locator('[data-suite-image-thumb="product"]').count(), 3, "产品图 must survive a step rollback");
+    assert.equal(await page.locator('[data-suite-image-thumb="reference"]').count(), 1, "参考图 must survive a step rollback");
+    assert.equal(await page.locator("[data-suite-prompt]").inputValue(), typedPrompt, "the supplementary prompt must survive a step rollback");
+    assert.equal(await page.locator('[data-suite-image-zone="product"]').evaluate((element) => element.classList.contains("is-focused")), false,
+      "重新渲染后不应残留聚焦态");
+    await page.getByRole("button", { name: /保存并进入下一步/ }).click();
+    assert.equal(await page.locator('[data-suite-step="2"]').getAttribute("aria-current"), "step");
+
+    await page.locator(".suite-studio-task-rail").hover();
+    await page.getByRole("button", { name: "＋ 新建套图" }).click();
+    await page.getByRole("button", { name: "选择多色号模式" }).click();
+    assert.equal(await page.locator("[data-suite-step]").count(), 4);
+    await page.locator(".suite-studio-task-rail").hover();
+    await page.locator("[data-suite-task]").nth(1).click();
+    assert.equal(await page.locator("[data-suite-step]").count(), 3);
+    assert.equal(await page.locator('[data-suite-step="2"]').getAttribute("aria-current"), "step");
+
+    const integrationPage = await browser.newPage();
+    const indexUrl = pathToFileURL(path.join(projectRoot, "index.html"));
+    await integrationPage.goto(indexUrl.href);
+    await integrationPage.addStyleTag({ content: ".app-dock { transform: translate(-50%, -12px) !important; } #authModal { display: none !important; }" });
+    assert.equal(await integrationPage.locator('[data-view="promptOptimization"]').getAttribute("hidden"), null);
+    await integrationPage.locator('[data-view="promptOptimization"]').click();
+    assert.equal(await integrationPage.locator("#promptOptimizationView.active").count(), 1);
+    await integrationPage.locator('[data-view="suiteStudio"]').click();
+    assert.equal(await integrationPage.locator("#suiteStudioView.active").count(), 1);
+    assert.equal(await integrationPage.locator("#promptOptimizationView.active").count(), 0);
+    assert.equal(await integrationPage.getByRole("button", { name: "选择单色号模式" }).count(), 1);
+    await integrationPage.getByRole("button", { name: "选择单色号模式" }).click();
+    assert.equal(await integrationPage.locator("[data-suite-image-zone]").count(), 2,
+      "基础资料 must render inside the real app shell");
+    assert.equal(await integrationPage.locator('[data-suite-image-count="product"]').innerText(), "已添加 0 / 8 张");
+    assert.equal(await integrationPage.locator('[data-suite-image-count="reference"]').innerText(), "已添加 0 / 4 张");
+    assert.equal(await integrationPage.locator("[data-suite-prompt]").count(), 1);
+    assert.equal(await integrationPage.getByRole("button", { name: /保存并进入下一步/ }).isDisabled(), true);
+
+    // 真实 1440 视口下：卡片用满横向空间，图片在左、提示词在右。
+    const wideCard = await integrationPage.locator(".suite-studio-stage-card").boundingBox();
+    assert.ok(wideCard.width >= 900, `基础资料卡片必须用上横向空间, got ${wideCard.width}px`);
+    const columns = await integrationPage.evaluate(() => {
+      const rect = (selector) => document.querySelector(selector).getBoundingClientRect();
+      const media = rect('[data-suite-image-zone="product"]');
+      const reference = rect('[data-suite-image-zone="reference"]');
+      const prompt = rect("[data-suite-prompt]");
+      return {
+        mediaRight: media.right, mediaTop: media.top, mediaBottom: media.bottom,
+        referenceTop: reference.top, referenceBottom: reference.bottom,
+        promptLeft: prompt.left, promptTop: prompt.top, promptRight: prompt.right
+      };
+    });
+    assert.ok(columns.mediaRight <= columns.promptLeft + 1, "图片窗口必须排在补充提示词左边");
+    assert.ok(Math.abs(columns.mediaTop - columns.promptTop) <= 40, "两列必须并排，而不是上下堆叠");
+    assert.ok(columns.referenceTop >= columns.mediaBottom - 1, "参考图必须排在产品图下方");
+
+    // `body[data-view="suiteStudio"] { overflow: hidden }` needs a bounded height chain, otherwise
+    // the module grows the page past the viewport and the wheel ends up with nothing to scroll.
+    await integrationPage.setInputFiles('[data-suite-image-input="product"]',
+      Array.from({ length: 8 }, (_, index) => ({ name: `shot-${index}.png`, mimeType: "image/png", buffer: PNG_1X1 })));
+    const bounds = await integrationPage.evaluate(() => {
+      const scroller = document.querySelector(".suite-studio-main");
+      return {
+        pageOverflow: document.scrollingElement.scrollHeight - innerHeight,
+        bodyOverflowY: getComputedStyle(document.body).overflowY,
+        clientH: scroller.clientHeight,
+        scrollH: scroller.scrollHeight
+      };
+    });
+    assert.ok(bounds.pageOverflow <= 1,
+      `The suite workspace must stay inside the viewport, page overflows by ${bounds.pageOverflow}px`);
+    assert.equal(bounds.bodyOverflowY, "hidden");
+    assert.ok(bounds.scrollH > bounds.clientH, "The step surface itself must be the scroll container");
+
+    await integrationPage.mouse.move(900, 400);
+    await integrationPage.mouse.wheel(0, 600);
+    await integrationPage.waitForTimeout(250);
+    const wheelDelta = await integrationPage.evaluate(() => document.querySelector(".suite-studio-main").scrollTop);
+    assert.ok(wheelDelta > 0, `The wheel must scroll the suite workspace, moved ${wheelDelta}px`);
+
+    const playhead = async (action) => {
+      await integrationPage.evaluate(action);
+      await integrationPage.waitForTimeout(150);
+      return integrationPage.evaluate(() => {
+        const box = (selector) => document.querySelector(selector).getBoundingClientRect();
+        const scroller = box(".suite-studio-main");
+        return {
+          scrollerTop: scroller.top,
+          scrollerBottom: scroller.bottom,
+          cardTop: box(".suite-studio-stage-card").top,
+          nextBottom: box("[data-suite-next]").bottom,
+          backTop: box(".suite-studio-back").top,
+          backBottom: box(".suite-studio-back").bottom,
+          viewport: innerHeight
+        };
+      });
+    };
+
+    const atBottom = await playhead(() => {
+      const scroller = document.querySelector(".suite-studio-main");
+      scroller.scrollTop = scroller.scrollHeight;
+    });
+    assert.ok(atBottom.nextBottom <= atBottom.scrollerBottom + 1,
+      "The advance button must be reachable once the surface is scrolled to the end");
+    assert.ok(atBottom.backTop >= 0 && atBottom.backBottom <= atBottom.viewport + 1,
+      `The rollback control must stay pinned inside the viewport while the step scrolls, got ${atBottom.backTop}-${atBottom.backBottom}`);
+
+    const atTop = await playhead(() => { document.querySelector(".suite-studio-main").scrollTop = 0; });
+    assert.ok(atTop.cardTop >= atTop.scrollerTop - 1,
+      "Centering the step card must not push its top out of reach");
+
+    // 窄屏必须退回单栏：提示词堆到图片窗口下面。
+    await integrationPage.setViewportSize({ width: 820, height: 900 });
+    await integrationPage.waitForTimeout(150);
+    const narrow = await integrationPage.evaluate(() => {
+      const rect = (selector) => document.querySelector(selector).getBoundingClientRect();
+      return {
+        referenceBottom: rect('[data-suite-image-zone="reference"]').bottom,
+        promptTop: rect("[data-suite-prompt]").top,
+        cardWidth: rect(".suite-studio-stage-card").width
+      };
+    });
+    assert.ok(narrow.promptTop >= narrow.referenceBottom - 1,
+      "窄屏必须把提示词堆到图片窗口下面，而不是并排");
+    await integrationPage.setViewportSize({ width: 1280, height: 720 });
+  } finally {
+    await browser.close();
+  }
+
+  process.stdout.write(`${JSON.stringify({ ok: true, cases: 126 })}\n`);
+}
+
+main().catch((error) => {
+  process.stderr.write(`${error.stack || error.message}\n`);
+  process.exitCode = 1;
+});

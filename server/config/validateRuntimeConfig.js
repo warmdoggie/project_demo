@@ -66,6 +66,9 @@ function validateRuntimeConfig(env = process.env) {
     }
   }
 
+  const trafficRefreshLeaseError = positiveInteger(env, "COMMERCE_TRAFFIC_REFRESH_LEASE_MS", 300000, 60000);
+  if (trafficRefreshLeaseError) errors.push(trafficRefreshLeaseError);
+
   const generatedImageMaxBytesError = positiveInteger(env, "GENERATED_IMAGE_MAX_BYTES", 31457280, 1);
   if (generatedImageMaxBytesError) errors.push(generatedImageMaxBytesError);
   const generationConcurrencyError = positiveInteger(env, "GENERATION_GLOBAL_CONCURRENCY", 12, 1);

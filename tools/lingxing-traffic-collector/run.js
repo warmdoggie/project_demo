@@ -22,7 +22,9 @@ async function main() {
     profileDir: config.profileDir,
     reportUrl: config.reportUrl,
     executablePath: config.executablePath,
-    captureWaitMs: config.captureWaitMs
+    captureWaitMs: config.captureWaitMs,
+    maxPages: config.maxPages,
+    maxDetailTargets: config.maxDetailTargets
   });
 
   let stopping = false;
@@ -36,7 +38,8 @@ async function main() {
         const result = await runCollectorCycle({
           collectorId: config.collectorId,
           frameClient,
-          browserCollector
+          browserCollector,
+          renewMs: config.renewMs
         });
         if (result.type !== "idle") {
           console.log(`[lingxing-collector] ${result.type}${result.errorCode ? ` (${result.errorCode})` : ""}`);

@@ -83,6 +83,14 @@ function createCommerceTrafficRefreshService({ repository, leaseMilliseconds = 3
         claimedBy: actorId,
         errorCode: requiredText(errorCode, "errorCode")
       });
+    },
+    renew({ requestId, collectorId, actorId }) {
+      return repository.renewTrafficRefreshRequestClaim({
+        requestId,
+        collectorId: requiredText(collectorId, "collectorId"),
+        claimedBy: actorId,
+        leaseMilliseconds
+      });
     }
   };
 }

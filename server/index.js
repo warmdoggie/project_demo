@@ -86,7 +86,8 @@ commerceRuntime.trafficImportService = createCommerceTrafficImportService({
   repository: commerceRuntime.repository
 });
 commerceRuntime.trafficRefreshService = createCommerceTrafficRefreshService({
-  repository: commerceRuntime.repository
+  repository: commerceRuntime.repository,
+  leaseMilliseconds: Number(process.env.COMMERCE_TRAFFIC_REFRESH_LEASE_MS || 300000)
 });
 if (commerceProviderState.provider) {
   commerceRuntime.syncService = createCommerceSyncService({
@@ -214,7 +215,7 @@ app.get(["/adminErrorCenter.js", "/adminErrorCenter.css"], requireRoleAlways(["a
 app.get("/errorEventReporter.js", (_req, res) => {
   res.sendFile(path.join(frontendRoot, "errorEventReporter.js"), { dotfiles: "allow" });
 });
-app.get(["/app.js", "/styles.css", "/errorEventConsole.js", "/errorEventConsoleUi.js", "/commerceDashboard.js", "/uploadFileCollection.js", "/fileUploadUi.js", "/assetLibrarySelection.js", "/generationLifecycle.js", "/imageModelSelection.js", "/singleOutputState.js", "/singleConversationContext.js", "/singleConversationWorkspace.js", "/workspaceDraftModel.js", "/workspaceDraftStore.js", "/workspaceResultReadStore.js", "/workspaceCoordinator.js", "/workspaceRefreshCoordinator.js", "/workspaceTaskList.js", "/historyPagination.js", "/historySelection.js", "/inputHistory.js", "/productImageStandardization.js", "/suiteBriefTemplates.js", "/suiteWorkspaceState.js", "/promptOptimizationWorkspace.js", "/precisionRegionSelection.js", "/precisionSourceMetadata.js", "/precisionWorkspace.js", "/productCardSelection.js", "/productCardUiAdapters.js", "/skuImageWorkspace.js", "/visualAnnotationState.js", "/visualAnnotationWorkspace.js", "/visualResearchWorkspace.js", "/directVisualAnalysisWorkspace.js"], (req, res) => {
+app.get(["/app.js", "/styles.css", "/errorEventConsole.js", "/errorEventConsoleUi.js", "/commerceDashboard.js", "/uploadFileCollection.js", "/fileUploadUi.js", "/assetLibrarySelection.js", "/generationLifecycle.js", "/imageModelSelection.js", "/singleOutputState.js", "/singleConversationContext.js", "/singleConversationWorkspace.js", "/suiteStudio.js", "/workspaceDraftModel.js", "/workspaceDraftStore.js", "/workspaceResultReadStore.js", "/workspaceCoordinator.js", "/workspaceRefreshCoordinator.js", "/workspaceTaskList.js", "/historyPagination.js", "/historySelection.js", "/inputHistory.js", "/productImageStandardization.js", "/suiteBriefTemplates.js", "/suiteWorkspaceState.js", "/promptOptimizationWorkspace.js", "/precisionRegionSelection.js", "/precisionSourceMetadata.js", "/precisionWorkspace.js", "/productCardSelection.js", "/productCardUiAdapters.js", "/skuImageWorkspace.js", "/visualAnnotationState.js", "/visualAnnotationWorkspace.js", "/visualResearchWorkspace.js", "/directVisualAnalysisWorkspace.js"], (req, res) => {
   res.sendFile(path.join(frontendRoot, req.path.slice(1)), { dotfiles: "allow" });
 });
 

@@ -268,6 +268,20 @@ function createCommerceRouter({
     }
   });
 
+  router.post("/traffic-refresh-requests/:id/renew", writers, registeredCollector, async (req, res, next) => {
+    try {
+      if (!trafficRefreshService) throw createHttpError(409, "TRAFFIC_REFRESH_DISABLED", "Traffic refresh is disabled");
+      const refreshRequest = await trafficRefreshService.renew({
+        requestId: requiredText(req.params.id, "requestId"),
+        collectorId: requiredText(req.body?.collectorId, "collectorId"),
+        actorId: req.currentUser.id
+      });
+      sendSuccess(res, publicData({ refreshRequest }));
+    } catch (error) {
+      next(safeCommerceError(error));
+    }
+  });
+
   router.post("/traffic-refresh-requests/:id/fail", writers, registeredCollector, async (req, res, next) => {
     try {
       if (!trafficRefreshService) throw createHttpError(409, "TRAFFIC_REFRESH_DISABLED", "Traffic refresh is disabled");

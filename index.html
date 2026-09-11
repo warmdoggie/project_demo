@@ -18,6 +18,7 @@
           <span class="nav-icon" aria-hidden="true"><svg class="suite-stack-icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="7" y="4" width="13" height="10" rx="2"></rect><rect x="5" y="7" width="13" height="10" rx="2"></rect><rect x="3" y="10" width="13" height="10" rx="2"></rect></svg></span>
           <span class="nav-label">AI 套图策划</span>
         </button>
+        <button class="nav-item" data-view="suiteStudio" aria-label="新套图生成"><span class="nav-icon" aria-hidden="true"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3c0 4.4-1.8 6.2-6 7 4.2.8 6 2.6 6 7 .8-4.4 2.6-6.2 7-7-4.4-.8-6.2-2.6-7-7Z"></path><path d="M5 15c0 2.4-1 3.4-3 4 2 .6 3 1.6 3 4 .6-2.4 1.6-3.4 4-4-2.4-.6-3.4-1.6-4-4Z"></path></svg></span><span class="nav-label">新套图生成</span></button>
         <button class="nav-item" data-view="single" hidden aria-label="AI 单张制作">
           <span class="nav-icon" aria-hidden="true"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="3"></rect><circle cx="9" cy="10" r="1.5"></circle><path d="m5.5 18 4.5-4.5 3 3 2.5-2.5 3 3"></path></svg></span>
           <span class="nav-label">AI 单张制作</span>
@@ -131,6 +132,15 @@
                 <p>上传产品与基础需求，在画布中一次生成多张风格统一的电商图片。</p>
                 <span class="method-meta"><b>效率优先</b></span>
                 <span class="method-action">进入套图策划 <i>→</i></span>
+              </button>
+
+              <button type="button" class="method-card" data-method="suiteStudio">
+                <span class="method-number">NEW</span>
+                <span class="method-icon">✧</span>
+                <strong>新套图生成</strong>
+                <p>独立的新套图链路，支持单色号与多色号模式，并按任务隔离推进。</p>
+                <span class="method-meta"><b>独立模块</b></span>
+                <span class="method-action">进入新套图生成 <i>→</i></span>
               </button>
 
               <button type="button" class="method-card" data-method="single">
@@ -276,6 +286,8 @@
           </div>
         </form>
       </section>
+
+      <section class="view suite-studio-view" id="suiteStudioView" aria-label="新套图生成"></section>
 
       <section class="view temu-prompt-view" id="promptOptimizationView">
         <div class="temu-workbench-head">
@@ -1622,6 +1634,7 @@
   <script src="singleOutputState.js"></script>
   <script src="singleConversationContext.js"></script>
   <script src="singleConversationWorkspace.js"></script>
+  <script src="suiteStudio.js"></script>
   <script src="workspaceDraftModel.js"></script>
   <script src="workspaceDraftStore.js"></script>
   <script src="workspaceResultReadStore.js"></script>

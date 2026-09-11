@@ -8,13 +8,23 @@ const { createFrameClient } = require("../../tools/lingxing-traffic-collector/fr
 const {
   captureTrafficFromPage,
   buildTargetListRequest,
-  findReportPage
+  findReportPage,
+  selectListRows,
+  LIST_PAGE_SIZE
 } = require("../../tools/lingxing-traffic-collector/lingxingBrowser");
 const {
   buildDetailRequest,
+  collectDetailTargets,
   collectDetailTrafficRows,
-  extractDetailTargets
+  extractDetailTargets,
+  DETAIL_PAGE_SIZE,
+  DEFAULT_MAX_DETAIL_TARGETS
 } = require("../../tools/lingxing-traffic-collector/lingxingDetail");
+const {
+  DEFAULT_MAX_PAGES,
+  collectPages,
+  readTotalCount
+} = require("../../tools/lingxing-traffic-collector/lingxingPagination");
 const { readCollectorConfig } = require("../../tools/lingxing-traffic-collector/config");
 
 async function main() {
@@ -133,6 +143,109 @@ async function main() {
     errorCode: "LINGXING_LOGIN_REQUIRED"
   }]);
 
+  function createTimerHarness() {
+    const timers = [];
+    return {
+      timers,
+      setIntervalImpl(callback, intervalMs) {
+        const timer = {
+          intervalMs,
+          cleared: false,
+          async fire() {
+            callback();
+            await new Promise((resolve) => setImmediate(resolve));
+          }
+        };
+        timers.push(timer);
+        return timer;
+      },
+      clearIntervalImpl(timer) { timer.cleared = true; }
+    };
+  }
+
+  const heartbeatHarness = createTimerHarness();
+  const heartbeatRenews = [];
+  let captureSawTimer = 0;
+  const heartbeatCycle = await runCollectorCycle({
+    collectorId: "fixed-pc",
+    renewMs: 60000,
+    browserCollector: {
+      async capture() {
+        captureSawTimer = heartbeatHarness.timers.length;
+        await heartbeatHarness.timers[0].fire();
+        return preview;
+      }
+    },
+    frameClient: {
+      async claim() { return { id: "refresh-heartbeat", status: "claimed" }; },
+      async renew(input) { heartbeatRenews.push(input); },
+      async importClaimed() { return { refreshRequest: { id: "refresh-heartbeat", status: "succeeded" } }; },
+      async fail() { throw new Error("fail must not be called"); }
+    },
+    setIntervalImpl: heartbeatHarness.setIntervalImpl,
+    clearIntervalImpl: heartbeatHarness.clearIntervalImpl
+  });
+  assert.deepEqual(heartbeatCycle, {
+    type: "imported",
+    result: { refreshRequest: { id: "refresh-heartbeat", status: "succeeded" } }
+  });
+  assert.equal(captureSawTimer, 1, "the claim heartbeat must run while Lingxing is being collected");
+  assert.equal(heartbeatHarness.timers[0].intervalMs, 60000);
+  assert.deepEqual(heartbeatRenews, [{ requestId: "refresh-heartbeat", collectorId: "fixed-pc" }],
+    "a long collection must renew its FRAME claim with the exact request and collector identity");
+  assert.equal(heartbeatHarness.timers[0].cleared, true,
+    "the claim heartbeat must be stopped before the import");
+
+  const claimLossHarness = createTimerHarness();
+  const claimLossFailures = [];
+  let claimLossImports = 0;
+  const claimLoss = await runCollectorCycle({
+    collectorId: "fixed-pc",
+    renewMs: 60000,
+    browserCollector: {
+      async capture() {
+        await claimLossHarness.timers[0].fire();
+        return preview;
+      }
+    },
+    frameClient: {
+      async claim() { return { id: "refresh-lost", status: "claimed" }; },
+      async renew() {
+        const error = new Error("Traffic refresh request is not claimed by this collector");
+        error.code = "TRAFFIC_REFRESH_CLAIM_INVALID";
+        throw error;
+      },
+      async importClaimed() { claimLossImports += 1; },
+      async fail(input) { claimLossFailures.push(input); }
+    },
+    setIntervalImpl: claimLossHarness.setIntervalImpl,
+    clearIntervalImpl: claimLossHarness.clearIntervalImpl
+  });
+  assert.deepEqual(claimLoss, { type: "failed", errorCode: "FRAME_CLAIM_RENEW_FAILED" },
+    "losing the FRAME claim during collection must surface as its own error code");
+  assert.equal(claimLossImports, 0,
+    "a collection whose claim was lost must never be imported");
+  assert.deepEqual(claimLossFailures, [{
+    requestId: "refresh-lost",
+    collectorId: "fixed-pc",
+    errorCode: "FRAME_CLAIM_RENEW_FAILED"
+  }]);
+
+  const noRenewHarness = createTimerHarness();
+  await runCollectorCycle({
+    collectorId: "fixed-pc",
+    browserCollector: { async capture() { return preview; } },
+    frameClient: {
+      async claim() { return { id: "refresh-no-renew", status: "claimed" }; },
+      async importClaimed() { return { refreshRequest: { id: "refresh-no-renew", status: "succeeded" } }; },
+      async fail() { throw new Error("fail must not be called"); }
+    },
+    setIntervalImpl: noRenewHarness.setIntervalImpl,
+    clearIntervalImpl: noRenewHarness.clearIntervalImpl
+  });
+  assert.deepEqual(noRenewHarness.timers, [],
+    "no claim heartbeat may be scheduled when the renewal interval is not configured");
+
   const requests = [];
   const frameClient = createFrameClient({
     baseUrl: "https://frame.example.test",
@@ -162,6 +275,12 @@ async function main() {
     "the standalone collector must retain its authenticated FRAME session");
   assert.equal(requests[1].options.headers["X-Frame-Collector-Token"], "collector-secret");
   assert.deepEqual(JSON.parse(requests[1].options.body), { collectorId: "fixed-pc" });
+
+  await frameClient.renew({ requestId: "refresh-http-1", collectorId: "fixed-pc" });
+  assert.equal(requests[2].url, "https://frame.example.test/api/commerce/traffic-refresh-requests/refresh-http-1/renew");
+  assert.deepEqual(JSON.parse(requests[2].options.body), { collectorId: "fixed-pc" });
+  assert.equal(requests[2].options.headers["X-Frame-Collector-Token"], "collector-secret",
+    "renewing a claim must carry the collector device token");
 
   let authenticated = false;
   let loginCount = 0;
@@ -339,6 +458,176 @@ async function main() {
     priceCurrency: "USD"
   });
 
+  assert.equal(DEFAULT_MAX_PAGES, 200);
+  assert.equal(DEFAULT_MAX_DETAIL_TARGETS, 200);
+  assert.equal(DETAIL_PAGE_SIZE, 200);
+  assert.equal(LIST_PAGE_SIZE, 20);
+  assert.equal(buildDetailRequest(detailTargets[0], 3).page_num, 3,
+    "detail requests must be able to ask for a specific page");
+  assert.equal(buildDetailRequest(detailTargets[0]).page_num, 1);
+  assert.equal(readTotalCount({ data: { count: 42 } }), 42);
+  assert.equal(readTotalCount({ data: { data: [] } }), null,
+    "a response without a total must not be read as an empty result set");
+
+  const emptyPageNums = [];
+  const emptyResult = await collectPages({
+    pageSize: 2,
+    maxPages: 10,
+    requestPage: async (pageNum) => {
+      emptyPageNums.push(pageNum);
+      return { code: 1, data: { data: [] } };
+    }
+  });
+  assert.deepEqual(emptyResult.rows, []);
+  assert.deepEqual(emptyPageNums, [1],
+    "an empty first page must stop pagination immediately");
+
+  const fiveRows = [1, 2, 3, 4, 5].map((index) => ({ date_time: `2026-08-2${index}`, exposure_count: index }));
+  const multiPage = await collectPages({
+    pageSize: 2,
+    maxPages: 10,
+    requestPage: async (pageNum) => ({
+      code: 1,
+      data: { data: fiveRows.slice((pageNum - 1) * 2, pageNum * 2) }
+    }),
+    selectRows: (payload) => payload.data.data
+  });
+  assert.deepEqual(multiPage.rows, fiveRows,
+    "pagination must return the full result set instead of the first page only");
+  assert.equal(multiPage.pageCount, 3);
+  assert.equal(multiPage.complete, true);
+
+  const countedPages = [];
+  const countedResult = await collectPages({
+    pageSize: 2,
+    maxPages: 10,
+    requestPage: async (pageNum) => {
+      countedPages.push(pageNum);
+      return {
+        code: 1,
+        data: { count: 3, data: fiveRows.slice(0, 3).slice((pageNum - 1) * 2, pageNum * 2) }
+      };
+    },
+    selectRows: (payload) => payload.data.data
+  });
+  assert.deepEqual(countedPages, [1, 2],
+    "a server-reported total must stop pagination as soon as it is satisfied");
+  assert.equal(countedResult.rows.length, 3);
+  assert.equal(countedResult.total, 3);
+
+  const truncated = await (async () => {
+    let truncatedPageNum = 0;
+    try {
+      await collectPages({
+        pageSize: 2,
+        maxPages: 10,
+        requestPage: async () => {
+          truncatedPageNum += 1;
+          return truncatedPageNum === 1
+            ? { code: 1, data: { count: 5, data: [fiveRows[0], fiveRows[1]] } }
+            : { code: 1, data: { count: 5, data: [fiveRows[2]] } };
+        },
+        selectRows: (payload) => payload.data.data
+      });
+      return null;
+    } catch (error) {
+      return error.code;
+    }
+  })();
+  assert.equal(truncated, "LINGXING_INCOMPLETE_RESULT",
+    "a short page while the server still reports more rows must fail instead of importing a partial result");
+
+  const looseCount = await collectPages({
+    pageSize: 20,
+    maxPages: 10,
+    requestPage: async () => ({ code: 1, data: { count: 5000, data: [fiveRows[0]] } }),
+    selectRows: (payload) => payload.data.data
+  });
+  assert.equal(looseCount.pageCount, 1,
+    "an unfiltered server total must not be mistaken for truncation when the only page was already partial");
+  assert.equal(looseCount.total, null);
+  assert.equal(looseCount.rows.length, 1);
+
+  const repeatingPages = [];
+  const repeated = await collectPages({
+    pageSize: 2,
+    maxPages: 50,
+    requestPage: async (pageNum) => {
+      repeatingPages.push(pageNum);
+      return { code: 1, data: { data: [fiveRows[0], fiveRows[1]] } };
+    },
+    selectRows: (payload) => payload.data.data
+  });
+  assert.deepEqual(repeatingPages, [1, 2],
+    "a server that ignores page_num must not be retried until the page limit");
+  assert.equal(repeated.rows.length, 2,
+    "repeated pages must not duplicate rows");
+  assert.equal(repeated.complete, true);
+
+  await assert.rejects(
+    () => collectPages({
+      pageSize: 1,
+      maxPages: 3,
+      requestPage: async (pageNum) => ({ code: 1, data: { data: [{ date_time: `2026-08-0${pageNum}` }] } }),
+      selectRows: (payload) => payload.data.data
+    }),
+    (error) => error.code === "LINGXING_PAGE_LIMIT_EXCEEDED",
+    "pagination must fail loudly instead of silently stopping at the page limit"
+  );
+
+  const detailPageRequests = [];
+  let detailPageClock = 0;
+  const pagedDetailRows = await collectDetailTrafficRows({
+    targets: [detailTargets[0]],
+    pageSize: 2,
+    minimumIntervalMs: 4000,
+    now: () => detailPageClock,
+    async wait(milliseconds) { detailPageClock += milliseconds; },
+    async requestDetail(body) {
+      detailPageRequests.push({ pageNum: body.page_num, startedAt: detailPageClock });
+      detailPageClock += 100;
+      return {
+        code: 1,
+        data: { data: fiveRows.slice((body.page_num - 1) * 2, body.page_num * 2) }
+      };
+    }
+  });
+  assert.deepEqual(detailPageRequests.map((entry) => entry.pageNum), [1, 2, 3],
+    "detail collection must walk every page of a single product");
+  assert.deepEqual(detailPageRequests.map((entry) => entry.startedAt), [0, 4000, 8000],
+    "every extra detail page must respect the Lingxing request gate");
+  assert.equal(pagedDetailRows.length, 5,
+    "multi-page detail collection must return rows from every page");
+
+  const manyRecords = Array.from({ length: 25 }, (unused, index) => ({
+    sid: "store-many",
+    spu_id: `spu-many-${index}`,
+    area: "US",
+    store_name: "Temu many"
+  }));
+  assert.equal(extractDetailTargets({
+    code: 1,
+    data: { data: manyRecords }
+  }, { start_date: "2026-08-25", end_date: "2026-09-01" }).length, 25,
+  "the main list must not be truncated to its first twenty products any more");
+  assert.throws(() => collectDetailTargets({
+    pages: [{ code: 1, data: { data: manyRecords } }],
+    listRequest: { start_date: "2026-08-25", end_date: "2026-09-01" },
+    maxTargets: 10
+  }), (error) => error.code === "LINGXING_TARGET_LIMIT_EXCEEDED",
+  "exceeding the detail target limit must fail instead of dropping products");
+  assert.equal(collectDetailTargets({
+    pages: [
+      { code: 1, data: { data: manyRecords.slice(0, 15) } },
+      { code: 1, data: { data: manyRecords.slice(15) } }
+    ],
+    listRequest: { start_date: "2026-08-25", end_date: "2026-09-01" }
+  }).targets.length, 25,
+  "detail targets must be collected across every main-list page");
+  assert.throws(() => selectListRows({ code: 0, msg: "failed" }),
+    (error) => error.code === "LINGXING_LIST_REQUEST_FAILED",
+    "a failed main-list page must never be treated as an empty page");
+
   const responseListeners = new Set();
   let nonGatewayJsonCalls = 0;
   const fakePage = {
@@ -497,6 +786,52 @@ async function main() {
     ["detail", 4000, "SPU-REQUESTED"]
   ], "the targeted list lookup and first detail request must share the four-second request gate");
   assert.equal(targetedPreview.rows[0].platformSpu, "SPU-REQUESTED");
+
+  const listPageNums = [];
+  const detailSpus = [];
+  let listPageClock = 0;
+  const listRows = Array.from({ length: 5 }, (unused, index) => ({
+    sid: "store-paged",
+    spu_id: `spu-paged-${index}`,
+    currency_code: "USD",
+    store_name: "Temu paged",
+    area: "US",
+    platform_product_name: `Paged product ${index}`
+  }));
+  const pagedListPreview = await captureTrafficFromPage({
+    page: listPage,
+    reportUrl: "https://erp.lingxing.com/erp/mmulti/TemuProductAnalysis",
+    captureWaitMs: 1,
+    listPageSize: 2,
+    refreshRequest: {
+      platformSpus: listRows.map((row) => row.spu_id),
+      requestedFrom: "2026-08-25",
+      requestedTo: "2026-09-01"
+    },
+    now: () => listPageClock,
+    async wait(milliseconds) { listPageClock += milliseconds; },
+    async requestList(body) {
+      listPageNums.push(body.page_num);
+      return {
+        code: 1,
+        data: { data: listRows.slice((body.page_num - 1) * 2, body.page_num * 2) }
+      };
+    },
+    async requestDetail(body) {
+      detailSpus.push(body.spu_id);
+      return {
+        code: 1,
+        data: { data: [{ date_time: "2026-08-25", exposure_count: 12, click_count: 2 }] }
+      };
+    }
+  });
+  assert.deepEqual(listPageNums, [1, 2, 3],
+    "the targeted main list must be walked page by page until the last partial page");
+  assert.deepEqual(detailSpus, listRows.map((row) => row.spu_id),
+    "every product found across all main-list pages must receive a detail request");
+  assert.equal(pagedListPreview.rows.length, 5,
+    "products on later main-list pages must not be dropped");
+
   const loginPage = { url: () => "https://erp.lingxing.com/login" };
   const reportPage = { url: () => "https://erp.lingxing.com/erp/mmulti/TemuProductAnalysis?store=1" };
   assert.equal(findReportPage([loginPage, reportPage]), reportPage,
@@ -516,6 +851,35 @@ async function main() {
   assert.equal(config.collectorToken, "collector-token");
   assert.equal(config.pollMs, 5000);
   assert.equal(config.captureWaitMs, 7000);
+  assert.equal(config.maxPages, 200);
+  assert.equal(config.maxDetailTargets, 200);
+  assert.equal(config.refreshLeaseMs, 300000);
+  assert.equal(config.renewMs, 150000,
+    "the claim must be renewed on half of the FRAME lease interval by default");
+  const shortLeaseConfig = readCollectorConfig({
+    COMMERCE_TRAFFIC_COLLECTOR_TOKEN: "collector-token",
+    COMMERCE_TRAFFIC_REFRESH_LEASE_MS: "40000"
+  });
+  assert.equal(shortLeaseConfig.refreshLeaseMs, 40000);
+  assert.equal(shortLeaseConfig.renewMs, 30000,
+    "the renewal interval must never fall below the minimum renewal interval");
+  assert.throws(() => readCollectorConfig({
+    COMMERCE_TRAFFIC_COLLECTOR_TOKEN: "collector-token",
+    COMMERCE_TRAFFIC_REFRESH_LEASE_MS: "0"
+  }), /COMMERCE_TRAFFIC_REFRESH_LEASE_MS must be a positive integer/,
+  "the lease must match the server value instead of silently falling back");
+  const limitedConfig = readCollectorConfig({
+    COMMERCE_TRAFFIC_COLLECTOR_TOKEN: "collector-token",
+    LINGXING_COLLECTOR_MAX_PAGES: "50",
+    LINGXING_MAX_DETAIL_TARGETS: "7"
+  });
+  assert.equal(limitedConfig.maxPages, 50);
+  assert.equal(limitedConfig.maxDetailTargets, 7);
+  assert.throws(() => readCollectorConfig({
+    COMMERCE_TRAFFIC_COLLECTOR_TOKEN: "collector-token",
+    LINGXING_COLLECTOR_MAX_PAGES: "0"
+  }), /LINGXING_COLLECTOR_MAX_PAGES must be a positive integer/,
+  "pagination limits must be validated instead of silently falling back");
   assert.throws(() => readCollectorConfig({}), /COMMERCE_TRAFFIC_COLLECTOR_TOKEN/);
   assert.throws(() => readCollectorConfig({
     FRAME_BASE_URL: "http://10.0.0.8:3000",
@@ -530,7 +894,7 @@ async function main() {
     path.resolve("C:/Users/collector/AppData/Local/FRAME/lingxing-collector-profile"),
     "the persistent Lingxing login profile must default outside the Git repository");
 
-  console.log(JSON.stringify({ ok: true, cases: 42 }, null, 2));
+  console.log(JSON.stringify({ ok: true, cases: 102 }, null, 2));
 }
 
 main().catch((error) => {

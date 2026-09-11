@@ -1,7 +1,21 @@
 const { createHttpError } = require("../utils/errors");
 
 const ROLE_SPECS = Object.freeze({
-  visual_analyzer: Object.freeze({ providerKey: "VISUAL_ANALYZER_PROVIDER", modelKey: "VISUAL_ANALYZER_MODEL", requiresImages: true, structuredOutput: true }),
+  // visual_analyzer carries the largest structured output in the system: a full ontology annotation
+  // is one six-key entry per applicable field (66 entries for a single hero slot), each with a value,
+  // an evidence rectangle and a note. Without explicit budgets the vision contract falls back to
+  // 3000 tokens / 120s and the call either truncates mid-JSON or times out, so this role declares its
+  // own output budget instead of inheriting the shared text-agent one.
+  visual_analyzer: Object.freeze({
+    providerKey: "VISUAL_ANALYZER_PROVIDER",
+    modelKey: "VISUAL_ANALYZER_MODEL",
+    maxTokensKey: "VISUAL_ANALYZER_MAX_TOKENS",
+    defaultMaxTokens: 16000,
+    timeoutKey: "VISUAL_ANALYZER_TIMEOUT_MS",
+    defaultTimeoutMs: 300000,
+    requiresImages: true,
+    structuredOutput: true
+  }),
   creative_concept_planner: Object.freeze({ providerKey: "CREATIVE_CONCEPT_PLANNER_PROVIDER", modelKey: "CREATIVE_CONCEPT_PLANNER_MODEL", requiresImages: false, structuredOutput: true, responsesApi: true }),
   layout_planner: Object.freeze({ providerKey: "LAYOUT_PLANNER_PROVIDER", modelKey: "LAYOUT_PLANNER_MODEL", requiresImages: false, structuredOutput: true, responsesApi: true }),
   copy_agent: Object.freeze({ providerKey: "COPY_AGENT_PROVIDER", modelKey: "COPY_AGENT_MODEL", requiresImages: false, structuredOutput: true }),
@@ -14,6 +28,21 @@ const CONFIGURED_ROLE_SPECS = Object.freeze({ ...ROLE_SPECS, ...LEGACY_ROLE_SPEC
 
 function value(env, key) {
   return String(env?.[key] || "").trim();
+}
+
+function positiveInteger(value) {
+  const configured = Number(value);
+  return Number.isFinite(configured) && configured >= 1 ? Math.floor(configured) : undefined;
+}
+
+function roleMaxTokens(roleSpec, env) {
+  if (!roleSpec?.defaultMaxTokens) return undefined;
+  return positiveInteger(value(env, roleSpec.maxTokensKey)) ?? roleSpec.defaultMaxTokens;
+}
+
+function roleTimeoutMs(roleSpec, env) {
+  if (!roleSpec?.defaultTimeoutMs) return undefined;
+  return positiveInteger(value(env, roleSpec.timeoutKey)) ?? roleSpec.defaultTimeoutMs;
 }
 
 function spec(role) {
@@ -54,6 +83,8 @@ function getPromptRoleConfig(role, env = process.env) {
     apiKey: prefix ? value(env, `${prefix}_API_KEY`) : "",
     model,
     modelKey: roleSpec.modelKey,
+    maxTokens: roleMaxTokens(roleSpec, env),
+    timeoutMs: roleTimeoutMs(roleSpec, env),
     path: apiStyleSupported ? configuredPath || defaultPath : "/chat/completions",
     proxyUrl: prefix ? value(env, `${prefix}_PROXY_URL`) : "",
     requiresImages: roleSpec.requiresImages,
@@ -110,5 +141,7 @@ module.exports = {
   getPromptRoleReadiness,
   isValidPromptProviderId,
   promptApiStyle,
-  providerEnvPrefix
+  providerEnvPrefix,
+  roleMaxTokens,
+  roleTimeoutMs
 };

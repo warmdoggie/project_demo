@@ -69,6 +69,11 @@ function createFrameClient({
         batch
       });
     },
+    async renew({ requestId, collectorId }) {
+      return request(`/api/commerce/traffic-refresh-requests/${encodeURIComponent(requestId)}/renew`, {
+        collectorId
+      });
+    },
     async fail({ requestId, collectorId, errorCode }) {
       return request(`/api/commerce/traffic-refresh-requests/${encodeURIComponent(requestId)}/fail`, {
         collectorId,

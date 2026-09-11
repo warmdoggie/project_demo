@@ -1,39 +1,67 @@
 const { extractPriceFields, extractTrafficRows } = require("./lingxingResponse");
+const { DEFAULT_MAX_PAGES, collectPages } = require("./lingxingPagination");
 
 const MINIMUM_DETAIL_INTERVAL_MS = 4000;
+const DETAIL_PAGE_SIZE = 200;
+const DEFAULT_MAX_DETAIL_TARGETS = 200;
 
 function text(value) {
   return value === undefined || value === null ? "" : String(value).trim();
 }
 
-function extractDetailTargets(payload, listRequest = {}) {
-  const records = payload?.code === 1 && Array.isArray(payload?.data?.data)
+function listRecords(payload) {
+  return payload?.code === 1 && Array.isArray(payload?.data?.data)
     ? payload.data.data
     : [];
-  const targets = new Map();
-  for (const record of records.slice(0, 20)) {
-    const prices = extractPriceFields(record);
-    const target = {
-      providerStoreId: text(record?.sid),
-      providerStoreName: text(record?.store_name),
-      siteCode: text(record?.area || record?.site),
-      platformSpu: text(record?.spu_id),
-      productTitle: text(record?.platform_product_name),
-      currencyCode: text(record?.currency_code),
-      ...prices,
-      priceCurrency: prices.priceCurrency || text(record?.currency_code),
-      startDate: text(listRequest.start_date),
-      endDate: text(listRequest.end_date),
-      summaryField: Number(listRequest.summary_field) || 1
-    };
-    if (!target.providerStoreId || !target.platformSpu || !target.siteCode
-      || !target.startDate || !target.endDate) continue;
-    targets.set(`${target.providerStoreId}\u0000${target.platformSpu}`, target);
-  }
-  return [...targets.values()];
 }
 
-function buildDetailRequest(target) {
+function selectDetailRows(payload) {
+  if (payload?.code !== 1 || !Array.isArray(payload?.data?.data)) {
+    const error = new Error("Lingxing detail request did not return a usable result");
+    error.code = "LINGXING_DETAIL_REQUEST_FAILED";
+    throw error;
+  }
+  return payload.data.data;
+}
+
+function collectDetailTargets({ pages = [], listRequest = {}, maxTargets = DEFAULT_MAX_DETAIL_TARGETS } = {}) {
+  const targets = new Map();
+  let recordCount = 0;
+  for (const payload of pages) {
+    for (const record of listRecords(payload)) {
+      recordCount += 1;
+      const prices = extractPriceFields(record);
+      const target = {
+        providerStoreId: text(record?.sid),
+        providerStoreName: text(record?.store_name),
+        siteCode: text(record?.area || record?.site),
+        platformSpu: text(record?.spu_id),
+        productTitle: text(record?.platform_product_name),
+        currencyCode: text(record?.currency_code),
+        ...prices,
+        priceCurrency: prices.priceCurrency || text(record?.currency_code),
+        startDate: text(listRequest.start_date),
+        endDate: text(listRequest.end_date),
+        summaryField: Number(listRequest.summary_field) || 1
+      };
+      if (!target.providerStoreId || !target.platformSpu || !target.siteCode
+        || !target.startDate || !target.endDate) continue;
+      targets.set(`${target.providerStoreId}\u0000${target.platformSpu}`, target);
+    }
+  }
+  if (targets.size > maxTargets) {
+    const error = new Error(`Lingxing main list contains ${targets.size} products, above the ${maxTargets} detail limit`);
+    error.code = "LINGXING_TARGET_LIMIT_EXCEEDED";
+    throw error;
+  }
+  return { targets: [...targets.values()], recordCount };
+}
+
+function extractDetailTargets(payload, listRequest = {}, options = {}) {
+  return collectDetailTargets({ pages: [payload], listRequest, ...options }).targets;
+}
+
+function buildDetailRequest(target, pageNum = 1, pageSize = DETAIL_PAGE_SIZE) {
   return {
     currency_code: target.currencyCode,
     spu_id: target.platformSpu,
@@ -41,8 +69,8 @@ function buildDetailRequest(target) {
     date_unit: 1,
     start_date: target.startDate,
     end_date: target.endDate,
-    page_num: 1,
-    page_size: 200,
+    page_num: Math.max(1, Number(pageNum) || 1),
+    page_size: Math.max(1, Number(pageSize) || DETAIL_PAGE_SIZE),
     summary_field: target.summaryField
   };
 }
@@ -99,20 +127,33 @@ async function collectDetailTrafficRows({
   minimumIntervalMs = MINIMUM_DETAIL_INTERVAL_MS,
   now = Date.now,
   wait = delay,
-  requestGate
+  requestGate,
+  maxPages = DEFAULT_MAX_PAGES,
+  pageSize = DETAIL_PAGE_SIZE
 }) {
   const rows = [];
   const gate = requestGate || createSerialRequestGate({ minimumIntervalMs, now, wait });
   for (const target of targets) {
-    const payload = await gate.run(() => requestDetail(buildDetailRequest(target)));
-    rows.push(...normalizeDetailResponse(payload, target));
+    const collected = await collectPages({
+      requestPage: (pageNum) => requestDetail(buildDetailRequest(target, pageNum, pageSize)),
+      selectRows: selectDetailRows,
+      pageSize,
+      maxPages,
+      requestGate: gate
+    });
+    for (const payload of collected.pages) {
+      rows.push(...normalizeDetailResponse(payload, target));
+    }
   }
   return rows;
 }
 
 module.exports = {
+  DEFAULT_MAX_DETAIL_TARGETS,
+  DETAIL_PAGE_SIZE,
   MINIMUM_DETAIL_INTERVAL_MS,
   buildDetailRequest,
+  collectDetailTargets,
   collectDetailTrafficRows,
   createSerialRequestGate,
   extractDetailTargets,

@@ -1,5 +1,19 @@
 # FRAME Error Catalog
 
+## New suite page is blank after starting FRAME with `npm.cmd start`
+
+- Module: `index.html`, `server/index.js`, `suiteStudio.js`, `server/scripts/verifySuiteStudio.js`
+- Trigger: Start the full FRAME server, open the new suite-generation Dock entry, or navigate to `/?view=suiteStudio`.
+- Error signature: The Dock marks the new suite entry active but the workspace stays empty; `GET /suiteStudio.js` returns HTTP 404 and `window.FrameSuiteStudio` is unavailable.
+- Misleading wrapper: No visible error copy; the empty gradient workspace can look like an unfinished UI render.
+- Root cause: The new browser module was loaded by `index.html` but was omitted from the explicit frontend asset route in `server/index.js`. The original suite entry had also been repointed and hidden instead of remaining alongside the new module.
+- Fix: Serve `/suiteStudio.js` from the full FRAME server, restore the original `promptOptimization` Dock and home entries, and expose `suiteStudio` through separate new entries.
+- Regression test: `server/scripts/verifySuiteStudio.js` verifies the server asset boundary and loads the real page to prove the old entry opens `promptOptimizationView` while the new entry opens `suiteStudioView`.
+- Verification: `npm.cmd run verify:suite-studio`; `npm.cmd run verify:ui-v2`; `npm.cmd run verify:prompt-optimization-ui`; `npm.cmd run verify:generation-ui`; `npm.cmd run encoding:check`; `git diff --check`
+- Evidence: Working-tree RED/GREEN reproduction on `2026-09-09`.
+- Confirmed: `2026-09-09`
+- Supersedes: None
+
 ## AI 套图提示词分析网络中断后原任务持续显示“正在分析”且无法重试
 
 - Module: `suiteWorkspaceState.js`, `promptOptimizationWorkspace.js`, `productCardUiAdapters.js`, `server/scripts/verifyPromptOptimizationUi.js`

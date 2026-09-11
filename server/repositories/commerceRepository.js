@@ -254,6 +254,20 @@ function createCommerceRepository({ pool, now = () => new Date(), idGenerator = 
     return mapTrafficRefreshRequest(result.rows[0]);
   }
 
+  async function renewTrafficRefreshRequestClaim({ requestId, collectorId, claimedBy, leaseMilliseconds }) {
+    const timestamp = now();
+    const expiresAt = new Date(timestamp.getTime() + leaseMilliseconds);
+    const result = await pool.query(
+      `UPDATE commerce_traffic_refresh_requests SET claim_expires_at=$4
+       WHERE id=$1 AND status='claimed' AND collector_id=$2 AND claimed_by=$3
+         AND claim_expires_at > $5
+       RETURNING *`,
+      [requestId, collectorId, claimedBy, expiresAt, timestamp]
+    );
+    if (!result.rowCount) throw conflict("TRAFFIC_REFRESH_CLAIM_INVALID", "Traffic refresh request is not claimed by this collector");
+    return mapTrafficRefreshRequest(result.rows[0]);
+  }
+
   async function latestTrafficRefreshRequest() {
     const result = await pool.query(
       "SELECT * FROM commerce_traffic_refresh_requests ORDER BY requested_at DESC, id DESC LIMIT 1"
@@ -894,6 +908,7 @@ function createCommerceRepository({ pool, now = () => new Date(), idGenerator = 
     deleteUserSpu,
     listSyncRuns,
     latestTrafficRefreshRequest,
+    renewTrafficRefreshRequestClaim,
     mapListing,
     upsertDailySnapshots,
     upsertListings,

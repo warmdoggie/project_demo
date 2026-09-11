@@ -150,6 +150,54 @@ async function main() {
       "expired refresh import must roll back without creating a batch");
     clock = new Date("2026-08-20T10:07:00.000Z");
 
+    const reclaimed = await repository.claimTrafficRefreshRequest({
+      collectorId: "collector-fixed-pc",
+      claimedBy: "operator-1",
+      leaseMilliseconds: 300000
+    });
+    assert.equal(reclaimed.id, expiring.id,
+      "an expired claim must be reclaimable by the same collector");
+    clock = new Date("2026-08-20T10:11:00.000Z");
+    await assert.rejects(
+      () => repository.renewTrafficRefreshRequestClaim({
+        requestId: reclaimed.id,
+        collectorId: "collector-second-pc",
+        claimedBy: "operator-1",
+        leaseMilliseconds: 300000
+      }),
+      (error) => error.code === "TRAFFIC_REFRESH_CLAIM_INVALID",
+      "only the collector holding the claim may renew it"
+    );
+    const renewed = await repository.renewTrafficRefreshRequestClaim({
+      requestId: reclaimed.id,
+      collectorId: "collector-fixed-pc",
+      claimedBy: "operator-1",
+      leaseMilliseconds: 300000
+    });
+    assert.equal(renewed.status, "claimed");
+    assert.ok(new Date(renewed.claimExpiresAt) > new Date(reclaimed.claimExpiresAt),
+      "renewing must extend the claim beyond the original lease");
+    clock = new Date("2026-08-20T10:13:00.000Z");
+    const renewedImport = await repository.importTrafficBatchForRefresh({
+      requestId: reclaimed.id,
+      collectorId: "collector-fixed-pc",
+      claimedBy: "operator-1",
+      input: { ...normalized, actorId: "operator-1" }
+    });
+    assert.equal(renewedImport.request.status, "succeeded",
+      "a renewed claim must let a long collection import after the original lease would have expired");
+    await assert.rejects(
+      () => repository.renewTrafficRefreshRequestClaim({
+        requestId: reclaimed.id,
+        collectorId: "collector-fixed-pc",
+        claimedBy: "operator-1",
+        leaseMilliseconds: 300000
+      }),
+      (error) => error.code === "TRAFFIC_REFRESH_CLAIM_INVALID",
+      "a completed refresh request must not be renewable"
+    );
+    clock = new Date("2026-08-20T10:14:00.000Z");
+
     const duplicate = await repository.importTrafficBatch({ ...normalized, actorId: "operator-1" });
     assert.equal(duplicate.importedCount, 0, "identical recapture must not rewrite the fact");
     assert.equal(duplicate.unchangedCount, 1);
@@ -220,7 +268,7 @@ async function main() {
     assert.equal(performanceRow.visitors, 80);
     assert.equal(performanceRow.lastCapturedAt, "2026-08-20T10:00:00.000Z");
 
-    console.log(JSON.stringify({ ok: true, cases: 29 }, null, 2));
+    console.log(JSON.stringify({ ok: true, cases: 51 }, null, 2));
   } finally {
     if (postgresRepository) {
       await endPostgresPoolFully(postgresRepository.getPool()).catch(() => undefined);

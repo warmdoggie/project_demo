@@ -138,6 +138,10 @@ async function main() {
       async fail(input) {
         refreshCalls.push({ type: "fail", input });
         return { id: input.requestId, status: "failed", errorCode: input.errorCode };
+      },
+      async renew(input) {
+        refreshCalls.push({ type: "renew", input });
+        return { id: input.requestId, status: "claimed", collectorId: input.collectorId };
       }
     }
   });
@@ -262,6 +266,47 @@ async function main() {
     assert.equal(claimed.status, 200);
     assert.equal(refreshCalls.at(-1).input.claimedBy, "operator-http");
 
+    const forbiddenRenew = await fetch(`${baseUrl}/api/commerce/traffic-refresh-requests/refresh-1/renew`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "X-Test-Role": "designer",
+        "X-Frame-Collector-Token": "synthetic-fixed-collector-token-123456"
+      },
+      body: JSON.stringify({ collectorId: "collector-fixed-pc" })
+    });
+    assert.equal(forbiddenRenew.status, 403,
+      "a viewer role must not be able to extend a collector claim");
+
+    const unregisteredRenew = await fetch(`${baseUrl}/api/commerce/traffic-refresh-requests/refresh-1/renew`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "X-Test-Role": "operator" },
+      body: JSON.stringify({ collectorId: "collector-fixed-pc" })
+    });
+    assert.equal(unregisteredRenew.status, 403,
+      "renewing a claim must require the collector device token");
+
+    const renewed = await fetch(`${baseUrl}/api/commerce/traffic-refresh-requests/refresh-1/renew`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "X-Test-Role": "operator",
+        "X-Frame-Collector-Token": "synthetic-fixed-collector-token-123456"
+      },
+      body: JSON.stringify({ collectorId: "collector-fixed-pc" })
+    });
+    const renewedPayload = await renewed.json();
+    assert.equal(renewed.status, 200);
+    assert.equal(renewedPayload.data.refreshRequest.status, "claimed");
+    assert.deepEqual(refreshCalls.at(-1), {
+      type: "renew",
+      input: {
+        requestId: "refresh-1",
+        collectorId: "collector-fixed-pc",
+        actorId: "operator-http"
+      }
+    });
+
     const imported = await fetch(`${baseUrl}/api/commerce/traffic-refresh-requests/refresh-1/import`, {
       method: "POST",
       headers: {
@@ -316,7 +361,7 @@ async function main() {
       }
     });
 
-    console.log(JSON.stringify({ ok: true, cases: 21 }, null, 2));
+    console.log(JSON.stringify({ ok: true, cases: 49 }, null, 2));
   } finally {
     await new Promise((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
   }

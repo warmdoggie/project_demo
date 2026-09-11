@@ -28,12 +28,55 @@ function createResponseAccumulator() {
 
 function safeCaptureErrorCode(error) {
   const code = String(error?.code || "");
-  return code.startsWith("LINGXING_") ? code : "LINGXING_CAPTURE_FAILED";
+  return /^(?:LINGXING|FRAME)_/.test(code) ? code : "LINGXING_CAPTURE_FAILED";
 }
 
-async function runCollectorCycle({ collectorId, frameClient, browserCollector }) {
+function createClaimHeartbeat({
+  frameClient,
+  requestId,
+  collectorId,
+  intervalMs,
+  setIntervalImpl = setInterval,
+  clearIntervalImpl = clearInterval
+}) {
+  let failure = null;
+  const timer = setIntervalImpl(() => {
+    Promise.resolve()
+      .then(() => frameClient.renew({ requestId, collectorId }))
+      .catch((error) => { if (!failure) failure = error; });
+  }, intervalMs);
+  if (typeof timer?.unref === "function") timer.unref();
+  return {
+    failed() {
+      return failure;
+    },
+    stop() {
+      clearIntervalImpl(timer);
+    }
+  };
+}
+
+async function runCollectorCycle({
+  collectorId,
+  frameClient,
+  browserCollector,
+  renewMs = 0,
+  setIntervalImpl = setInterval,
+  clearIntervalImpl = clearInterval
+}) {
   const request = await frameClient.claim({ collectorId });
   if (!request) return { type: "idle" };
+
+  const heartbeat = renewMs > 0 && typeof frameClient.renew === "function"
+    ? createClaimHeartbeat({
+      frameClient,
+      requestId: request.id,
+      collectorId,
+      intervalMs: renewMs,
+      setIntervalImpl,
+      clearIntervalImpl
+    })
+    : null;
 
   let batch;
   try {
@@ -48,6 +91,11 @@ async function runCollectorCycle({ collectorId, frameClient, browserCollector })
       error.code = "LINGXING_PAGE_DATA_UNAVAILABLE";
       throw error;
     }
+    if (heartbeat?.failed()) {
+      const error = new Error("FRAME claim could not be renewed during collection");
+      error.code = "FRAME_CLAIM_RENEW_FAILED";
+      throw error;
+    }
     batch = {
       sourcePageUrl,
       capturedAt: preview.capturedAt,
@@ -57,6 +105,8 @@ async function runCollectorCycle({ collectorId, frameClient, browserCollector })
     const errorCode = safeCaptureErrorCode(error);
     await frameClient.fail({ requestId: request.id, collectorId, errorCode });
     return { type: "failed", errorCode };
+  } finally {
+    heartbeat?.stop();
   }
 
   try {
@@ -76,4 +126,4 @@ async function runCollectorCycle({ collectorId, frameClient, browserCollector })
   }
 }
 
-module.exports = { createResponseAccumulator, runCollectorCycle };
+module.exports = { createClaimHeartbeat, createResponseAccumulator, runCollectorCycle };

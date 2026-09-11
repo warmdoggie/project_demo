@@ -649,6 +649,11 @@ const views = {
     eyebrow: "制作方式",
     title: "选择制作方式"
   },
+  suiteStudio: {
+    el: document.querySelector("#suiteStudioView"),
+    eyebrow: "独立套图链路",
+    title: "新套图生成"
+  },
   promptOptimization: {
     el: document.querySelector("#promptOptimizationView"),
     eyebrow: "TEMU 彩妆套图",
@@ -717,6 +722,7 @@ const views = {
 };
 
 let selectedLayout = "reference";
+let suiteStudioWorkspace = null;
 let singleConversationWorkspace = null;
 let hasReferenceFile = false;
 let currentResult = null;
@@ -1260,6 +1266,9 @@ function showView(requestedName) {
   document.querySelector("#pageTitle").textContent = views[name].title;
   document.querySelector(".main").classList.toggle("canvas-mode", name === "single" || name === "singleConversation" || name === "precision");
   if (name === "singleConversation") document.querySelector(".main").scrollTop = 0;
+  if (name === "suiteStudio" && !suiteStudioWorkspace) {
+    suiteStudioWorkspace = window.FrameSuiteStudio.mount({ root: views.suiteStudio.el });
+  }
   if (name === "history") renderHistory();
   if (name === "workspace") renderWorkspace();
   if (name === "productLibrary") loadProductCards();
@@ -1334,7 +1343,7 @@ document.querySelectorAll("[data-method]").forEach((button) => {
   button.addEventListener("click", () => {
     const method = button.dataset.method;
     const notice = document.querySelector("#methodNotice");
-    if (method === "productLibrary" || method === "skuImage") {
+    if (method === "productLibrary" || method === "skuImage" || method === "suiteStudio") {
       notice.classList.remove("show");
       showView(method);
       return;
