@@ -1,49 +1,94 @@
 const assert = require("node:assert/strict");
 const { getOntologyCatalog, VISUAL_ONTOLOGY_VERSION } = require("../visualOntology/ontologyCatalog");
 const { selectApplicableFields } = require("../visualOntology/annotationSchema");
-const { ANNOTATION_POLICY, EXAMPLE_VALUE_PLACEHOLDER, analyzeVisualAnnotation, buildContractExample, exampleValueForField, publicFieldPrompt } = require("../agents/visualAnnotationModelAdapter");
+const { ANNOTATION_FIELDS_PER_BATCH, ANNOTATION_POLICY, EXAMPLE_VALUE_PLACEHOLDER, analyzeVisualAnnotation, buildContractExample, chunkFields, exampleValueForField, publicFieldPrompt, sanitizeProvenance, validateModelPayload } = require("../agents/visualAnnotationModelAdapter");
 const { ROLE_SPECS, getPromptRoleConfig, roleMaxTokens, roleTimeoutMs } = require("../config/promptModelRoles");
 const { assertDevelopmentAdmin, reviewFlags } = require("../services/developmentVisualPrefillPolicy");
 
 const context = { category: "face", slotId: "hero", hasCopy: false, hasPerson: false, hasProps: false, isSuite: false, isComparison: false, isSkuSeries: false };
 const applicableFields = selectApplicableFields(context);
 const observedValue = (field) => field.dataType === "number" ? (field.allowedValues.includes("positive_integer") ? 1 : 0.5) : field.dataType === "array" ? [field.allowedValues[0]] : field.allowedValues[0];
-const validValues = applicableFields.map((field) => ({ fieldId: field.fieldId, state: "observed", value: observedValue(field), confidence: 0.9, evidenceRegions: [{ x: 0, y: 0, width: 1, height: 1 }], note: "visible" }));
+const fieldById = new Map(applicableFields.map((field) => [field.fieldId, field]));
+// The adapter splits the applicable fields into batches, so every mock answers for the batch it is
+// handed (task.fields) instead of for the whole ontology field list.
+const valuesForFields = (promptFields) => promptFields.map((prompt) => ({
+  fieldId: prompt.fieldId,
+  state: "observed",
+  value: observedValue(fieldById.get(prompt.fieldId) || prompt),
+  confidence: 0.9,
+  evidenceRegions: [{ x: 0, y: 0, width: 1, height: 1 }],
+  note: "visible"
+}));
+const validValues = valuesForFields(applicableFields);
 const input = { asset: { id: "asset_001", url: "https://example.test/image.png" }, sampleId: "sample_001", context, applicableFields };
 
-async function expectAdapterError(values, code) {
+async function expectBatchError(mutate, code) {
+  let call = 0;
   await assert.rejects(() => analyzeVisualAnnotation(input, {
     config: { provider: "mock" },
-    requestStructuredVision: async ({ validate }) => ({ data: validate({ values }), meta: { attempts: [] } })
+    requestStructuredVision: async ({ validate, task }) => {
+      call += 1;
+      const values = valuesForFields(task.fields);
+      return { data: validate({ values: call === 1 ? mutate(values) : values }), meta: { attempts: [] } };
+    }
   }), (error) => error.code === code);
 }
 
 async function main() {
-  let request;
+  const requests = [];
   const complete = await analyzeVisualAnnotation(input, {
     config: { provider: "mock" },
     requestStructuredVision: async (value) => {
-      request = value;
-      return { data: value.validate({ values: validValues }), meta: { attempts: [{ attemptNumber: 1 }], providerRequestId: "request_001", rawResponse: "secret" } };
+      requests.push(value);
+      return { data: value.validate({ values: valuesForFields(value.task.fields) }), meta: { attempts: [{ attemptNumber: 1 }], providerCallCount: 1 } };
     }
   });
   assert.deepEqual(complete.values, validValues, "A complete valid annotation result must be returned");
   assert.equal(complete.repaired, false, "A first-attempt response must not be marked repaired");
-  assert.deepEqual(complete.provenance, { attempts: [{ attemptNumber: 1 }], providerRequestId: "request_001" }, "Provenance must omit raw provider content");
-  assert.equal(request.contractName, "visual_annotation_v2", "The reusable annotation contract must be requested");
-  assert.equal(request.task.fields.every((field) => typeof field.errorSeverity === "string" && field.errorSeverity), true,
+  assert.equal(complete.batchCount, Math.ceil(applicableFields.length / ANNOTATION_FIELDS_PER_BATCH),
+    "The adapter must split the applicable fields into batches");
+  assert.equal(requests.length, complete.batchCount, "Each field batch must produce exactly one provider request");
+  assert.equal(requests.every((value) => value.task.fields.length <= ANNOTATION_FIELDS_PER_BATCH), true,
+    "No batch may exceed the measured per-request field ceiling");
+  assert.equal(requests.every((value) => value.task.fields.length > 0), true, "No batch may be empty");
+  assert.deepEqual(requests.flatMap((value) => value.task.fields.map((field) => field.fieldId)), applicableFields.map((field) => field.fieldId),
+    "Batches must cover every applicable field exactly once, in order");
+  assert.equal(requests.every((value) => value.contractName === "visual_annotation_v2"), true, "Every batch must use the reusable annotation contract");
+  assert.equal(requests.every((value) => value.task.fields.every((field) => typeof field.errorSeverity === "string" && field.errorSeverity)), true,
     "Every model field prompt must include its public error severity");
-  assert.deepEqual(Object.keys(request.validate({ values: validValues })), ["sampleId", "ontologyVersion", "values"], "Model payload validation must return the canonical annotation record");
+  assert.deepEqual(sanitizeProvenance({ attempts: [{ attemptNumber: 1 }], rawResponse: "secret", imageUrl: "https://private.invalid/x" }),
+    { attempts: [{ attemptNumber: 1 }] }, "Provenance must omit raw provider content");
+  assert.equal(complete.provenance.attempts.length, complete.batchCount, "Merged provenance must keep every batch attempt");
+  assert.equal(complete.provenance.providerCallCount, complete.batchCount, "Merged provenance must sum provider calls across batches");
+  assert.equal(JSON.stringify(complete.provenance).includes("secret"), false, "Merged provenance must not leak raw content");
+  assert.deepEqual(Object.keys(validateModelPayload({ values: validValues }, input)), ["sampleId", "ontologyVersion", "values"],
+    "Model payload validation must return the canonical annotation record");
+  assert.deepEqual(Object.keys(requests[0].validate({ values: valuesForFields(requests[0].task.fields) })), ["values"],
+    "A batch validation must return just that batch's canonical values");
+
+  // A batch that cannot be validated must abort the whole record: a partial annotation is worse than
+  // a failed one, because downstream pattern extraction would silently treat missing fields as absent.
+  let batchCalls = 0;
+  await assert.rejects(() => analyzeVisualAnnotation(input, {
+    config: { provider: "mock" },
+    requestStructuredVision: async (value) => {
+      batchCalls += 1;
+      if (batchCalls === 2) throw Object.assign(new Error("middle batch failed"), { code: "INCOMPLETE_RESPONSE", failureCategory: "invalid_response" });
+      return { data: value.validate({ values: valuesForFields(value.task.fields) }), meta: { attempts: [] } };
+    }
+  }), (error) => error.code === "INCOMPLETE_RESPONSE");
+  assert.equal(batchCalls, 2, "A failing batch must stop the loop instead of reporting a partial record");
 
   const repaired = await analyzeVisualAnnotation(input, {
     config: { provider: "mock" },
-    requestStructuredVision: async ({ validate }) => ({
-      data: validate({ values: validValues }),
+    requestStructuredVision: async ({ validate, task }) => ({
+      data: validate({ values: valuesForFields(task.fields) }),
       meta: { attempts: [{ attemptNumber: 1 }, { attemptNumber: 2, repairAttempt: true }], providerCallCount: 2 }
     })
   });
   assert.equal(repaired.repaired, true, "A second contract attempt must mark the adapter result repaired");
-  assert.equal(repaired.provenance.providerCallCount, 2, "The adapter must preserve the actual repaired-success provider-call count");
+  assert.equal(repaired.provenance.providerCallCount, 2 * repaired.batchCount,
+    "The adapter must preserve the actual repaired-success provider-call count across batches");
 
   await assert.rejects(() => analyzeVisualAnnotation(input, {
     config: { provider: "mock" },
@@ -94,19 +139,19 @@ async function main() {
     return true;
   });
 
-  let requests = 0;
-  const countRequest = async () => { requests += 1; return { data: { values: validValues }, meta: { attempts: [] } }; };
+  let providerCalls = 0;
+  const countRequest = async () => { providerCalls += 1; return { data: { values: validValues }, meta: { attempts: [] } }; };
   await assert.rejects(() => analyzeVisualAnnotation({ ...input, applicableFields: applicableFields.slice(1) }, { config: { provider: "mock" }, requestStructuredVision: countRequest }), /applicable fields/i);
   await assert.rejects(() => analyzeVisualAnnotation({ ...input, applicableFields: applicableFields.map((field, index) => index ? field : { ...field, definition: "private prompt detail" }) }, { config: { provider: "mock" }, requestStructuredVision: countRequest }), /applicable fields/i);
-  assert.equal(requests, 0, "Omitted or altered caller metadata must fail before a provider request");
+  assert.equal(providerCalls, 0, "Omitted or altered caller metadata must fail before a provider request");
 
-  await expectAdapterError(validValues.slice(1), "VISUAL_ANNOTATION_FIELD_SET_INVALID");
-  await expectAdapterError([...validValues, validValues[0]], "VISUAL_ANNOTATION_FIELD_SET_INVALID");
-  await expectAdapterError(validValues.map((entry, index) => index ? entry : Object.fromEntries(Object.entries(entry).filter(([key]) => key !== "note"))), "VALIDATION_ERROR");
-  await expectAdapterError(validValues.map((entry, index) => index ? entry : { ...entry, unexpected: "silently dropped before this regression" }), "VALIDATION_ERROR");
-  await expectAdapterError(validValues.map((entry, index) => index ? entry : { ...entry, value: false }), "VISUAL_ANNOTATION_VALUE_TYPE_INVALID");
-  await expectAdapterError(validValues.map((entry, index) => index ? entry : { ...entry, confidence: 1.01 }), "VISUAL_ANNOTATION_CONFIDENCE_INVALID");
-  await expectAdapterError(validValues.map((entry, index) => index ? entry : { ...entry, evidenceRegions: [{ x: 0.9, y: 0, width: 0.2, height: 1 }] }), "VISUAL_ANNOTATION_EVIDENCE_REGIONS_INVALID");
+  await expectBatchError((values) => values.slice(1), "VISUAL_ANNOTATION_FIELD_SET_INVALID");
+  await expectBatchError((values) => [...values, values[0]], "VISUAL_ANNOTATION_FIELD_SET_INVALID");
+  await expectBatchError((values) => values.map((entry, index) => index ? entry : Object.fromEntries(Object.entries(entry).filter(([key]) => key !== "note"))), "VALIDATION_ERROR");
+  await expectBatchError((values) => values.map((entry, index) => index ? entry : { ...entry, unexpected: "silently dropped before this regression" }), "VALIDATION_ERROR");
+  await expectBatchError((values) => values.map((entry, index) => index ? entry : { ...entry, value: false }), "VISUAL_ANNOTATION_VALUE_TYPE_INVALID");
+  await expectBatchError((values) => values.map((entry, index) => index ? entry : { ...entry, confidence: 1.01 }), "VISUAL_ANNOTATION_CONFIDENCE_INVALID");
+  await expectBatchError((values) => values.map((entry, index) => index ? entry : { ...entry, evidenceRegions: [{ x: 0.9, y: 0, width: 0.2, height: 1 }] }), "VISUAL_ANNOTATION_EVIDENCE_REGIONS_INVALID");
 
   const fields = [
     { fieldId: "D01.F001", dataType: "enum", allowedValues: ["single_product", "set"], evidenceType: "observation", errorSeverity: "major" },
@@ -199,7 +244,7 @@ async function main() {
   assert.match(publicFieldPrompt(applicableFields.find((field) => field.dataType === "array")).valueShape, /^JSON array/,
     "Array fields must advertise a JSON array shape");
   assert.equal(VISUAL_ONTOLOGY_VERSION, getOntologyCatalog().version, "The adapter must use the public ontology version");
-  console.log(JSON.stringify({ ok: true, cases: 47 }, null, 2));
+  console.log(JSON.stringify({ ok: true, cases: 59 }, null, 2));
 }
 
 main().catch((error) => { console.error(error); process.exit(1); });

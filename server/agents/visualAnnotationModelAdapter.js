@@ -1,7 +1,7 @@
 const { assertPromptRoleReady } = require("../config/promptModelRoles");
 const { createHttpError } = require("../utils/errors");
 const { VISUAL_ONTOLOGY_VERSION } = require("../visualOntology/ontologyCatalog");
-const { selectApplicableFields, validateAnnotationRecord } = require("../visualOntology/annotationSchema");
+const { selectApplicableFields, validateAnnotationRecord, validateAnnotationValuesForFields } = require("../visualOntology/annotationSchema");
 const { requestStructuredVision } = require("./openaiCompatibleVisionContract");
 const { isDeepStrictEqual } = require("node:util");
 
@@ -117,27 +117,7 @@ function publicFieldPrompt(field) {
 }
 
 function validateModelValues(values, { sampleId, context, ontologyVersion = VISUAL_ONTOLOGY_VERSION }) {
-  if (!Array.isArray(values)) {
-    throw createHttpError(400, "VALIDATION_ERROR", "Visual annotation values must be an array", {
-      repairable: true,
-      issues: [{ field: "values", issueType: "invalid_value", expected: "array", actual: typeof values }]
-    });
-  }
-  const issues = [];
-  values.forEach((entry, index) => {
-    if (!entry || typeof entry !== "object" || Array.isArray(entry)) {
-      issues.push({ field: `values[${index}]`, issueType: "invalid_value", expected: "object", actual: Array.isArray(entry) ? "array" : typeof entry });
-      return;
-    }
-    const keys = Object.keys(entry);
-    MODEL_ENTRY_KEYS.filter((key) => !Object.prototype.hasOwnProperty.call(entry, key))
-      .forEach((key) => issues.push({ field: `values[${index}].${key}`, issueType: "missing" }));
-    keys.filter((key) => !MODEL_ENTRY_KEYS.includes(key))
-      .forEach((key) => issues.push({ field: `values[${index}].${key}`, issueType: "unknown" }));
-  });
-  if (issues.length) {
-    throw createHttpError(400, "VALIDATION_ERROR", "Visual annotation entries must contain exactly the six model fields", { issues });
-  }
+  assertModelEntryKeys(values);
   const record = validateAnnotationRecord({ sampleId, ontologyVersion, values }, context);
   const sourceByField = new Map(values.map((entry) => [entry.fieldId, entry]));
   const sourceInCanonicalOrder = record.values.map((entry) => sourceByField.get(entry.fieldId));
@@ -148,10 +128,7 @@ function validateModelValues(values, { sampleId, context, ontologyVersion = VISU
 }
 
 function validateModelPayload(payload, input) {
-  if (!payload || typeof payload !== "object" || Array.isArray(payload) || Object.keys(payload).length !== 1 || !Object.prototype.hasOwnProperty.call(payload, "values")) {
-    throw createHttpError(400, "VALIDATION_ERROR", "Visual annotation response must contain exactly values");
-  }
-  return validateModelValues(payload.values, { sampleId: input.sampleId, context: input.context });
+  return validateModelValues(assertValuesEnvelope(payload), { sampleId: input.sampleId, context: input.context });
 }
 
 function assertApplicableFields(input) {
@@ -180,28 +157,115 @@ function sanitizeRequestError(error) {
   return safe;
 }
 
+// One request cannot carry every applicable field. Measured on a 1600x1600 product image at
+// `category=face, slotId=hero` (66 applicable fields): a single 66-entry request either truncated
+// (`finishReason="length"`), hit the 120s deadline, or died mid-transport, while 22-entry requests
+// returned 22/22 valid entries every time. The adapter therefore splits the field list itself, so
+// callers keep passing the full applicable set and still receive one complete, fully validated record.
+const ANNOTATION_FIELDS_PER_BATCH = 22;
+
+function chunkFields(fields, size) {
+  const chunkSize = Number.isInteger(size) && size >= 1 ? size : ANNOTATION_FIELDS_PER_BATCH;
+  const batches = [];
+  for (let index = 0; index < fields.length; index += chunkSize) batches.push(fields.slice(index, index + chunkSize));
+  return batches;
+}
+
+function assertModelEntryKeys(values) {
+  if (!Array.isArray(values)) {
+    throw createHttpError(400, "VALIDATION_ERROR", "Visual annotation values must be an array", {
+      repairable: true,
+      issues: [{ field: "values", issueType: "invalid_value", expected: "array", actual: typeof values }]
+    });
+  }
+  const issues = [];
+  values.forEach((entry, index) => {
+    if (!entry || typeof entry !== "object" || Array.isArray(entry)) {
+      issues.push({ field: `values[${index}]`, issueType: "invalid_value", expected: "object", actual: Array.isArray(entry) ? "array" : typeof entry });
+      return;
+    }
+    const keys = Object.keys(entry);
+    MODEL_ENTRY_KEYS.filter((key) => !Object.prototype.hasOwnProperty.call(entry, key))
+      .forEach((key) => issues.push({ field: `values[${index}].${key}`, issueType: "missing" }));
+    keys.filter((key) => !MODEL_ENTRY_KEYS.includes(key))
+      .forEach((key) => issues.push({ field: `values[${index}].${key}`, issueType: "unknown" }));
+  });
+  if (issues.length) {
+    throw createHttpError(400, "VALIDATION_ERROR", "Visual annotation entries must contain exactly the six model fields", { issues });
+  }
+}
+
+function assertValuesEnvelope(payload) {
+  if (!payload || typeof payload !== "object" || Array.isArray(payload) || Object.keys(payload).length !== 1 || !Object.prototype.hasOwnProperty.call(payload, "values")) {
+    throw createHttpError(400, "VALIDATION_ERROR", "Visual annotation response must contain exactly values");
+  }
+  return payload.values;
+}
+
+function validateBatchModelPayload(payload, fields) {
+  const values = assertValuesEnvelope(payload);
+  // The six-key rule has to be enforced per batch too, otherwise a batch could drop or smuggle a key
+  // and only the merged record would notice — after a full round of provider calls had been paid for.
+  assertModelEntryKeys(values);
+  return { values: validateAnnotationValuesForFields(values, fields) };
+}
+
+function mergeBatchMeta(metadatas) {
+  const [first = {}] = metadatas;
+  const sum = (pick) => metadatas.reduce((total, meta) => total + (Number(pick(meta)) || 0), 0);
+  const usageKeys = ["promptTokens", "completionTokens", "totalTokens"];
+  return {
+    provider: first.provider,
+    requestedModel: first.requestedModel,
+    resolvedModel: first.resolvedModel,
+    providerLatencyMs: sum((meta) => meta?.providerLatencyMs),
+    providerCallCount: sum((meta) => meta?.providerCallCount),
+    contractVersion: first.contractVersion,
+    usage: {
+      available: metadatas.some((meta) => meta?.usage?.available),
+      ...Object.fromEntries(usageKeys.map((key) => [key, sum((meta) => meta?.usage?.[key])]))
+    },
+    attempts: metadatas.flatMap((meta) => (Array.isArray(meta?.attempts) ? meta.attempts : []))
+  };
+}
+
 async function analyzeVisualAnnotation(input, options = {}) {
   const config = options.config || assertPromptRoleReady("visual_analyzer");
   const request = options.requestStructuredVision || requestStructuredVision;
   const applicableFields = assertApplicableFields(input);
-  let result;
+  const batches = chunkFields(applicableFields, options.fieldsPerBatch);
+  const metadatas = [];
+  const values = [];
   try {
-    result = await request({
-      assets: [input.asset],
-      config,
-      contractName: "visual_annotation_v2",
-      contractExample: buildContractExample(applicableFields),
-      policy: ANNOTATION_POLICY,
-      task: { kind: "visual_annotation", sampleId: input.sampleId, context: input.context, fields: applicableFields.map(publicFieldPrompt) },
-      validate: (payload) => validateModelPayload(payload, input)
-    });
+    for (const batch of batches) {
+      const result = await request({
+        assets: [input.asset],
+        config,
+        contractName: "visual_annotation_v2",
+        contractExample: buildContractExample(batch),
+        policy: ANNOTATION_POLICY,
+        task: { kind: "visual_annotation", sampleId: input.sampleId, context: input.context, fields: batch.map(publicFieldPrompt) },
+        validate: (payload) => validateBatchModelPayload(payload, batch)
+      });
+      values.push(...result.data.values);
+      metadatas.push(result.meta);
+    }
   } catch (error) {
     throw sanitizeRequestError(error);
   }
-  return { values: result.data.values, repaired: result.meta.attempts.length > 1, provenance: sanitizeProvenance(result.meta) };
+  // The merged batches go through the same whole-record validation the single-call path used, so the
+  // ontology rules are still enforced exactly once against the complete applicable field set.
+  const record = validateModelValues(values, { sampleId: input.sampleId, context: input.context });
+  return {
+    values: record.values,
+    repaired: metadatas.some((meta) => Array.isArray(meta?.attempts) && meta.attempts.length > 1),
+    batchCount: batches.length,
+    provenance: sanitizeProvenance(mergeBatchMeta(metadatas))
+  };
 }
 
 module.exports = {
+  ANNOTATION_FIELDS_PER_BATCH,
   ANNOTATION_POLICY,
   EXAMPLE_EVIDENCE_REGION,
   EXAMPLE_MISSING_NOTE_PLACEHOLDER,
@@ -210,12 +274,17 @@ module.exports = {
   MODEL_ENTRY_KEYS,
   analyzeVisualAnnotation,
   assertApplicableFields,
+  assertModelEntryKeys,
   buildContractExample,
+  chunkFields,
   exampleMissingValueForField,
   exampleValueForField,
+  mergeBatchMeta,
   publicFieldPrompt,
   sanitizeProvenance,
   sanitizeRequestError,
+  validateBatchModelPayload,
   validateModelPayload,
-  validateModelValues
+  validateModelValues,
+  valueShapeForField
 };

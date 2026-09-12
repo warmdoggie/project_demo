@@ -1,0 +1,293 @@
+const { createHttpError } = require("../utils/errors");
+const { assertPromptRoleReady } = require("../config/promptModelRoles");
+const { contractInstruction } = require("../agents/promptResponseContracts");
+const { runPromptContract } = require("../agents/promptContractRunner");
+const { requestStructuredChatCompletionWithConfig } = require("../agents/openaiCompatibleTemuPromptAgent");
+const { getPromptContract } = require("../agents/promptResponseContracts");
+const { assertNoExampleReuse } = require("../agents/exampleGuard");
+
+/**
+ * Copy layer — the words that actually appear inside each image.
+ *
+ * The pipeline used to specify only *where* copy goes and *how many words* it may use, and never wrote
+ * any. The result was a suite of images with a reserved text area and nothing in it: structurally
+ * correct, visibly empty. Gelly's note was exact — "信息量有点少，产品的主图也需要一些信息".
+ *
+ * ## Claims are the hard part
+ *
+ * Copy is generated from facts, and it is allowed to **assert a benefit only if that benefit is in the
+ * approved claim list**. With no approved claims it writes descriptive copy — what the product is, what
+ * it looks like — and asserts nothing. Inventing a benefit is a platform violation, and the compliance
+ * floor already forbids unproven claims; the copy layer must not manufacture the violation upstream.
+ *
+ * The slot's own job decides what the words should do: a main image names and places the product, a
+ * selling-point image carries the claim, a dimensions image labels the measurement. Six slots sharing
+ * one slogan would defeat the point.
+ */
+
+const SLOT_COPY_VERSION = "slot-copy-v1";
+
+const COPY_POLICY = [
+  "You write the copy that appears inside the images of one product suite for the North American market. Every word is English.",
+  "**Write copy for THIS product and THIS brief.** The example in the contract belongs to a different product and an unrelated brief; its wording is not a suggestion and reusing it is a failure.",
+  "Each slot's copy has to do that slot's job. A main image names and places the product; a selling-point image carries the claim; a usage image sets the occasion; a detail image names the material; a comparison image names the axis; a dimensions image labels the numbers. Do not give six slots the same slogan.",
+  "**You may assert a benefit only if it appears in approvedClaims.** If approvedClaims is empty, write descriptive copy alone — shade, texture, finish, format, occasion — and assert no benefit, no efficacy, no certification.",
+  "Headline is the largest type: short, specific, and worth reading at thumbnail size. Supporting is a smaller line that adds a fact rather than repeating the headline. Badge is an optional two-word tag such as NEW, BESTSELLER or a format marker; omit it when nothing deserves one.",
+  "**The headline has to read as a headline, not as a label.** A shade code, SKU, article number or bare measurement is a label: it never takes the largest type except in the slot whose own brief says the measurement is the point. Each slot's brief in the task states what its headline is for — follow that slot's brief, not a single rule applied to all six.",
+  "Respect each slot's word budget exactly. Count words, not characters.",
+  "Concrete beats clever. 'Dusty Rose, Matte Finish' beats 'Discover Your Perfect Pout'."
+].join(" ");
+
+function fail(code, message, details) {
+  throw createHttpError(400, "VALIDATION_ERROR", message, {
+    ...(details || {}), repairable: true, contractCode: code,
+    issues: [{ field: typeof details?.path === "string" ? details.path : "slotCopy", issueType: "invalid_value", contractCode: code }]
+  });
+}
+
+function text(value) {
+  return typeof value === "string" ? value.trim() : "";
+}
+
+/** Words for a Latin script, characters for Chinese — the same unit rule the text slot uses. */
+function countUnits(value, copyLanguage) {
+  const raw = text(value);
+  if (!raw) return 0;
+  return copyLanguage === "en" ? raw.split(/\s+/).length : raw.length;
+}
+
+function requireText(value, path, maximum = 120) {
+  const trimmed = text(value);
+  if (!trimmed) fail("SLOT_COPY_TEXT_REQUIRED", `${path} 必须是非空文本`, { path });
+  if (trimmed.length > maximum) fail("SLOT_COPY_TEXT_TOO_LONG", `${path} 最长 ${maximum} 字符`, { path, length: trimmed.length });
+  return trimmed;
+}
+
+function requireOptionalText(value, path, maximum = 48) {
+  if (value === undefined || value === null || text(value) === "") return "";
+  return requireText(value, path, maximum);
+}
+
+/**
+ * A headline that is really a label.
+ *
+ * Deliberately narrow: it catches a shade code or a unit-suffixed measurement, which is the shape that
+ * actually went wrong (a shade code took the largest type on the main image). It does not flag a number
+ * used as a word — "3 Ways to Wear" is a headline — because being noisy here would train people to
+ * ignore the warning.
+ */
+const CODE_LIKE_HEADLINE = /#\s*\d|\b\d+(?:\.\d+)?\s*(?:oz|g|ml|kg|lb|mm|cm|in)\b|^[#\d][\w.#-]*$/i;
+
+function validateRawSlotCopy(payload) {
+  if (!payload || typeof payload !== "object" || Array.isArray(payload)) fail("SLOT_COPY_SCHEMA_INVALID", "返回必须是对象");
+  if (!Array.isArray(payload.slots)) fail("SLOT_COPY_SCHEMA_INVALID", "slots 必须是数组");
+  return {
+    slots: payload.slots.map((entry, index) => {
+      const path = `slots[${index}]`;
+      if (!entry || typeof entry !== "object" || Array.isArray(entry)) fail("SLOT_COPY_SCHEMA_INVALID", `${path} 必须是对象`, { path });
+      const headline = requireText(entry.headline, `${path}.headline`);
+      const supporting = Array.isArray(entry.supporting)
+        ? entry.supporting.map((line, lineIndex) => requireText(line, `${path}.supporting[${lineIndex}]`))
+        : [];
+      // Short tags that sit against individual parts of the frame rather than in the copy block — in
+      // practice the BEFORE / AFTER tags under each state of a comparison, which six of the nine real
+      // reference images carry and this contract previously had nowhere to put.
+      const labels = Array.isArray(entry.labels)
+        ? entry.labels.map((label, labelIndex) => requireText(label, `${path}.labels[${labelIndex}]`, 24))
+        : [];
+      if (labels.length > 4) fail("SLOT_COPY_LABELS_INVALID", `${path}.labels 最多 4 个`, { path });
+      return {
+        slotId: requireText(entry.slotId, `${path}.slotId`),
+        headline,
+        supporting,
+        badge: requireOptionalText(entry.badge, `${path}.badge`),
+        labels
+      };
+    })
+  };
+}
+
+/** The word budget is the slot card's, not the copy layer's. */
+function budgetFor(card, copyLanguage) {
+  return card?.textSlot?.maxWords ?? 0;
+}
+
+/**
+ * Attach copy to each slot, enforcing that slot's word budget.
+ *
+ * A slot with no copy is marked `degraded` and simply carries no words: an image without copy is a worse
+ * image, not a failed request. The same holds when the whole call fails.
+ */
+function assembleSlotCopy(raw, cards, options = {}) {
+  const copyLanguage = options.copyLanguage || "en";
+  const proposals = new Map((raw?.slots || []).map((entry) => [entry.slotId, entry]));
+  const warnings = [];
+  const slots = {};
+
+  Object.keys(cards).forEach((slotId) => {
+    const card = cards[slotId];
+    const proposal = proposals.get(slotId);
+    if (!proposal) {
+      warnings.push({ code: "SLOT_COPY_MISSING", slotId, message: `${slotId} 没有文案，该图位将不含文字` });
+      slots[slotId] = { slotId, headline: "", supporting: [], badge: "", labels: [], units: 0, budget: budgetFor(card, copyLanguage), degraded: true, version: SLOT_COPY_VERSION };
+      return;
+    }
+    const supporting = proposal.supporting.filter(Boolean);
+    const labels = (proposal.labels || []).filter(Boolean);
+    const units = countUnits(proposal.headline, copyLanguage)
+      + supporting.reduce((sum, line) => sum + countUnits(line, copyLanguage), 0)
+      + countUnits(proposal.badge, copyLanguage)
+      + labels.reduce((sum, label) => sum + countUnits(label, copyLanguage), 0);
+    const budget = budgetFor(card, copyLanguage);
+    if (budget && units > budget) {
+      // Over budget is reported, not repaired by guessing which words to drop: the copy writer is told
+      // the budget in the task, and silently trimming someone else's headline is worse than flagging it.
+      warnings.push({
+        code: "SLOT_COPY_OVER_BUDGET",
+        slotId,
+        message: `${slotId} 文案 ${units} 词超出上限 ${budget} 词，已原样保留并标记，需人工删减`
+      });
+    }
+    // The card can state how many labels it expects. A before/after needs exactly two, and a missing one
+    // is the difference between a labelled comparison and an unlabelled pair of pictures.
+    const expectedLabels = card.expectedLabelCount;
+    if (Number.isInteger(expectedLabels) && labels.length !== expectedLabels) {
+      warnings.push({
+        code: "SLOT_COPY_LABEL_COUNT_MISMATCH",
+        slotId,
+        message: `${slotId} 需要 ${expectedLabels} 个状态标注，实际给了 ${labels.length} 个`
+      });
+    }
+    if (card.copyBrief && card.copyBrief.headlineAllowsCode === false && CODE_LIKE_HEADLINE.test(proposal.headline)) {
+      warnings.push({
+        code: "SLOT_COPY_HEADLINE_LOOKS_LIKE_CODE",
+        slotId,
+        message: `${slotId} 的标题「${proposal.headline}」看起来是编码或测量值，而这个图位的标题应当是标题——编码更适合放辅助行或角标`
+      });
+    }
+    slots[slotId] = {
+      slotId,
+      headline: proposal.headline,
+      supporting,
+      badge: proposal.badge,
+      labels,
+      units,
+      budget,
+      overBudget: Boolean(budget && units > budget),
+      degraded: false,
+      version: SLOT_COPY_VERSION
+    };
+  });
+
+  return { slots, warnings };
+}
+
+/**
+ * Ask for the suite's copy in one call.
+ *
+ * One call, not six: the six slots must not converge on the same slogan, and a per-slot call cannot see
+ * what the others already said.
+ */
+async function generateSlotCopy(input = {}, options = {}) {
+  const cards = input.cards || {};
+  const contract = input.contract;
+  if (!contract || !Object.keys(cards).length) fail("SLOT_COPY_INPUT_INVALID", "需要风格契约与图位卡");
+  const copyLanguage = contract.copyLanguage || "en";
+  const approvedClaims = Array.isArray(input.approvedClaims) ? input.approvedClaims.filter(Boolean) : [];
+  const task = {
+    kind: "slot_copy",
+    targetMarket: contract.targetMarket,
+    copyLanguage,
+    unit: copyLanguage === "en" ? "words" : "characters",
+    approvedClaims,
+    claimRule: approvedClaims.length
+      ? "Assert a benefit only if it appears in approvedClaims. Anything else must stay descriptive."
+      : "approvedClaims is empty, so write descriptive copy only and assert no benefit.",
+    productFacts: input.productFacts || null,
+    styleMood: contract.mood,
+    slots: Object.values(cards).map((card) => ({
+      slotId: card.slotId,
+      job: card.job,
+      evidenceForm: card.evidenceForm,
+      readingOrder: card.readingOrder,
+      textSlot: card.textSlot,
+      copyBrief: card.copyBrief
+    }))
+  };
+
+  const config = options.config || assertPromptRoleReady("copy_agent");
+  const request = options.requestCompletion || ((messages) => requestStructuredChatCompletionWithConfig(messages, config));
+  let raw = null;
+  let failure = null;
+  try {
+    const first = await request([
+      { role: "system", content: `${COPY_POLICY} ${contractInstruction("slot_copy")}` },
+      { role: "user", content: JSON.stringify(task) }
+    ]);
+    const contracted = await runPromptContract({
+      contractName: "slot_copy",
+      rawContent: first.rawContent,
+      validate: (payload) => {
+        const parsed = validateRawSlotCopy(payload);
+        const reference = getPromptContract("slot_copy").example;
+        parsed.slots.forEach((entry) => {
+          const example = reference.slots.find((item) => item.slotId === entry.slotId);
+          if (!example) return;
+          assertNoExampleReuse({
+            output: entry,
+            example,
+            paths: ["headline", "supporting", "badge"],
+            fail,
+            label: `文案 ${entry.slotId}`
+          });
+        });
+        return parsed;
+      },
+      repair: async ({ rawResponse, issues, contractInstruction: instruction }) => {
+        const repaired = await request([
+          { role: "system", content: `${COPY_POLICY} Repair the structure and fix only what failed; keep the copy you already wrote. ${instruction}` },
+          { role: "user", content: JSON.stringify({ task, rawResponse, issues }) }
+        ]);
+        return repaired.rawContent;
+      }
+    });
+    raw = contracted.data;
+  } catch (error) {
+    failure = { code: error?.code || "SLOT_COPY_REQUEST_FAILED", message: String(error?.message || error).slice(0, 200) };
+  }
+
+  const assembled = assembleSlotCopy(raw, cards, { copyLanguage });
+  return {
+    slots: assembled.slots,
+    approvedClaims,
+    warnings: failure
+      ? [{ code: "SLOT_COPY_CALL_FAILED", message: `文案生成失败，六个图位全部不含文字：${failure.message}` }, ...assembled.warnings]
+      : assembled.warnings,
+    degraded: Object.values(assembled.slots).some((slot) => slot.degraded)
+  };
+}
+
+/** One line summarising a slot's copy, for the compiled image prompt. */
+function describeSlotCopy(copy, copyLanguage = "en") {
+  const unit = copyLanguage === "en" ? "words" : "characters";
+  if (!copy || !copy.headline) return "";
+  const parts = [`headline "${copy.headline}" (largest type)`];
+  if (copy.supporting.length) parts.push(`supporting line "${copy.supporting.join(" / ")}"`);
+  if (copy.badge) parts.push(`badge "${copy.badge}"`);
+  if (copy.labels && copy.labels.length) {
+    const rendered = copy.labels.map((label) => `"${label}"`).join(" and ");
+    parts.push(`state labels ${rendered}, each set directly beneath the state it names`);
+  }
+  return `Set exactly this copy: ${parts.join("; ")}. Do not invent additional words. Total ${copy.units} ${unit}.`;
+}
+
+module.exports = {
+  CODE_LIKE_HEADLINE,
+  COPY_POLICY,
+  SLOT_COPY_VERSION,
+  assembleSlotCopy,
+  countUnits,
+  describeSlotCopy,
+  generateSlotCopy,
+  validateRawSlotCopy
+};

@@ -98,6 +98,7 @@ function getContextualSlotSkill(slotId, productVisualIr, userDirection = "") {
 }
 
 module.exports = {
+  COMMON_NEGATIVES,
   TEMU_SKILL_CATALOG_VERSION,
   getContextualSlotSkill,
   getSlotSkill

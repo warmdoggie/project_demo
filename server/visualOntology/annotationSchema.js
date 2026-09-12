@@ -71,25 +71,27 @@ function validateEvidenceRegions(regions, fieldId) {
   });
 }
 
-function validateAnnotationRecord(record, context) {
-  const catalog = getOntologyCatalog();
-  context = validateContext(context, catalog);
-  if (typeof record.sampleId !== "string" || record.sampleId.trim().length === 0) {
-    throw createHttpError(400, "VISUAL_ANNOTATION_SAMPLE_ID_INVALID", "Sample ID must be a non-empty string");
+/**
+ * Validate and normalize one annotation entry list against an explicit field list.
+ *
+ * `validateAnnotationRecord` always scopes itself to every field the applicability context selects.
+ * The model adapter needs the same strict rules over a *slice* of those fields, because one request
+ * cannot carry all of them: the provider truncates or times out well before 66 entries come back.
+ * Both callers share this function rather than reimplementing the rules.
+ */
+function validateAnnotationValuesForFields(values, fields) {
+  if (!Array.isArray(fields) || fields.length === 0) {
+    throw createHttpError(400, "VISUAL_ANNOTATION_FIELD_SET_INVALID", "Field-scoped validation requires at least one field", { fieldCount: Array.isArray(fields) ? fields.length : null });
   }
-  if (record.ontologyVersion !== catalog.version) {
-    throw createHttpError(400, "VISUAL_ANNOTATION_ONTOLOGY_VERSION_INVALID", "Annotation ontology version does not match catalog", { expected: catalog.version, actual: record.ontologyVersion });
-  }
-  const applicable = selectApplicableFields(context);
-  const expected = new Set(applicable.map((field) => field.fieldId));
-  const applicableOrder = new Map(applicable.map((field, index) => [field.fieldId, index]));
-  const values = Array.isArray(record.values) ? record.values : [];
-  const actual = new Set(values.map((entry) => entry.fieldId));
-  if (values.length !== actual.size || expected.size !== actual.size || [...expected].some((fieldId) => !actual.has(fieldId))) {
+  const expected = new Set(fields.map((field) => field.fieldId));
+  const fieldOrder = new Map(fields.map((field, index) => [field.fieldId, index]));
+  const list = Array.isArray(values) ? values : [];
+  const actual = new Set(list.map((entry) => entry?.fieldId));
+  if (list.length !== actual.size || expected.size !== actual.size || [...expected].some((fieldId) => !actual.has(fieldId))) {
     throw createHttpError(400, "VISUAL_ANNOTATION_FIELD_SET_INVALID", "Annotation fields do not match applicability", { expected: [...expected], actual: [...actual] });
   }
-  const normalized = values.map((entry) => {
-    const field = catalog.fields.find((candidate) => candidate.fieldId === entry.fieldId);
+  return list.map((entry) => {
+    const field = fields[fieldOrder.get(entry.fieldId)];
     if (!STATES.has(entry.state)) throw createHttpError(400, "VISUAL_ANNOTATION_STATE_INVALID", "Unknown annotation state", { fieldId: entry.fieldId });
     if (entry.state === "observed" && entry.value == null) throw createHttpError(400, "VISUAL_ANNOTATION_VALUE_REQUIRED", "Observed fields require a value", { fieldId: entry.fieldId });
     if (entry.state !== "observed" && entry.value != null) throw createHttpError(400, "VISUAL_ANNOTATION_VALUE_FORBIDDEN", "Missing-value states cannot carry a value", { fieldId: entry.fieldId });
@@ -99,7 +101,19 @@ function validateAnnotationRecord(record, context) {
     validateEvidenceRegions(entry.evidenceRegions, entry.fieldId);
     if (entry.note !== undefined && typeof entry.note !== "string") throw createHttpError(400, "VISUAL_ANNOTATION_NOTE_INVALID", "Note must be a string", { fieldId: entry.fieldId });
     return { fieldId: entry.fieldId, state: entry.state, value: entry.value, confidence, evidenceRegions: entry.evidenceRegions, note: entry.note === undefined ? "" : entry.note };
-  }).sort((left, right) => applicableOrder.get(left.fieldId) - applicableOrder.get(right.fieldId));
+  }).sort((left, right) => fieldOrder.get(left.fieldId) - fieldOrder.get(right.fieldId));
+}
+
+function validateAnnotationRecord(record, context) {
+  const catalog = getOntologyCatalog();
+  context = validateContext(context, catalog);
+  if (typeof record.sampleId !== "string" || record.sampleId.trim().length === 0) {
+    throw createHttpError(400, "VISUAL_ANNOTATION_SAMPLE_ID_INVALID", "Sample ID must be a non-empty string");
+  }
+  if (record.ontologyVersion !== catalog.version) {
+    throw createHttpError(400, "VISUAL_ANNOTATION_ONTOLOGY_VERSION_INVALID", "Annotation ontology version does not match catalog", { expected: catalog.version, actual: record.ontologyVersion });
+  }
+  const normalized = validateAnnotationValuesForFields(record.values, selectApplicableFields(context));
   return deepFreeze({ sampleId: record.sampleId.trim(), ontologyVersion: String(record.ontologyVersion), values: normalized });
 }
 
@@ -407,6 +421,7 @@ module.exports = {
   validateAnnotationBatch,
   validateAnnotationBatchArtifact,
   validateAnnotationRecord,
+  validateAnnotationValuesForFields,
   validateResolvedAnnotationBatchArtifact,
   validateApplicabilityEnvelope
 };

@@ -16,8 +16,29 @@ const ROLE_SPECS = Object.freeze({
     requiresImages: true,
     structuredOutput: true
   }),
-  creative_concept_planner: Object.freeze({ providerKey: "CREATIVE_CONCEPT_PLANNER_PROVIDER", modelKey: "CREATIVE_CONCEPT_PLANNER_MODEL", requiresImages: false, structuredOutput: true, responsesApi: true }),
-  layout_planner: Object.freeze({ providerKey: "LAYOUT_PLANNER_PROVIDER", modelKey: "LAYOUT_PLANNER_MODEL", requiresImages: false, structuredOutput: true, responsesApi: true }),
+  // The two suite planning roles also emit large structured output. `creative_concept_planner` returns
+  // one style contract whose every field is free descriptive text, and `layout_planner` returns six
+  // creative plans in a single response. Both measurably exceed the shared 4000-token text budget: with
+  // the default, a six-plan request came back with two plans and the other four silently degraded to
+  // fallbacks. Same failure class as the annotation path, same fix.
+  creative_concept_planner: Object.freeze({
+    providerKey: "CREATIVE_CONCEPT_PLANNER_PROVIDER",
+    modelKey: "CREATIVE_CONCEPT_PLANNER_MODEL",
+    maxTokensKey: "CREATIVE_CONCEPT_PLANNER_MAX_TOKENS",
+    defaultMaxTokens: 8000,
+    requiresImages: false,
+    structuredOutput: true,
+    responsesApi: true
+  }),
+  layout_planner: Object.freeze({
+    providerKey: "LAYOUT_PLANNER_PROVIDER",
+    modelKey: "LAYOUT_PLANNER_MODEL",
+    maxTokensKey: "LAYOUT_PLANNER_MAX_TOKENS",
+    defaultMaxTokens: 12000,
+    requiresImages: false,
+    structuredOutput: true,
+    responsesApi: true
+  }),
   copy_agent: Object.freeze({ providerKey: "COPY_AGENT_PROVIDER", modelKey: "COPY_AGENT_MODEL", requiresImages: false, structuredOutput: true }),
   creative_critic: Object.freeze({ providerKey: "CREATIVE_CRITIC_PROVIDER", modelKey: "CREATIVE_CRITIC_MODEL", requiresImages: false, structuredOutput: true })
 });
