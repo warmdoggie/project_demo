@@ -6,11 +6,14 @@ const {
   buildProductPerformanceRows,
   calculateTrafficSummary,
   filterProductPerformanceRows,
+  indexSpuSubscriptions,
   normalizeSpuInput,
   productPerformanceCellValues,
   productPerformancePath,
+  resolveSpuVisibility,
   selectLatestProductPrices,
   shortProductTitle,
+  subscriptionLabel,
   trafficRefreshRequestOptions
 } = require("../../commerceDashboard");
 
@@ -72,6 +75,33 @@ assert.deepEqual(filterProductPerformanceRows(historicalProducts, {
   savedSpus: [],
   draftInput: "SPU-1"
 }), [], "a draft SPU must not appear before it is imported");
+
+assert.equal(resolveSpuVisibility(true), "shared",
+  "a checked share switch must import team-wide");
+assert.equal(resolveSpuVisibility(undefined), "shared",
+  "a missing share switch must fall back to team-wide, never to silent isolation");
+assert.equal(resolveSpuVisibility(false), "private",
+  "unchecking the switch must keep the import visible only to its owner");
+
+const subscriptions = indexSpuSubscriptions([
+  { platformSpu: "SPU-1", visibility: "shared", isMine: true },
+  { platformSpu: "SPU-2", visibility: "shared", isMine: false },
+  { platformSpu: "SPU-3", visibility: "private", isMine: true }
+]);
+assert.deepEqual([...subscriptions.keys()], ["SPU-1", "SPU-2", "SPU-3"],
+  "every subscription must reach the product table filter");
+assert.equal(subscriptionLabel(subscriptions.get("SPU-1")).text, "共享中");
+assert.equal(subscriptionLabel(subscriptions.get("SPU-2")).text, "他人共享");
+assert.equal(subscriptionLabel(subscriptions.get("SPU-3")), null,
+  "an owner's private import needs no table badge");
+assert.equal(subscriptionLabel(undefined), null,
+  "an unknown subscription must not render a misleading badge");
+assert.deepEqual(filterProductPerformanceRows(historicalProducts, {
+  savedSpus: [...indexSpuSubscriptions([
+    { platformSpu: "SPU-2", visibility: "shared", isMine: false }
+  ]).keys()]
+}), [{ platformSpu: "SPU-2" }],
+  "an SPU imported and shared by another user must be visible to everyone");
 assert.deepEqual(trafficRefreshRequestOptions({
   spusText: "SPU-1\nSPU-2",
   from: "2026-08-25",
@@ -148,6 +178,12 @@ for (const id of [
 for (const id of ["commerceSpuInput", "commerceProductTableBody"]) {
   assert.equal(html.includes(`id="${id}"`), true, `${id} must be visible in the dashboard`);
 }
+assert.equal(html.includes('id="commerceSpuShare"'), true,
+  "the import area must expose the team-wide sharing switch");
+assert.match(html, /id="commerceSpuShare"[^>]*checked/,
+  "the sharing switch must be on by default so an import reaches every user");
+assert.match(css, /\.commerce-product-shared\s*\{/,
+  "shared and other-owned rows must be marked in the product table");
 for (const id of ["commerceTrendDetail", "commerceTrendMetric", "commerceTrendChart", "commerceTrendPrices"]) {
   assert.equal(html.includes(`id="${id}"`), true, `${id} must support the selected product trend`);
 }
@@ -180,4 +216,4 @@ assert.match(css, /\.commerce-product-table th,\s*\.commerce-product-table td\s*
 assert.match(css, /\.commerce-table-scroll\s*\{[^}]*max-height:\s*640px;/s,
   "the primary product table must use more of a large screen vertically");
 
-console.log(JSON.stringify({ ok: true, cases: 21 }, null, 2));
+console.log(JSON.stringify({ ok: true, cases: 33 }, null, 2));

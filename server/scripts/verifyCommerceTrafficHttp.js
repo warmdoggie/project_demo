@@ -90,11 +90,15 @@ async function main() {
       },
       async listUserSpus(userId) {
         calls.push({ type: "list-spus", userId });
-        return [{ platformSpu: "SPU-1" }];
+        return [{ platformSpu: "SPU-1", visibility: "shared", isMine: true }];
       },
-      async saveUserSpus(userId, spus) {
-        calls.push({ type: "save-spus", userId, spus });
-        return spus.map((platformSpu) => ({ platformSpu }));
+      async saveUserSpus(userId, spus, options) {
+        calls.push({ type: "save-spus", userId, spus, options });
+        return spus.map((platformSpu) => ({
+          platformSpu,
+          visibility: options?.visibility ?? null,
+          isMine: true
+        }));
       },
       async deleteUserSpu(userId, platformSpu) {
         calls.push({ type: "delete-spu", userId, platformSpu });
@@ -150,16 +154,30 @@ async function main() {
   });
   const baseUrl = `http://127.0.0.1:${server.address().port}`;
   const savedSpus = await request(baseUrl, "/api/commerce/my-spus", { role: "designer" });
-  assert.deepEqual(savedSpus.body.data.spus, [{ platformSpu: "SPU-1" }]);
+  assert.deepEqual(savedSpus.body.data.spus, [{ platformSpu: "SPU-1", visibility: "shared", isMine: true }],
+    "the subscription list must carry ownership so the table can tell mine from someone else's");
   const saved = await request(baseUrl, "/api/commerce/my-spus", {
     role: "designer", method: "POST", body: { platformSpus: [" SPU-2 ", "SPU-2"] }
   });
-  assert.deepEqual(saved.body.data.spus, [{ platformSpu: "SPU-2" }]);
+  assert.deepEqual(saved.body.data.spus, [{ platformSpu: "SPU-2", visibility: "shared", isMine: true }],
+    "an import without an explicit visibility must default to team-wide sharing");
+  const privateSaved = await request(baseUrl, "/api/commerce/my-spus", {
+    role: "designer", method: "POST", body: { platformSpus: ["SPU-3"], visibility: "private" }
+  });
+  assert.deepEqual(privateSaved.body.data.spus, [{ platformSpu: "SPU-3", visibility: "private", isMine: true }],
+    "an explicit private import must stay private");
+  const rejectedVisibility = await request(baseUrl, "/api/commerce/my-spus", {
+    role: "designer", method: "POST", body: { platformSpus: ["SPU-4"], visibility: "team" }
+  });
+  assert.equal(rejectedVisibility.status, 400);
+  assert.equal(rejectedVisibility.body.error.code, "VALIDATION_ERROR");
   await request(baseUrl, "/api/commerce/my-spus/SPU-2", { role: "designer", method: "DELETE" });
-  assert.deepEqual(calls.slice(-2), [
-    { type: "save-spus", userId: "designer-http", spus: ["SPU-2"] },
-    { type: "delete-spu", userId: "designer-http", platformSpu: "SPU-2" }
+  assert.deepEqual(calls.filter((call) => call.type === "save-spus"), [
+    { type: "save-spus", userId: "designer-http", spus: ["SPU-2"], options: { visibility: "shared" } },
+    { type: "save-spus", userId: "designer-http", spus: ["SPU-3"], options: { visibility: "private" } }
   ]);
+  assert.deepEqual(calls.at(-1), { type: "delete-spu", userId: "designer-http", platformSpu: "SPU-2" },
+    "deleting must only remove the caller's own subscription row");
   const body = {
     sourcePageUrl: "https://erp.lingxing.com/erp/temu/product-analysis",
     capturedAt: "2026-08-20T10:00:00.000Z",
@@ -361,7 +379,7 @@ async function main() {
       }
     });
 
-    console.log(JSON.stringify({ ok: true, cases: 49 }, null, 2));
+    console.log(JSON.stringify({ ok: true, cases: 54 }, null, 2));
   } finally {
     await new Promise((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
   }

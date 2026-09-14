@@ -53,6 +53,27 @@
     return rows.filter((row) => platformSpus.has(String(row.platformSpu || "").trim()));
   }
 
+  function indexSpuSubscriptions(entries = []) {
+    return new Map(entries
+      .filter((item) => item && item.platformSpu)
+      .map((item) => [String(item.platformSpu), {
+        platformSpu: String(item.platformSpu),
+        visibility: item.visibility === "private" ? "private" : "shared",
+        isMine: item.isMine !== false
+      }]));
+  }
+
+  function resolveSpuVisibility(sharedChecked) {
+    return sharedChecked === false ? "private" : "shared";
+  }
+
+  function subscriptionLabel(subscription) {
+    if (!subscription) return null;
+    if (!subscription.isMine) return { text: "他人共享", title: "该 SPU 由其他用户导入并共享，你无法删除" };
+    if (subscription.visibility === "shared") return { text: "共享中", title: "该 SPU 已共享给所有用户，删除会同时影响其他用户" };
+    return null;
+  }
+
   function trafficRefreshRequestOptions(input) {
     if (!input) return { method: "POST", body: {} };
     const { spusText = "", from = null, to = null } = input;
@@ -343,6 +364,7 @@
       store: root.querySelector("#commerceStoreFilter"),
       listing: root.querySelector("#commerceListingFilter"),
       spuInput: root.querySelector("#commerceSpuInput"),
+      spuShare: root.querySelector("#commerceSpuShare"),
       productTableBody: root.querySelector("#commerceProductTableBody"),
       productTableSummary: root.querySelector("#commerceProductTableSummary"),
       from: root.querySelector("#commerceFromFilter"),
@@ -369,6 +391,7 @@
     let selectedProduct = null;
     let latestDashboard = null;
     let savedSpus = [];
+    let spuSubscriptions = new Map();
     let trendDays = 30;
     let trendMetricKey = "impressions";
     const pollingRefreshRequests = new Set();
@@ -496,6 +519,16 @@
       });
     }
 
+    function setSpuSubscriptions(entries = []) {
+      spuSubscriptions = indexSpuSubscriptions(entries);
+      savedSpus = [...spuSubscriptions.keys()];
+    }
+
+    async function refreshSpuSubscriptions() {
+      const response = await request("/api/commerce/my-spus");
+      setSpuSubscriptions(response.spus || []);
+    }
+
     function renderProductTable(sourceRows) {
       const rows = buildProductPerformanceRows(filterProductPerformanceRows(sourceRows, { savedSpus }));
       elements.productTableBody.replaceChildren();
@@ -517,19 +550,34 @@
           item.append(cell);
         }
         const actionCell = document.createElement("td");
-        const remove = document.createElement("button");
-        remove.type = "button";
-        remove.className = "commerce-product-remove";
-        remove.textContent = "删除";
-        remove.addEventListener("click", async (event) => {
-          event.stopPropagation();
-          try {
-            await request(`/api/commerce/my-spus/${encodeURIComponent(row.platformSpu)}`, { method: "DELETE" });
-            savedSpus = savedSpus.filter((spu) => spu !== row.platformSpu);
-            renderProductTable(sourceRows);
-          } catch (error) { elements.status.textContent = error?.message || "删除 SPU 失败"; }
-        });
-        actionCell.append(remove);
+        const subscription = spuSubscriptions.get(String(row.platformSpu));
+        const label = subscriptionLabel(subscription);
+        if (label) {
+          const tag = document.createElement("span");
+          tag.className = "commerce-product-shared";
+          tag.textContent = label.text;
+          tag.title = label.title;
+          actionCell.append(tag);
+        }
+        if (!subscription || subscription.isMine) {
+          const remove = document.createElement("button");
+          remove.type = "button";
+          remove.className = "commerce-product-remove";
+          remove.textContent = "删除";
+          remove.addEventListener("click", async (event) => {
+            event.stopPropagation();
+            remove.disabled = true;
+            try {
+              await request(`/api/commerce/my-spus/${encodeURIComponent(row.platformSpu)}`, { method: "DELETE" });
+              await refreshSpuSubscriptions();
+              renderProductTable(sourceRows);
+            } catch (error) {
+              elements.status.textContent = error?.message || "删除 SPU 失败";
+              remove.disabled = false;
+            }
+          });
+          actionCell.append(remove);
+        }
         item.append(actionCell);
         item.addEventListener("click", () => {
           for (const sibling of elements.productTableBody.children) sibling.classList.remove("is-selected");
@@ -590,8 +638,9 @@
       status = statusData;
       stores = storeData.stores || [];
       listings = listingData.listings || [];
-      savedSpus = (savedSpuData.spus || []).map((item) => item.platformSpu);
+      setSpuSubscriptions(savedSpuData.spus || []);
       elements.spuInput.value = "";
+      if (elements.spuShare) elements.spuShare.checked = true;
       elements.fixture.hidden = status.isTestData !== true;
       renderSelectors();
       await loadProductPerformance();
@@ -628,8 +677,9 @@
       elements.sync.disabled = true;
       try {
         const spus = normalizeSpuInput(elements.spuInput.value);
-        await request("/api/commerce/my-spus", apiRequestOptions("POST", { platformSpus: spus }));
-        savedSpus = [...new Set([...savedSpus, ...spus])];
+        const visibility = resolveSpuVisibility(elements.spuShare ? elements.spuShare.checked : true);
+        const saved = await request("/api/commerce/my-spus", apiRequestOptions("POST", { platformSpus: spus, visibility }));
+        setSpuSubscriptions(saved.spus || []);
         const response = await request("/api/commerce/traffic-refresh-requests", {
           ...trafficRefreshRequestOptions({
             spusText: elements.spuInput.value,
@@ -690,16 +740,19 @@
     createLatestRequestGate,
     filterProductPerformanceRows,
     formatMetric,
+    indexSpuSubscriptions,
     mount,
     normalizeSpuInput,
     priceLabel,
     productPerformanceCellValues,
     productPerformancePath,
     renderTrafficTrend,
+    resolveSpuVisibility,
     selectLatestProductPrices,
     shouldPollTrafficRefresh,
     shortProductTitle,
     statusCopy,
+    subscriptionLabel,
     trafficRefreshRequestOptions,
     trafficRefreshStatusPath
   };

@@ -5,6 +5,7 @@ const { createHttpError } = require("../utils/errors");
 const { sendSuccess } = require("../utils/response");
 
 const SENSITIVE_KEY = /secret|token|authorization|cookie|requestedBy|claimedBy|collectorId/i;
+const SPU_VISIBILITIES = new Set(["private", "shared"]);
 
 function publicData(value) {
   if (Array.isArray(value)) return value.map(publicData);
@@ -114,7 +115,12 @@ function createCommerceRouter({
       const spus = [...new Set((Array.isArray(req.body?.platformSpus) ? req.body.platformSpus : [])
         .map((spu) => String(spu || "").trim()).filter(Boolean))];
       if (!spus.length || spus.length > 20) throw createHttpError(400, "VALIDATION_ERROR", "platformSpus must contain between 1 and 20 items");
-      sendSuccess(res, publicData({ spus: await repository.saveUserSpus(req.currentUser.id, spus) }), 201);
+      const requested = req.body?.visibility;
+      const visibility = requested === undefined || requested === null || requested === ""
+        ? "shared"
+        : String(requested);
+      if (!SPU_VISIBILITIES.has(visibility)) throw createHttpError(400, "VALIDATION_ERROR", "visibility must be either private or shared");
+      sendSuccess(res, publicData({ spus: await repository.saveUserSpus(req.currentUser.id, spus, { visibility }) }), 201);
     } catch (error) { next(safeCommerceError(error)); }
   });
 

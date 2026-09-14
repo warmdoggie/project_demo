@@ -177,11 +177,24 @@ const COMMERCE_SCHEMA_SQL = `
   CREATE TABLE IF NOT EXISTS commerce_user_spus (
     user_id TEXT NOT NULL,
     platform_spu TEXT NOT NULL,
+    visibility TEXT NOT NULL DEFAULT 'shared',
     created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
     PRIMARY KEY (user_id, platform_spu)
   );
   CREATE INDEX IF NOT EXISTS idx_commerce_user_spus_user
     ON commerce_user_spus(user_id, created_at DESC);
+  ALTER TABLE commerce_user_spus
+    ADD COLUMN IF NOT EXISTS visibility TEXT NOT NULL DEFAULT 'shared';
+  DO $$
+  BEGIN
+    IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'commerce_user_spus_visibility_check') THEN
+      ALTER TABLE commerce_user_spus
+        ADD CONSTRAINT commerce_user_spus_visibility_check
+        CHECK (visibility IN ('private', 'shared'));
+    END IF;
+  END $$;
+  CREATE INDEX IF NOT EXISTS idx_commerce_user_spus_visibility
+    ON commerce_user_spus(platform_spu) WHERE visibility = 'shared';
 
   CREATE TABLE IF NOT EXISTS commerce_sync_run_errors (
     id TEXT PRIMARY KEY,

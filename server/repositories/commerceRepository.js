@@ -615,21 +615,29 @@ function createCommerceRepository({ pool, now = () => new Date(), idGenerator = 
   }
 
   async function listUserSpus(userId) {
+    const owner = String(userId || "");
     const result = await pool.query(
-      "SELECT platform_spu FROM commerce_user_spus WHERE user_id=$1 ORDER BY created_at DESC, platform_spu",
-      [String(userId || "")]
+      `SELECT DISTINCT ON (platform_spu) platform_spu, user_id, visibility
+         FROM commerce_user_spus
+        WHERE user_id=$1 OR visibility='shared'
+        ORDER BY platform_spu, (user_id=$1) DESC, created_at`,
+      [owner]
     );
-    return result.rows.map((row) => ({ platformSpu: row.platform_spu }));
+    return result.rows.map((row) => ({
+      platformSpu: row.platform_spu,
+      visibility: row.visibility === "private" ? "private" : "shared",
+      isMine: row.user_id === owner
+    }));
   }
 
-  async function saveUserSpus(userId, spus = []) {
+  async function saveUserSpus(userId, spus = [], { visibility = "shared" } = {}) {
     const normalized = [...new Set(spus.map((spu) => String(spu || "").trim()).filter(Boolean))];
     if (!normalized.length) return [];
     await pool.query(
-      `INSERT INTO commerce_user_spus (user_id, platform_spu)
-       SELECT $1, UNNEST($2::text[])
-       ON CONFLICT (user_id, platform_spu) DO NOTHING`,
-      [String(userId || ""), normalized]
+      `INSERT INTO commerce_user_spus (user_id, platform_spu, visibility)
+       SELECT $1, UNNEST($2::text[]), $3
+       ON CONFLICT (user_id, platform_spu) DO UPDATE SET visibility=EXCLUDED.visibility`,
+      [String(userId || ""), normalized, visibility === "private" ? "private" : "shared"]
     );
     return listUserSpus(userId);
   }
