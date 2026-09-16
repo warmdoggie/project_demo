@@ -465,12 +465,16 @@ async function getTaskDetail(id, actorInput) {
     plan: { ...promptPlan, executionLeaseMs: promptExecutionLeaseMs, identityPlanningLeaseMs },
     items: promptItems
   } : null;
+  const revisionRequests = db.revisionRequests
+    .filter((request) => request.taskId === id)
+    .sort((left, right) => String(left.createdAt || "").localeCompare(String(right.createdAt || "")));
 
   return {
     task: owner === undefined ? task : { ...task, owner },
     assets: db.assets.filter((asset) => asset.taskId === id),
     jobs,
     versions,
+    revisionRequests,
     promptSuite: buildPromptSuiteTaskView({ jobs, items: promptItems, versions }),
     promptOptimization,
     promptExecutionLeaseMs,

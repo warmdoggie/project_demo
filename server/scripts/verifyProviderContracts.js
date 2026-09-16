@@ -1413,6 +1413,23 @@ async function main() {
     expect(apimartRequest.body.size === "1536x1024", "APIMart should use the configured size parameter");
     expect(apimartRequest.body.aspect_ratio === undefined, "APIMart should not send an unconfigured aspect_ratio parameter");
 
+    for (const [model, resolution] of [
+      ["gpt-image-2", "1K"],
+      ["gpt-image-2", "2K"],
+      ["gpt-image-2", "4K"],
+      ["gpt-image-2.5-flare", "1K"],
+      ["gpt-image-2.5-flare", "2K"],
+      ["gpt-image-2.5-flare", "4K"]
+    ]) {
+      await apimartProvider.generate({
+        prompt: { userPrompt: `GPT resolution ${resolution}` },
+        modelConfig: { model, size: "16:9", resolution },
+        requestedCount: 1
+      });
+      expect(apimartRequest.body.model === model && apimartRequest.body.resolution === resolution.toLowerCase(),
+        `${model} must send the selected ${resolution} tier to APIMart`);
+    }
+
     process.env.APIMART_IMAGE_MODEL = "wan2.7-image";
     process.env.APIMART_EXACT_EDIT_ENABLED = "true";
     global.fetch = async (url, options) => {

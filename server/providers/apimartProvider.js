@@ -3,6 +3,7 @@ const {
   normalizeAspectRatio,
   validatedRequestedCount
 } = require("./openaiCompatibleProvider");
+const { normalizeImageSize } = require("./gptImageRequestCompiler");
 const {
   buildApimartGuidedEditFields,
   buildApimartPrecisionFields,
@@ -21,6 +22,10 @@ const NANO_BANANA_PRO_MODELS = new Set([
   "nano-banana-pro-ext",
   "nano-banana-pro"
 ]);
+const GPT_IMAGE_MODELS = new Set([
+  "gpt-image-2",
+  "gpt-image-2.5-flare"
+]);
 
 function normalizedResolution(value) {
   const normalized = String(value || "").trim().toUpperCase();
@@ -36,6 +41,17 @@ function buildNanoBananaProFields(input) {
     size: normalizeAspectRatio(input.modelConfig?.size),
     resolution: normalizedResolution(input.modelConfig?.resolution)
   };
+}
+
+function isGptImageModel(model) {
+  return GPT_IMAGE_MODELS.has(String(model || "").trim().toLowerCase());
+}
+
+function buildGptImageFields(input, imageSizeParameter) {
+  const size = imageSizeParameter === "aspect_ratio"
+    ? { aspect_ratio: normalizeAspectRatio(input.modelConfig?.size) }
+    : { size: normalizeImageSize(input.modelConfig?.size) };
+  return { ...size, resolution: normalizedResolution(input.modelConfig?.resolution).toLowerCase() };
 }
 
 async function generate(input, dependencies = {}) {
@@ -57,7 +73,11 @@ async function generate(input, dependencies = {}) {
   const guidedEdit = effectiveOperationMode === "guided_edit";
   const specialEdit = precisionEdit || guidedEdit;
   const effectiveModel = String(input.modelConfig?.model || process.env.APIMART_IMAGE_MODEL || "").trim();
-  const ordinaryFields = isNanoBananaProModel(effectiveModel) ? buildNanoBananaProFields : undefined;
+  const ordinaryFields = isNanoBananaProModel(effectiveModel)
+    ? buildNanoBananaProFields
+    : isGptImageModel(effectiveModel)
+      ? (generationInput) => buildGptImageFields(generationInput, process.env.APIMART_IMAGE_SIZE_PARAMETER || "aspect_ratio")
+      : undefined;
   const startedAt = Date.now();
   let upstreamTaskId = String(input.upstreamTaskId || "").trim();
   const normalizedInput = specialEdit ? {

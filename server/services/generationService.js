@@ -539,10 +539,24 @@ function normalizeInput(task, input = {}) {
   };
 }
 
-function nextVersionNumber(versions, taskId, imageType, parentVersionId) {
+function nextVersionNumber(versions, jobs, taskId, imageType, parentVersionId) {
   if (parentVersionId) {
     const original = versions.find((version) => version.id === parentVersionId);
-    return Number(original?.versionNumber || 1) + 1;
+    if (original) {
+      return Math.max(
+        0,
+        ...versions
+          .filter((version) => version.taskId === taskId
+            && version.imageType === imageType
+            && version.slotId === original.slotId)
+          .map((version) => Number(version.versionNumber) || 0),
+        ...jobs
+          .filter((job) => job.taskId === taskId
+            && job.imageType === imageType
+            && job.canvasSlotId === original.slotId)
+          .map((job) => Number(job.versionNumber) || 0)
+      ) + 1;
+    }
   }
   return Math.max(0, ...versions
     .filter((version) => version.taskId === taskId && version.imageType === imageType)
@@ -688,7 +702,9 @@ async function createGenerationJob(taskId, input, actorInput) {
     lockedElements: normalized.lockedElements,
     allowedChanges: normalized.allowedChanges,
     revisionBudgetMs: normalized.revisionBudgetMs,
-    versionNumber: nextVersionNumber(db.generatedVersions, taskId, normalized.imageType, normalized.parentVersionId),
+    versionNumber: nextVersionNumber(
+      db.generatedVersions, db.generationJobs, taskId, normalized.imageType, normalized.parentVersionId
+    ),
     createdBy: normalized.createdBy,
     createdAt: now
   }, createSlots(id, normalized.requestedCount));
@@ -824,7 +840,9 @@ async function createFidelityRepairJob(versionId, actorInput) {
       lockedElements: [...context.repairPermissions.lockedElements],
       allowedChanges: [...context.repairPermissions.allowedChanges],
       revisionBudgetMs: original.revisionBudgetMs,
-      versionNumber: nextVersionNumber(db.generatedVersions, original.taskId, original.imageType, versionId),
+      versionNumber: nextVersionNumber(
+        db.generatedVersions, db.generationJobs, original.taskId, original.imageType, versionId
+      ),
       createdBy: actor.id,
       repairOfVersionId: versionId,
       fidelityRepairReportId: context.report.id,

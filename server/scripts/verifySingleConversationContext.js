@@ -147,6 +147,83 @@ async function verifyConversationEntryUsesAnIndependentCreateThenReviseFlow() {
   assert.equal(controller.getState().latestVersion.id, "version_2");
 }
 
+async function verifyAnyGeneratedVersionCanBecomeTheRevisionBaseline() {
+  let revisionBody = null;
+  const controller = createController({
+    request: async (url, options = {}) => {
+      if (url === "/api/revision-batches") {
+        revisionBody = options.body;
+        return { jobs: [{ id: "job_branch" }] };
+      }
+      throw new Error(`Unexpected request: ${url}`);
+    },
+    pollJob: async () => ({
+      versions: [{ id: "version_3", assetId: "asset_3", versionNumber: 3 }],
+      assets: [{ id: "asset_3", url: "/version-3.png" }]
+    }),
+    initialState: {
+      task: { id: "task_branch" },
+      turns: [
+        { prompt: "first", version: { id: "version_1", assetId: "asset_1", versionNumber: 1 }, asset: { id: "asset_1", url: "/version-1.png" } },
+        { prompt: "second", version: { id: "version_2", assetId: "asset_2", versionNumber: 2 }, asset: { id: "asset_2", url: "/version-2.png" } }
+      ],
+      latestVersion: { id: "version_2", assetId: "asset_2", versionNumber: 2 },
+      latestAsset: { id: "asset_2", url: "/version-2.png" },
+      phase: "ready"
+    }
+  });
+
+  controller.selectVersion("version_1");
+  assert.equal(controller.getState().latestVersion.id, "version_1",
+    "Selecting an earlier result must make it the visible revision baseline");
+  await controller.submit({ prompt: "Branch from V1", modelConfig: { model: "gpt-image-2" } });
+  assert.deepEqual(revisionBody.versionIds, ["version_1"],
+    "The next revision must branch from the result explicitly selected by the user");
+  assert.equal(controller.getState().turns.at(-1).parentVersionId, "version_1",
+    "The completed branch must retain its source version for history rendering");
+}
+
+async function verifyLocalizedRevisionCarriesTheSelectedRegion() {
+  let revisionBody = null;
+  const controller = createController({
+    request: async (url, options = {}) => {
+      if (url === "/api/revision-batches") {
+        revisionBody = options.body;
+        return { jobs: [{ id: "job_local_edit" }] };
+      }
+      throw new Error(`Unexpected request: ${url}`);
+    },
+    pollJob: async () => ({
+      versions: [{ id: "version_2", assetId: "asset_2", versionNumber: 2 }],
+      assets: [{ id: "asset_2", url: "/version-2.png" }]
+    }),
+    initialState: {
+      task: { id: "task_local_edit" },
+      turns: [{
+        prompt: "first",
+        version: { id: "version_1", assetId: "asset_1", versionNumber: 1 },
+        asset: { id: "asset_1", url: "/version-1.png" }
+      }],
+      latestVersion: { id: "version_1", assetId: "asset_1", versionNumber: 1 },
+      latestAsset: { id: "asset_1", url: "/version-1.png" },
+      phase: "ready"
+    }
+  });
+  const editRegion = { x: 0.12, y: 0.2, width: 0.31, height: 0.26 };
+
+  controller.setEditRegion(editRegion);
+  await controller.submit({ prompt: "Remove the label in this area", modelConfig: { model: "gpt-image-2" } });
+
+  assert.deepEqual(revisionBody.editRegion, editRegion,
+    "A localized conversation revision must send its normalized selection to the backend");
+  assert.deepEqual(revisionBody.targetScopes, ["localized_region"],
+    "A localized revision must identify its semantic target scope");
+  assert.equal(controller.getState().editRegion, null,
+    "A successful localized revision must clear the pending selection");
+  assert.deepEqual(controller.getState().turns.at(-1).editRegion, editRegion,
+    "The completed turn must retain the annotation region for history rendering");
+}
+
 function verifyBackgroundCompletionStaysWithItsOriginWorkspace() {
   assert.equal(typeof createWorkspaceStore, "function",
     "Conversational single-image creation needs a task-keyed workspace store");
@@ -206,9 +283,17 @@ async function verifyGeneratedConversationImageOpensPreview() {
       this.value = "";
       this.files = [];
       this.scrollHeight = 100;
+      this.focused = false;
+      this.hidden = false;
+      this.style = {};
+      this.naturalWidth = 600;
+      this.naturalHeight = 400;
+      this.complete = false;
     }
     addEventListener(name, handler) { this.listeners[name] = handler; }
     append(...children) { this.children.push(...children); }
+    focus() { this.focused = true; }
+    getBoundingClientRect() { return { left: 0, top: 0, width: 600, height: 400 }; }
     setAttribute(name, value) { this[name] = value; }
     set innerHTML(_value) { this.children = []; }
     async dispatch(name, event = {}) { return this.listeners[name]?.(event); }
@@ -218,7 +303,11 @@ async function verifyGeneratedConversationImageOpensPreview() {
     "singleConversationForm", "singleConversationPrompt", "singleConversationFiles",
     "singleConversationModel", "singleConversationRatio", "singleConversationResolution",
     "singleConversationContextList", "singleConversationThread", "singleConversationStatus",
-    "singleConversationSubmit", "singleConversationContextCount"
+    "singleConversationSubmit", "singleConversationContextCount", "singleConversationEditContext",
+    "singleConversationClearEditRegion", "singleConversationImageEditor", "singleConversationEditorStage",
+    "singleConversationEditorImage", "singleConversationEditorSelection", "singleConversationEditorComment",
+    "singleConversationEditorClose", "singleConversationEditorClear", "singleConversationEditorCancel",
+    "singleConversationEditorApply"
   ];
   const elements = Object.fromEntries(ids.map((id) => [id, new FakeElement()]));
   elements.singleConversationPrompt.value = "Create the first image";
@@ -228,7 +317,10 @@ async function verifyGeneratedConversationImageOpensPreview() {
   let submittedGenerationConfig = null;
   let submittedRevisionConfig = null;
   let revisionReferenceAssetIds = null;
+  let revisionVersionIds = null;
   const polledJobIds = [];
+  let holdNextPoll = false;
+  let releasePendingPoll = null;
 
   global.document = {
     createElement(tagName) {
@@ -254,6 +346,7 @@ async function verifyGeneratedConversationImageOpensPreview() {
         }
         if (url === "/api/revision-batches") {
           revisionReferenceAssetIds = options.body?.referenceAssetIds || null;
+          revisionVersionIds = options.body?.versionIds || null;
           submittedRevisionConfig = options.body?.modelConfig || null;
           return { jobs: [{ id: "job_revision" }] };
         }
@@ -276,6 +369,10 @@ async function verifyGeneratedConversationImageOpensPreview() {
       },
       pollJob: async ({ jobId } = {}) => {
         polledJobIds.push(jobId);
+        if (holdNextPoll) {
+          holdNextPoll = false;
+          await new Promise((resolve) => { releasePendingPoll = resolve; });
+        }
         return {
         job: { id: jobId || "job_preview", status: "succeeded" },
         versions: [{ id: "version_preview", assetId: "asset_preview", versionNumber: 1 }],
@@ -352,6 +449,105 @@ async function verifyGeneratedConversationImageOpensPreview() {
     assert.ok(resultImage, "Conversation result should render its generated image");
     await resultImage.dispatch("click");
     assert.deepEqual(previewCalls, [{ url: "/generated-preview.png", caption: "V1 已生成" }]);
+    const editTaskDetail = {
+      task: { id: "task_edit", workflowType: "single_conversation", brief: { promptText: "First version" } },
+      assets: [
+        { id: "asset_edit_1", type: "generated_output", url: "/edit-1.png" },
+        { id: "asset_edit_2", type: "generated_output", url: "/edit-2.png" }
+      ],
+      versions: [
+        { id: "version_edit_1", assetId: "asset_edit_1", versionNumber: 1 },
+        { id: "version_edit_2", assetId: "asset_edit_2", versionNumber: 2 }
+      ],
+      revisionRequests: [{
+        id: "revision_edit_2",
+        versionId: "version_edit_1",
+        resultVersionId: "version_edit_2",
+        instruction: "Make the background warmer",
+        status: "done"
+      }],
+      jobs: []
+    };
+    controller.openServerTask(editTaskDetail, {
+      workspaceRef: { source: "server-task", id: "task_edit", workflowType: "single_conversation" }
+    });
+    assert.deepEqual(controller.getState().turns.map((turn) => turn.prompt), [
+      "First version",
+      "Make the background warmer"
+    ], "Reopening a conversation must restore every persisted revision message instead of placeholders");
+    const localEditButtons = createdElements.filter((element) => element.tagName === "BUTTON" && element.textContent === "圈选局部");
+    assert.equal(localEditButtons.length >= 2, true,
+      "Every generated result should expose a localized edit action");
+    await localEditButtons.at(-2).dispatch("click");
+    assert.equal(elements.singleConversationImageEditor.hidden, false,
+      "Choosing localized edit should open the image annotation editor");
+    assert.equal(controller.getState().latestVersion.id, "version_edit_2",
+      "Opening a historical image editor must not change the revision baseline before the annotation is applied");
+    await elements.singleConversationEditorCancel.dispatch("click");
+    assert.equal(controller.getState().latestVersion.id, "version_edit_2",
+      "Cancelling a historical local edit must retain the previous revision baseline");
+    await localEditButtons.at(-2).dispatch("click");
+    await elements.singleConversationEditorStage.dispatch("pointerdown", { clientX: 60, clientY: 80, pointerId: 1 });
+    assert.equal(elements.singleConversationEditorSelection.hidden, true,
+      "The editor must not create a selection before the image's natural dimensions are loaded");
+    await elements.singleConversationEditorImage.dispatch("load");
+    await elements.singleConversationEditorStage.dispatch("pointerdown", { clientX: 60, clientY: 80, pointerId: 1 });
+    await elements.singleConversationEditorStage.dispatch("pointerup", { clientX: 240, clientY: 200, pointerId: 1 });
+    elements.singleConversationEditorComment.value = "Remove the label in this area";
+    await elements.singleConversationEditorApply.dispatch("click");
+    assert.deepEqual(controller.getState().editRegion, { x: 0.1, y: 0.2, width: 0.3, height: 0.3 },
+      "The image editor should retain a normalized local selection on the chosen historical version");
+    assert.equal(elements.singleConversationPrompt.value, "Remove the label in this area",
+      "Applying an image annotation should place its comment in the conversation composer");
+    assert.equal(elements.singleConversationEditContext.hidden, false,
+      "The composer should make a pending localized edit visible before submission");
+    await elements.singleConversationClearEditRegion.dispatch("click");
+    assert.equal(controller.getState().editRegion, null,
+      "The pending localized edit should be removable before submission");
+    const editButtons = createdElements.filter((element) => element.tagName === "BUTTON" && element.textContent === "编辑此图");
+    assert.equal(editButtons.length >= 2, true,
+      "Every generated result should expose a direct edit action");
+    await editButtons.at(-2).dispatch("click");
+    assert.equal(controller.getState().latestVersion.id, "version_edit_1",
+      "Editing an older result should select that image as the next revision baseline");
+    assert.equal(elements.singleConversationPrompt.focused, true,
+      "The edit action should move the user directly to the revision composer");
+    assert.match(elements.singleConversationStatus.textContent, /V1/,
+      "The composer should make the selected revision baseline visible");
+    const refreshedLocalEditButtons = createdElements.filter((element) => element.tagName === "BUTTON" && element.textContent === "圈选局部");
+    await refreshedLocalEditButtons.at(-2).dispatch("click");
+    await elements.singleConversationEditorImage.dispatch("load");
+    await elements.singleConversationEditorStage.dispatch("pointerdown", { clientX: 60, clientY: 80, pointerId: 2 });
+    await elements.singleConversationEditorStage.dispatch("pointerup", { clientX: 240, clientY: 200, pointerId: 2 });
+    elements.singleConversationEditorComment.value = "Keep this local annotation through task switching";
+    await elements.singleConversationEditorApply.dispatch("click");
+    controller.openServerTask({
+      task: { id: "task_other", workflowType: "single_conversation", brief: { promptText: "Other task" } },
+      assets: [{ id: "asset_other", type: "generated_output", url: "/other.png" }],
+      versions: [{ id: "version_other", assetId: "asset_other", versionNumber: 1 }],
+      jobs: []
+    }, {
+      workspaceRef: { source: "server-task", id: "task_other", workflowType: "single_conversation" }
+    });
+    controller.openServerTask(editTaskDetail, {
+      workspaceRef: { source: "server-task", id: "task_edit", workflowType: "single_conversation" }
+    });
+    assert.equal(controller.getState().latestVersion.id, "version_edit_1",
+      "Switching tasks must preserve an explicitly selected historical revision baseline");
+    assert.deepEqual(controller.getState().editRegion, { x: 0.1, y: 0.2, width: 0.3, height: 0.3 },
+      "Switching tasks must preserve a pending local annotation on the selected historical version");
+
+    elements.singleConversationPrompt.value = "Keep testing the selected version";
+    holdNextPoll = true;
+    const pendingRevision = elements.singleConversationForm.dispatch("submit", { preventDefault() {} });
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.deepEqual(revisionVersionIds, ["version_edit_1"],
+      "Selecting V1, switching tasks, reopening task A, and submitting must still branch from V1");
+    const currentEditButtons = createdElements.filter((element) => element.tagName === "BUTTON" && element.textContent === "编辑此图");
+    assert.equal(currentEditButtons.at(-1).disabled, true,
+      "Historical edit actions must be disabled while a revision is generating");
+    releasePendingPoll();
+    await pendingRevision;
     controller.openServerTask({
       task: { id: "task_resume", workflowType: "single_conversation", brief: { promptText: "Resume me" } },
       assets: [
@@ -448,8 +644,10 @@ async function verifyGeneratedConversationImageOpensPreview() {
   verifyBackgroundCompletionStaysWithItsOriginWorkspace();
   await verifyBackendAcceptsConversationWorkflowIdentity();
   await verifyConversationEntryUsesAnIndependentCreateThenReviseFlow();
+  await verifyAnyGeneratedVersionCanBecomeTheRevisionBaseline();
+  await verifyLocalizedRevisionCarriesTheSelectedRegion();
   await verifyGeneratedConversationImageOpensPreview();
-  console.log(JSON.stringify({ ok: true, cases: 6 }, null, 2));
+  console.log(JSON.stringify({ ok: true, cases: 8 }, null, 2));
 })().catch((error) => {
   console.error(error);
   process.exit(1);

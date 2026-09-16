@@ -787,6 +787,10 @@
 
             <form id="singleConversationForm" class="single-conversation-composer">
               <div id="singleConversationContextList" class="single-conversation-context-list" aria-label="本次对话固定参考"></div>
+              <div id="singleConversationEditContext" class="single-conversation-edit-context" hidden>
+                <span>已添加局部选区，将尽量只修改圈选区域</span>
+                <button type="button" id="singleConversationClearEditRegion">清除选区</button>
+              </div>
               <textarea id="singleConversationPrompt" required placeholder="描述想生成的图片，并说明 P1、P2…各自是什么、如何使用；有结果后可继续提出修改……"></textarea>
               <div class="single-conversation-composer-actions">
                 <div class="single-conversation-attachment-tools">
@@ -1574,6 +1578,26 @@
     </div>
   </div>
 
+  <div class="single-conversation-editor" id="singleConversationImageEditor" hidden>
+    <div class="single-conversation-editor-dialog" role="dialog" aria-modal="true" aria-labelledby="singleConversationEditorTitle">
+      <header>
+        <div><p>LOCAL EDIT</p><h2 id="singleConversationEditorTitle">圈选并批注</h2></div>
+        <button type="button" id="singleConversationEditorClose" aria-label="关闭局部编辑">×</button>
+      </header>
+      <p class="single-conversation-editor-note">在图片上拖动框选要修改的位置，再写下修改要求。当前选区是语义约束，模型可能轻微影响邻近像素。</p>
+      <div class="single-conversation-editor-stage" id="singleConversationEditorStage">
+        <img id="singleConversationEditorImage" alt="待局部编辑的图片">
+        <div id="singleConversationEditorSelection" class="single-conversation-editor-selection" hidden></div>
+      </div>
+      <label class="single-conversation-editor-comment"><span>图上批注</span><textarea id="singleConversationEditorComment" placeholder="例如：只把圈选区域里的瓶盖改成哑光银色"></textarea></label>
+      <div class="single-conversation-editor-actions">
+        <button type="button" class="secondary-button" id="singleConversationEditorClear">重新圈选</button>
+        <button type="button" class="secondary-button" id="singleConversationEditorCancel">取消</button>
+        <button type="button" class="primary-button" id="singleConversationEditorApply">应用到输入框</button>
+      </div>
+    </div>
+  </div>
+
   <div class="reference-library-modal" id="referenceLibraryModal" hidden>
     <div class="reference-library-dialog" role="dialog" aria-modal="true" aria-labelledby="referenceLibraryTitle">
       <div class="reference-library-head">
@@ -1634,6 +1658,7 @@
   <script src="generationLifecycle.js"></script>
   <script src="singleOutputState.js"></script>
   <script src="singleConversationContext.js"></script>
+  <script src="precisionRegionSelection.js"></script>
   <script src="singleConversationWorkspace.js"></script>
   <script src="suiteStudio.js"></script>
   <script src="workspaceDraftModel.js"></script>

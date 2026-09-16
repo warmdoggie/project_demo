@@ -2,11 +2,14 @@
   const api = factory(
     typeof module === "object" && module.exports
       ? require("./singleConversationContext.js")
-      : root.FrameSingleConversationContext
+      : root.FrameSingleConversationContext,
+    typeof module === "object" && module.exports
+      ? require("./precisionRegionSelection.js")
+      : root.PrecisionRegionSelection
   );
   if (typeof module === "object" && module.exports) module.exports = api;
   if (root) root.FrameSingleConversationWorkspace = api;
-}(typeof window !== "undefined" ? window : globalThis, (ConversationContext) => {
+}(typeof window !== "undefined" ? window : globalThis, (ConversationContext, RegionSelection) => {
   function workspaceKey(workspaceRef) {
     const source = String(workspaceRef?.source || "").trim();
     const id = String(workspaceRef?.id || "").trim();
@@ -20,7 +23,10 @@
       ...snapshot,
       fixedFiles: Array.isArray(snapshot.fixedFiles) ? snapshot.fixedFiles.map((entry) => ({ ...entry })) : snapshot.fixedFiles,
       fixedAssets: Array.isArray(snapshot.fixedAssets) ? snapshot.fixedAssets.map((asset) => ({ ...asset })) : snapshot.fixedAssets,
-      turns: Array.isArray(snapshot.turns) ? snapshot.turns.map((turn) => ({ ...turn })) : snapshot.turns
+      turns: Array.isArray(snapshot.turns) ? snapshot.turns.map((turn) => ({
+        ...turn,
+        editRegion: turn.editRegion ? { ...turn.editRegion } : null
+      })) : snapshot.turns
     };
   }
 
@@ -113,6 +119,8 @@
       turns: [],
       latestVersion: null,
       latestAsset: null,
+      selectedVersionId: null,
+      editRegion: null,
       phase: "idle",
       error: ""
     };
@@ -128,9 +136,13 @@
 
     const snapshot = () => ({
       ...state,
+      editRegion: state.editRegion ? { ...state.editRegion } : null,
       fixedFiles: state.fixedFiles.map((entry) => ({ ...entry })),
       fixedAssets: state.fixedAssets.map((asset) => ({ ...asset })),
-      turns: state.turns.map((turn) => ({ ...turn }))
+      turns: state.turns.map((turn) => ({
+        ...turn,
+        editRegion: turn.editRegion ? { ...turn.editRegion } : null
+      }))
     });
 
     function addFiles(files) {
@@ -146,6 +158,39 @@
     function removeFile(id) {
       state.fixedFiles = state.fixedFiles.filter((entry) => entry.id !== id);
       state.fixedAssets = state.fixedAssets.filter((asset) => asset.contextFileId !== id);
+      return snapshot();
+    }
+
+    function selectVersion(versionId) {
+      if (state.phase === "generating") throw new Error("生成进行中，暂不能切换编辑版本");
+      const selectedTurn = state.turns.find((turn) => turn.version?.id === versionId);
+      if (!selectedTurn) throw new Error("未找到要继续编辑的图片版本");
+      state.latestVersion = selectedTurn.version;
+      state.latestAsset = selectedTurn.asset || null;
+      state.selectedVersionId = selectedTurn.version.id;
+      state.editRegion = null;
+      return snapshot();
+    }
+
+    function setEditRegion(region) {
+      if (state.phase === "generating") throw new Error("生成进行中，暂时不能更改局部选区");
+      if (!state.latestVersion) throw new Error("请先选择一张已生成图片");
+      const normalized = ["x", "y", "width", "height"].reduce((result, key) => {
+        const value = Number(region?.[key]);
+        if (!Number.isFinite(value)) throw new Error("局部选区无效，请重新圈选");
+        result[key] = value;
+        return result;
+      }, {});
+      if (normalized.x < 0 || normalized.y < 0 || normalized.width <= 0 || normalized.height <= 0
+        || normalized.x + normalized.width > 1 || normalized.y + normalized.height > 1) {
+        throw new Error("局部选区必须位于图片范围内");
+      }
+      state.editRegion = normalized;
+      return snapshot();
+    }
+
+    function clearEditRegion() {
+      state.editRegion = null;
       return snapshot();
     }
 
@@ -222,7 +267,8 @@
         body: {
           versionIds: [state.latestVersion.id],
           instruction: prompt,
-          targetScopes: [],
+          targetScopes: state.editRegion ? ["localized_region"] : [],
+          ...(state.editRegion ? { editRegion: state.editRegion } : {}),
           referenceAssetIds: state.fixedAssets.map((asset) => asset.id),
           modelConfig
         }
@@ -238,6 +284,8 @@
       if (!normalizedPrompt) throw new Error("请输入本轮要求");
       state.phase = "generating";
       state.error = "";
+      const submittedEditRegion = state.editRegion ? { ...state.editRegion } : null;
+      const submittedParentVersionId = state.latestVersion?.id || null;
       try {
         const detail = state.latestVersion
           ? await createRevision(normalizedPrompt, modelConfig, assertCurrent)
@@ -255,7 +303,15 @@
         const latestAsset = (detail.assets || []).find((asset) => asset.id === latestVersion.assetId) || detail.assets?.[0] || null;
         state.latestVersion = latestVersion;
         state.latestAsset = latestAsset;
-        state.turns.push({ prompt: normalizedPrompt, version: latestVersion, asset: latestAsset });
+        state.selectedVersionId = null;
+        state.editRegion = null;
+        state.turns.push({
+          prompt: normalizedPrompt,
+          version: latestVersion,
+          asset: latestAsset,
+          parentVersionId: submittedParentVersionId,
+          editRegion: submittedEditRegion
+        });
         state.phase = "ready";
         return snapshot();
       } catch (error) {
@@ -276,7 +332,7 @@
       return snapshot();
     }
 
-    return { addFiles, getState: snapshot, removeFile, restore, submit };
+    return { addFiles, clearEditRegion, getState: snapshot, removeFile, restore, selectVersion, setEditRegion, submit };
   }
 
   function mount({ root, request, pollJob, openImage, getDraftHandle = () => null }) {
@@ -304,7 +360,22 @@
     const thread = root.querySelector("#singleConversationThread");
     const status = root.querySelector("#singleConversationStatus");
     const submitButton = root.querySelector("#singleConversationSubmit");
+    const editContext = root.querySelector("#singleConversationEditContext");
+    const clearEditRegionButton = root.querySelector("#singleConversationClearEditRegion");
+    const queryEditorElement = (selector) => root.querySelector(selector)
+      || root.ownerDocument?.querySelector(selector)
+      || (typeof document !== "undefined" ? document.querySelector?.(selector) : null);
+    const imageEditor = queryEditorElement("#singleConversationImageEditor");
+    const editorStage = queryEditorElement("#singleConversationEditorStage");
+    const editorImage = queryEditorElement("#singleConversationEditorImage");
+    const editorSelection = queryEditorElement("#singleConversationEditorSelection");
+    const editorComment = queryEditorElement("#singleConversationEditorComment");
+    const editorClose = queryEditorElement("#singleConversationEditorClose");
+    const editorClear = queryEditorElement("#singleConversationEditorClear");
+    const editorCancel = queryEditorElement("#singleConversationEditorCancel");
+    const editorApply = queryEditorElement("#singleConversationEditorApply");
     const previewUrls = new Map();
+    let editorDraft = null;
     const defaultFormState = {
       promptText: "",
       model: modelInput.value,
@@ -375,8 +446,14 @@
 
     function stateFromTaskDetail(detail) {
       const assets = detail?.assets || [];
+      const revisionByResultVersionId = new Map((detail?.revisionRequests || [])
+        .filter((request) => request?.resultVersionId)
+        .map((request) => [request.resultVersionId, request]));
       const sourceAssets = assets.filter((asset) => asset.type !== "generated_output");
-      const versions = (detail?.versions || []).slice().sort((a, b) => Number(a.versionNumber || 0) - Number(b.versionNumber || 0));
+      const versions = (detail?.versions || []).slice().sort((a, b) => (
+        Number(a.versionNumber || 0) - Number(b.versionNumber || 0)
+        || String(a.createdAt || "").localeCompare(String(b.createdAt || ""))
+      ));
       const fixedFiles = sourceAssets.map((asset, index) => ({
         id: asset.id,
         name: asset.originalName || asset.fileName || `image-${index + 1}`,
@@ -385,7 +462,15 @@
       }));
       const turns = versions.map((version, index) => {
         const asset = assets.find((candidate) => candidate.id === version.assetId) || null;
-        return { prompt: index ? "已恢复的修改轮次" : detail?.task?.brief?.promptText || "已恢复的首轮生成", version, asset };
+        const revision = revisionByResultVersionId.get(version.id);
+        return {
+          prompt: revision?.instruction
+            || (index ? "已恢复的修改轮次" : detail?.task?.brief?.promptText || "已恢复的首轮生成"),
+          version,
+          asset,
+          parentVersionId: revision?.versionId || null,
+          editRegion: revision?.editRegion || null
+        };
       });
       const activeStatuses = new Set(["queued", "running", "submitting", "polling", "waiting_recovery", "saving", "verifying"]);
       const latestJob = detail?.job
@@ -402,6 +487,8 @@
         turns,
         latestVersion: versions.at(-1) || null,
         latestAsset: turns.at(-1)?.asset || null,
+        selectedVersionId: null,
+        editRegion: null,
         phase: hasActiveJob ? "generating" : versions.length ? "ready" : "idle",
         error: ""
       };
@@ -525,6 +612,7 @@
         const userBody = document.createElement("div");
         const userRound = document.createElement("small");
         userRound.textContent = `第 ${index + 1} 轮`;
+        if (turn.editRegion) userRound.textContent += " · 局部批注";
         const userPrompt = document.createElement("p");
         userPrompt.textContent = turn.prompt;
         userBody.append(userRound, userPrompt);
@@ -533,13 +621,21 @@
         user.append(userBody, userAvatar);
         const assistant = document.createElement("article");
         assistant.className = "single-conversation-message assistant result";
+        if (state.latestVersion?.id === turn.version?.id) assistant.classList.add?.("is-editing-source");
         const avatar = document.createElement("span");
         avatar.textContent = "AI";
         const body = document.createElement("div");
         const resultTitle = document.createElement("strong");
         resultTitle.textContent = `V${turn.version.versionNumber || index + 1} 已生成`;
         const resultCopy = document.createElement("p");
-        resultCopy.textContent = index ? "已用上一张结果作为修改基准。" : "已使用顶部固定参考生成。";
+        const parentTurn = turn.parentVersionId
+          ? state.turns.find((candidate) => candidate.version?.id === turn.parentVersionId)
+          : null;
+        resultCopy.textContent = index
+          ? (parentTurn
+            ? `已基于 V${parentTurn.version.versionNumber} 完成修改。`
+            : "已基于所选图片版本完成修改。")
+          : "已使用顶部固定参考生成。";
         body.append(resultTitle, resultCopy);
         if (turn.asset?.url || turn.asset?.thumbnailUrl) {
           const image = document.createElement("img");
@@ -550,12 +646,166 @@
           }
           image.alt = `第 ${index + 1} 轮生成结果`;
           body.append(image);
+          const actions = document.createElement("div");
+          actions.className = "single-conversation-result-actions";
+          const editButton = document.createElement("button");
+          editButton.type = "button";
+          editButton.textContent = "编辑此图";
+          editButton.disabled = state.phase === "generating";
+          editButton.setAttribute("aria-pressed", state.latestVersion?.id === turn.version?.id ? "true" : "false");
+          editButton.addEventListener("click", () => {
+            controller.selectVersion(turn.version.id);
+            syncPartition();
+            renderThread();
+            renderEditContext();
+            const versionLabel = `V${turn.version.versionNumber || index + 1}`;
+            promptInput.placeholder = `描述你想对 ${versionLabel} 做的修改……`;
+            status.textContent = `已选择 ${versionLabel} 作为本次修改基准`;
+            submitButton.textContent = "发送修改";
+            promptInput.focus();
+          });
+          const localEditButton = document.createElement("button");
+          localEditButton.type = "button";
+          localEditButton.textContent = "圈选局部";
+          localEditButton.disabled = state.phase === "generating";
+          localEditButton.addEventListener("click", () => openLocalEditor(turn, index));
+          actions.append(editButton, localEditButton);
+          body.append(actions);
         }
         assistant.append(avatar, body);
         thread.append(user, assistant);
       });
       thread.scrollTop = thread.scrollHeight;
     }
+
+    function renderEditContext() {
+      if (!editContext) return;
+      editContext.hidden = !controller.getState().editRegion;
+    }
+
+    function closeLocalEditor() {
+      if (!imageEditor) return;
+      imageEditor.hidden = true;
+      editorDraft = null;
+      if (editorSelection) editorSelection.hidden = true;
+    }
+
+    function editorImageRect() {
+      if (!editorStage || !editorImage || !RegionSelection || !editorDraft?.loaded) return null;
+      const frameRect = editorStage.getBoundingClientRect();
+      const naturalWidth = Number(editorImage.naturalWidth);
+      const naturalHeight = Number(editorImage.naturalHeight);
+      if (!frameRect.width || !frameRect.height || !naturalWidth || !naturalHeight) return null;
+      return RegionSelection.getContainedImageRect(frameRect, naturalWidth, naturalHeight);
+    }
+
+    function renderEditorSelection() {
+      if (!editorSelection || !editorDraft?.region) return;
+      const imageRect = editorImageRect();
+      const stageRect = editorStage.getBoundingClientRect();
+      if (!imageRect) return;
+      editorSelection.style.left = `${imageRect.left - stageRect.left + editorDraft.region.x * imageRect.width}px`;
+      editorSelection.style.top = `${imageRect.top - stageRect.top + editorDraft.region.y * imageRect.height}px`;
+      editorSelection.style.width = `${editorDraft.region.width * imageRect.width}px`;
+      editorSelection.style.height = `${editorDraft.region.height * imageRect.height}px`;
+      editorSelection.hidden = false;
+    }
+
+    function openLocalEditor(turn, index) {
+      if (!imageEditor || !editorImage || !RegionSelection) return;
+      editorImage.src = turn.asset.url || turn.asset.thumbnailUrl;
+      editorDraft = {
+        start: null,
+        region: null,
+        loaded: Boolean(editorImage.complete && editorImage.naturalWidth && editorImage.naturalHeight),
+        versionId: turn.version.id
+      };
+      editorImage.alt = `V${turn.version.versionNumber || index + 1} 局部编辑`;
+      editorComment.value = "";
+      editorSelection.hidden = true;
+      imageEditor.hidden = false;
+      status.textContent = `正在为 V${turn.version.versionNumber || index + 1} 添加局部批注`;
+    }
+
+    if (editorStage && editorImage && editorSelection && editorComment && RegionSelection) {
+      editorStage.addEventListener("pointerdown", (event) => {
+        const imageRect = editorImageRect();
+        if (!imageRect || !editorDraft) {
+          status.textContent = "图片加载中，请稍后再圈选";
+          return;
+        }
+        editorDraft.start = { clientX: event.clientX, clientY: event.clientY };
+        editorDraft.region = null;
+        editorSelection.hidden = true;
+        editorStage.setPointerCapture?.(event.pointerId);
+      });
+      editorStage.addEventListener("pointermove", (event) => {
+        if (!editorDraft?.start) return;
+        editorDraft.region = RegionSelection.selectionFromPointers(
+          editorImageRect(), editorDraft.start, event
+        );
+        if (editorDraft.region) renderEditorSelection();
+        else editorSelection.hidden = true;
+      });
+      editorStage.addEventListener("pointerup", (event) => {
+        if (!editorDraft?.start) return;
+        editorDraft.region = RegionSelection.selectionFromPointers(
+          editorImageRect(), editorDraft.start, event
+        );
+        editorDraft.start = null;
+        if (editorDraft.region) renderEditorSelection();
+        else editorSelection.hidden = true;
+      });
+      editorStage.addEventListener("pointercancel", () => {
+        if (!editorDraft) return;
+        editorDraft.start = null;
+        editorDraft.region = null;
+        editorSelection.hidden = true;
+      });
+      editorImage.addEventListener("load", () => {
+        if (!editorDraft) return;
+        editorDraft.loaded = true;
+        renderEditorSelection();
+      });
+      editorClear?.addEventListener("click", () => {
+        if (!editorDraft) return;
+        editorDraft.region = null;
+        editorDraft.start = null;
+        editorSelection.hidden = true;
+      });
+      editorApply?.addEventListener("click", () => {
+        const comment = editorComment.value.trim();
+        if (!editorDraft?.region) {
+          status.textContent = "请先在图片上拖动圈选要修改的区域";
+          return;
+        }
+        if (!comment) {
+          status.textContent = "请填写圈选区域的修改要求";
+          editorComment.focus();
+          return;
+        }
+        controller.selectVersion(editorDraft.versionId);
+        controller.setEditRegion(editorDraft.region);
+        promptInput.value = comment;
+        syncActiveForm();
+        syncPartition();
+        closeLocalEditor();
+        renderEditContext();
+        renderThread();
+        status.textContent = "局部选区和批注已加入，确认后发送修改";
+        submitButton.textContent = "发送局部修改";
+        promptInput.focus();
+      });
+      editorClose?.addEventListener("click", closeLocalEditor);
+      editorCancel?.addEventListener("click", closeLocalEditor);
+    }
+
+    clearEditRegionButton?.addEventListener("click", () => {
+      controller.clearEditRegion();
+      syncPartition();
+      renderEditContext();
+      status.textContent = "已清除局部选区，本次将按整图修改";
+    });
 
     filesInput.addEventListener("change", () => {
       controller.addFiles(filesInput.files);
@@ -600,7 +850,7 @@
         }
       };
       submitButton.disabled = true;
-      status.textContent = operationController.getState().latestVersion ? "正在基于最新图片修改…" : "正在生成第一张图片…";
+      status.textContent = operationController.getState().latestVersion ? "正在基于所选图片版本修改…" : "正在生成第一张图片…";
       try {
         const pending = operationController.submit({
           prompt,
@@ -628,7 +878,11 @@
           assertCurrent
         });
         syncPartition(operationRef, operationController);
-        if (workspaceStore.isActive(operationRef)) renderContext();
+        if (workspaceStore.isActive(operationRef)) {
+          renderContext();
+          renderThread();
+          renderEditContext();
+        }
         await pending;
         syncPartition(operationRef, operationController);
         const completedForm = formStates.get(operationKey) || { ...defaultFormState };
@@ -640,6 +894,7 @@
         submitButton.textContent = "发送修改";
         renderContext();
         renderThread();
+        renderEditContext();
       } catch (error) {
         syncPartition(operationRef, operationController);
         if (workspaceStore.isActive(operationRef) && controller === operationController) {
@@ -652,8 +907,10 @@
 
     renderContext();
     renderThread();
+    renderEditContext();
 
     function renderActiveWorkspace({ restored = false } = {}) {
+      closeLocalEditor();
       const formState = activeRef
         ? formStates.get(workspaceKey(activeRef)) || defaultFormState
         : defaultFormState;
@@ -665,10 +922,11 @@
       submitButton.disabled = state.phase === "generating";
       submitButton.textContent = state.latestVersion ? "发送修改" : "生成第一张";
       status.textContent = state.phase === "generating"
-        ? (state.latestVersion ? "正在基于最新图片修改…" : "正在生成第一张图片…")
+        ? (state.latestVersion ? "正在基于所选图片版本修改…" : "正在生成第一张图片…")
         : restored ? "已恢复本次对话，可继续添加参考图或修改。" : "⌘ / Ctrl + Enter 发送";
       renderContext();
       renderThread();
+      renderEditContext();
     }
 
     function restoreDraft(draft, context = {}) {
@@ -704,11 +962,21 @@
       if (existed && !hadLocalGeneration && !resumedJobs.has(key)) {
         const current = controller.getState();
         const authoritative = stateFromTaskDetail(detail);
-        controller.restore(dirtyContextKeys.has(key) ? {
+        const selectedTurn = current.selectedVersionId
+          ? authoritative.turns.find((turn) => turn.version?.id === current.selectedVersionId)
+          : null;
+        const restored = dirtyContextKeys.has(key) ? {
           ...authoritative,
           fixedFiles: current.fixedFiles,
           fixedAssets: current.fixedAssets
-        } : authoritative);
+        } : authoritative;
+        controller.restore(selectedTurn ? {
+          ...restored,
+          latestVersion: selectedTurn.version,
+          latestAsset: selectedTurn.asset || null,
+          selectedVersionId: current.selectedVersionId,
+          editRegion: current.editRegion
+        } : restored);
         syncPartition(workspaceRef, controller);
       }
       renderActiveWorkspace({ restored: true });
@@ -738,6 +1006,7 @@
     }
 
     function disposeActiveTask() {
+      closeLocalEditor();
       syncActiveForm();
       syncPartition();
       workspaceStore.deactivate();
@@ -762,6 +1031,7 @@
     }
 
     function reset() {
+      closeLocalEditor();
       lifecycleEpoch += 1;
       previewUrls.forEach((url) => URL.revokeObjectURL(url));
       previewUrls.clear();

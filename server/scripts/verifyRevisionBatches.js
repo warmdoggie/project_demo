@@ -53,6 +53,7 @@ async function main() {
   const versionService = require("../services/versionService");
   const assetService = require("../services/assetService");
   const precisionWorkflowService = require("../services/precisionWorkflowService");
+  const { readDatabase } = require("../repositories/storageRepository");
   const actor = { id: "designer-1", role: "designer" };
 
   const workspaceSubmissionId = "6c1f96f8-7280-4fe1-9569-cafb25af7ac4";
@@ -131,14 +132,38 @@ async function main() {
     "An explicitly retained fixed reference remains in a conversation revision");
   expect(!selectiveFollowUp.jobs[0].inputAssetIds.includes(referenceAsset.id),
     "An explicitly removed fixed reference is omitted from a conversation revision");
+  const localizedRegion = { x: 0.12, y: 0.2, width: 0.31, height: 0.26 };
+  const localizedFollowUp = await revisionBatchService.createRevisionBatch({
+    versionIds: [newVersions[2].id],
+    instruction: "Remove the label in this selected area",
+    targetScopes: ["localized_region"],
+    editRegion: localizedRegion
+  }, actor);
+  expect(JSON.stringify(localizedFollowUp.jobs[0].editRegion) === JSON.stringify(localizedRegion),
+    "A conversational localized revision must persist its normalized region on the generation job");
+  expect(localizedFollowUp.jobs[0].prompt.systemInstruction.includes("normalized image region"),
+    "A conversational localized revision must explain the semantic selection to the image model");
+  const localizedStoredRequest = (await readDatabase()).revisionRequests.find((item) => item.batchId === localizedFollowUp.batch.id);
+  expect(JSON.stringify(localizedStoredRequest.editRegion) === JSON.stringify(localizedRegion),
+    "A conversational localized revision must persist the annotation region for task history");
   generationRunner.enqueueGenerationJob(followUp.jobs[0].id);
   const [followUpDetail] = await waitForJobs(generationService, [followUp.jobs[0].id], actor);
   expect(followUpDetail.versions[0].versionNumber === 3,
     "A second workspace suite modification should complete as V3");
+  const historicalBranch = await revisionBatchService.createRevisionBatch({
+    versionIds: [originalIds[0]],
+    instruction: "Create a new branch from the first V1"
+  }, actor);
+  expect(historicalBranch.jobs[0].versionNumber === 4,
+    "Branching again from an older version must use the next free label in that image lineage instead of creating a duplicate V2");
 
   const reopened = await taskService.getTaskDetail(task.id, actor);
   expect(originalIds.every((id) => reopened.versions.some((version) => version.id === id)), "Original versions must remain stored");
-  const { readDatabase } = require("../repositories/storageRepository");
+  expect(reopened.revisionRequests.some((item) => (
+    item.resultVersionId === followUpDetail.versions[0].id
+      && item.instruction === "Reduce the highlight again"
+      && item.versionId === newVersions[0].id
+  )), "Task detail must return persisted revision instructions and their source/result version links");
   const stored = await readDatabase();
   expect(stored.revisionBatches.find((item) => item.id === batch.batch.id)?.status === "done", "Revision batch should finish after all independent jobs succeed");
   expect(stored.revisionRequests.filter((item) => item.batchId === batch.batch.id).every((item) => item.status === "done" && item.resultVersionId), "Every revision request should point to its new version");
@@ -232,7 +257,7 @@ async function main() {
     editRegion: { x: 0.2, y: 0.2, width: 0.3, height: 0.3 }
   }, operator), "FORBIDDEN", "Operator access must not broaden into strict precision editing");
 
-  console.log(JSON.stringify({ ok: true, cases: 23 }, null, 2));
+  console.log(JSON.stringify({ ok: true, cases: 24 }, null, 2));
 }
 
 main().catch((error) => {

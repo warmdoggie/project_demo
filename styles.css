@@ -12788,7 +12788,16 @@ body[data-view="singleConversation"] .main { height: calc(100vh - 36px); overflo
 .single-conversation-message.user small { color: #7381a6; }
 .single-conversation-message.result { max-width: min(78%, 620px); }
 .single-conversation-message.result img { display: block; width: min(100%, 460px); margin-top: 12px; border-radius: 14px; object-fit: contain; background: #eef1f7; cursor: zoom-in; }
+.single-conversation-message.result.is-editing-source > div { border-color: rgba(95, 118, 200, .72); box-shadow: 0 0 0 3px rgba(95, 118, 200, .1), 0 8px 24px rgba(65, 79, 112, .07); }
+.single-conversation-result-actions { display: flex; justify-content: flex-end; margin-top: 10px; }
+.single-conversation-result-actions button { min-height: 32px; padding: 6px 12px; border: 1px solid rgba(120, 140, 195, .58); border-radius: 9px; color: #536bb9; background: rgba(242, 246, 255, .94); cursor: pointer; font-weight: 700; }
+.single-conversation-result-actions button:hover,
+.single-conversation-result-actions button[aria-pressed="true"] { border-color: #6c82cb; color: #fff; background: #6c82cb; }
+.single-conversation-result-actions button:disabled { cursor: wait; opacity: .5; }
 .single-conversation-composer { margin: 0 clamp(18px, 4vw, 52px) 22px; padding: 11px 12px; border: 1px solid rgba(153, 169, 207, .78); border-radius: 16px; background: rgba(255, 255, 255, .9); box-shadow: 0 15px 38px rgba(61, 75, 107, .11); }
+.single-conversation-edit-context { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin: 0 4px 6px; padding: 8px 10px; border: 1px solid rgba(108, 130, 203, .35); border-radius: 10px; color: #536bb9; background: rgba(233, 238, 252, .74); font-size: 12px; }
+.single-conversation-edit-context[hidden] { display: none; }
+.single-conversation-edit-context button { border: 0; color: #536bb9; background: transparent; cursor: pointer; font-weight: 700; }
 .single-conversation-composer textarea { width: 100%; min-height: 74px; max-height: 180px; padding: 7px 8px; border: 0; outline: 0; resize: vertical; color: var(--text); background: transparent; line-height: 1.6; }
 .single-conversation-composer > .single-conversation-composer-actions { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding-left: 8px; }
 .single-conversation-composer small { color: var(--muted); }
@@ -12808,6 +12817,21 @@ body[data-view="singleConversation"] .main { height: calc(100vh - 36px); overflo
 }
 .single-conversation-add-button:hover { border-color: #7489cf; background: #e9eefc; }
 .single-conversation-add-button.is-disabled { cursor: not-allowed; opacity: .48; }
+.single-conversation-editor { position: fixed; inset: 0; z-index: 1250; display: grid; place-items: center; padding: 24px; background: rgba(24, 29, 43, .68); backdrop-filter: blur(6px); }
+.single-conversation-editor[hidden] { display: none; }
+.single-conversation-editor-dialog { width: min(920px, 96vw); max-height: 94vh; overflow: auto; padding: 18px; border: 1px solid rgba(184, 195, 221, .7); border-radius: 18px; background: #fff; box-shadow: 0 28px 80px rgba(22, 29, 48, .3); }
+.single-conversation-editor-dialog > header { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; }
+.single-conversation-editor-dialog > header p { margin: 0; color: #7281aa; font-size: 10px; font-weight: 800; letter-spacing: .13em; }
+.single-conversation-editor-dialog > header h2 { margin: 3px 0 0; font-size: 20px; }
+.single-conversation-editor-dialog > header button { border: 0; color: #697386; background: transparent; cursor: pointer; font-size: 24px; }
+.single-conversation-editor-note { margin: 10px 0 14px; color: #687286; font-size: 13px; }
+.single-conversation-editor-stage { position: relative; height: min(58vh, 580px); overflow: hidden; border-radius: 14px; background: #181c26; cursor: crosshair; touch-action: none; user-select: none; }
+.single-conversation-editor-stage img { width: 100%; height: 100%; display: block; object-fit: contain; pointer-events: none; }
+.single-conversation-editor-selection { position: absolute; border: 2px solid #7ea2ff; background: rgba(81, 124, 235, .2); box-shadow: 0 0 0 9999px rgba(10, 14, 24, .38); pointer-events: none; }
+.single-conversation-editor-selection[hidden] { display: none; }
+.single-conversation-editor-comment { display: grid; gap: 6px; margin-top: 14px; color: #4d586c; font-size: 12px; font-weight: 700; }
+.single-conversation-editor-comment textarea { min-height: 72px; padding: 10px 12px; border: 1px solid rgba(153, 169, 207, .72); border-radius: 10px; resize: vertical; font: inherit; font-weight: 400; }
+.single-conversation-editor-actions { display: flex; justify-content: flex-end; gap: 9px; margin-top: 12px; }
 .single-conversation-add-button input { position: absolute; width: 1px; height: 1px; opacity: 0; }
 .single-conversation-add-button > span { font-size: 20px; line-height: 1; }
 .single-conversation-option { display: flex; align-items: center; gap: 6px; color: var(--muted); font-size: 11px; }
