@@ -12794,15 +12794,16 @@ body[data-view="singleConversation"] .main { height: calc(100vh - 36px); overflo
 .single-conversation-result-actions button:hover,
 .single-conversation-result-actions button[aria-pressed="true"] { border-color: #6c82cb; color: #fff; background: #6c82cb; }
 .single-conversation-result-actions button:disabled { cursor: wait; opacity: .5; }
-.single-conversation-composer { margin: 0 clamp(18px, 4vw, 52px) 22px; padding: 11px 12px; border: 1px solid rgba(153, 169, 207, .78); border-radius: 16px; background: rgba(255, 255, 255, .9); box-shadow: 0 15px 38px rgba(61, 75, 107, .11); }
+.single-conversation-composer { margin: 0 clamp(18px, 4vw, 52px) 22px; padding: 10px; border: 1px solid rgba(208, 216, 232, .9); border-radius: 16px; background: rgba(255, 255, 255, .96); box-shadow: 0 12px 30px rgba(61, 75, 107, .1); }
 .single-conversation-edit-context { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin: 0 4px 6px; padding: 8px 10px; border: 1px solid rgba(108, 130, 203, .35); border-radius: 10px; color: #536bb9; background: rgba(233, 238, 252, .74); font-size: 12px; }
 .single-conversation-edit-context[hidden] { display: none; }
 .single-conversation-edit-context button { border: 0; color: #536bb9; background: transparent; cursor: pointer; font-weight: 700; }
-.single-conversation-composer textarea { width: 100%; min-height: 74px; max-height: 180px; padding: 7px 8px; border: 0; outline: 0; resize: vertical; color: var(--text); background: transparent; line-height: 1.6; }
-.single-conversation-composer > .single-conversation-composer-actions { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding-left: 8px; }
-.single-conversation-composer small { color: var(--muted); }
+.single-conversation-composer textarea { width: 100%; min-height: 48px; max-height: 160px; padding: 12px 14px; border: 1px solid rgba(218, 225, 238, .94); border-radius: 11px; outline: 0; resize: vertical; color: var(--text); background: rgba(255, 255, 255, .98); line-height: 1.45; box-sizing: border-box; }
+.single-conversation-composer textarea:focus { border-color: rgba(111, 143, 224, .72); box-shadow: 0 0 0 3px rgba(111, 143, 224, .12); }
+.single-conversation-composer > .single-conversation-composer-actions { display: flex; align-items: center; gap: 9px; min-height: 36px; padding: 8px 0 0; }
+.single-conversation-composer small { min-width: 0; margin-left: auto; overflow: hidden; color: var(--muted); text-overflow: ellipsis; white-space: nowrap; }
 .single-conversation-attachment-tools { position: relative; display: flex; align-items: center; gap: 8px; flex: 0 0 auto; }
-.single-conversation-attachment-tools > span { color: var(--muted); font-size: 12px; white-space: nowrap; }
+.single-conversation-attachment-tools > span { display: none; color: var(--muted); font-size: 12px; white-space: nowrap; }
 .single-conversation-add-button {
   width: 32px;
   height: 32px;
@@ -13439,4 +13440,17 @@ body[data-view="skuImage"] .context-task-sidebar [data-generation-task-group="sk
   .app-dock .nav-item:hover {
     transform: none;
   }
+}
+.single-conversation-option { position: relative; }
+.single-conversation-option > span { display: none; }
+.single-conversation-option select { min-width: 74px; min-height: 32px; padding: 5px 25px 5px 10px; border: 1px solid rgba(218, 225, 238, .95); border-radius: 9px; color: #4d5a72; background: #f8faff; font-size: 11px; font-weight: 650; }
+.single-conversation-option:first-of-type select { min-width: 126px; }
+.single-conversation-option select:focus { border-color: rgba(111, 143, 224, .72); outline: 0; }
+.single-conversation-composer #singleConversationSubmit { position: relative; min-height: 36px; padding: 7px 14px 7px 12px; border-radius: 10px; white-space: nowrap; }
+.single-conversation-composer #singleConversationSubmit::before { content: "➤"; display: inline-block; margin-right: 6px; font-size: 13px; transform: rotate(-18deg); }
+
+@media (max-width: 680px) {
+  .single-conversation-composer > .single-conversation-composer-actions { flex-wrap: wrap; }
+  .single-conversation-composer small { order: 3; width: 100%; margin-left: 0; }
+  .single-conversation-composer #singleConversationSubmit { margin-left: auto; }
 }
