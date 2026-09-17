@@ -22,6 +22,10 @@ const SLOTS = ["hero", "core_selling_point", "usage_scene", "product_detail", "c
 
 function draft(overrides = {}) {
   return {
+    creativeIntent: {
+      thesis: "A premium beauty campaign whose named occasion remains unmistakably visible in the art direction.",
+      recognitionGoal: "The named theme must be recognisable from visible art direction, not only from colour or mood."
+    },
     userStyleBrief: "豆沙色系，温柔雾面，高级但不高冷",
     palette: {
       roles: {
@@ -70,6 +74,8 @@ async function main() {
   assert.equal(contract.lighting.keyLight, "左前上方大柔光箱，几乎贴顶",
     "A descriptive style value is kept verbatim instead of being forced into a token");
   assert.equal(contract.palette.roles.primary.includes("#C98B8B"), true, "A colour value may carry a hex code");
+  assert.equal(contract.creativeIntent.thesis.includes("named occasion"), true,
+    "The contract carries a free-text creative thesis alongside the shared style");
   assert.equal(Object.isFrozen(contract) && Object.isFrozen(contract.palette.roles) && Object.isFrozen(contract.backgroundFamily.members), true,
     "A contract and its nested collections must be frozen");
   assert.deepEqual(Object.keys(contract), [...CONTRACT_KEYS], "The contract uses exactly the contract keys");
@@ -170,6 +176,8 @@ async function main() {
     "The policy explicitly denies that the answer must come from a list");
   assert.equal(STYLE_CONTRACT_POLICY.includes("Be specific rather than tidy"), true,
     "The policy asks for specific wording over tidy tokens");
+  assert.equal(STYLE_CONTRACT_POLICY.includes("defining symbols"), true,
+    "Theme-defining symbols stay available for premium reinterpretation instead of entering the negative list");
   assert.equal(STYLE_CONTRACT_POLICY.includes("do not restate them"), true,
     "The policy tells the model not to restate platform negatives");
 

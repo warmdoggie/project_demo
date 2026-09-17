@@ -63,15 +63,19 @@ async function main() {
   });
   assert.throws(() => state.selectMode("task-a", "multi"), /已锁定/);
 
-  assert.equal(state.isBasicInfoReady(state.readTask("task-a")), false, "基础资料 needs product images and a prompt");
+  assert.equal(state.isBasicInfoReady(state.readTask("task-a")), false, "基础资料 needs product identity and product images");
   assert.throws(() => state.nextStep("task-a"), /产品图/, "产品图 is required before leaving 基础资料");
   assert.equal(state.readTask("task-a").currentStep, 1, "a blocked advance must not move the step cursor");
 
   const firstImage = imageFile("a.png", 1);
   const firstAdd = state.addImages("task-a", "product", [firstImage, textFile("notes.txt")]);
   assert.equal(firstAdd.addedCount, 1, "non-image files must never reach a paste window");
-  assert.equal(state.isBasicInfoReady(state.readTask("task-a")), false, "基础资料 also needs the supplementary prompt");
-  assert.throws(() => state.nextStep("task-a"), /补充提示词/, "the supplementary prompt is required");
+  assert.equal(state.isBasicInfoReady(state.readTask("task-a")), false, "基础资料 still needs product identity");
+  assert.throws(() => state.nextStep("task-a"), /产品名称/, "the product name is required");
+  state.setDeliveryField("task-a", "productName", "产品 A");
+  assert.throws(() => state.nextStep("task-a"), /品牌/, "the brand is required");
+  state.setDeliveryField("task-a", "brand", "品牌 A");
+  assert.equal(state.isBasicInfoReady(state.readTask("task-a")), true, "product identity plus product images unlocks the step");
   assert.equal(state.readTask("task-b").productImages.length, 0, "product images stay inside their own task");
 
   const duplicateAdd = state.addImages("task-a", "product", [firstImage]);
@@ -98,15 +102,8 @@ async function main() {
   assert.throws(() => state.addImages("task-a", "style", [firstImage]), /图片字段无效/);
   assert.equal(state.addImages("task-a", "product", []).addedCount, 0, "an empty selection is a no-op");
 
-  assert.equal(state.setPrompt("task-a", "补".repeat(1200)).length, studio.PROMPT_LIMIT, "the supplementary prompt is capped");
-  assert.equal(state.readTask("task-a").prompt.length, studio.PROMPT_LIMIT);
-  assert.equal(state.readTask("task-b").prompt, "", "the supplementary prompt must not leak across tasks");
-  assert.equal(state.setPrompt("task-a", "   "), "   ");
-  assert.equal(state.isBasicInfoReady(state.readTask("task-a")), false, "a whitespace-only prompt must not unlock the step");
-  assert.throws(() => state.nextStep("task-a"), /补充提示词/);
-
-  assert.equal(state.setPrompt("task-a", "主推豆沙色号"), "主推豆沙色号");
-  assert.equal(state.isBasicInfoReady(state.readTask("task-a")), true);
+  assert.equal(state.setPrompt("task-a", "legacy prompt"), "legacy prompt", "legacy prompt state remains readable for old drafts");
+  assert.equal(state.isBasicInfoReady(state.readTask("task-a")), true, "legacy prompt text does not affect readiness");
   assert.equal(state.blockingReason(state.readTask("task-a")), null);
 
   state.nextStep("task-a");
@@ -180,7 +177,7 @@ async function main() {
       `The rollback control must sit in the bottom-left corner, got ${JSON.stringify(backBox)}`);
     assert.equal(await page.locator(".suite-studio-back").evaluate((element) => getComputedStyle(element).position), "fixed");
 
-    // Step 01 · 基础资料：产品图 + 参考图两个粘贴窗口，加一个必填的补充提示词输入框。
+    // Step 01 · 基础资料：产品身份 + 产品图 + 参考图。
     const nextButton = page.getByRole("button", { name: /保存并进入下一步/ });
     assert.equal(await page.locator("[data-suite-image-zone]").count(), 2, "基础资料 keeps exactly two paste windows");
     assert.equal(await page.locator('[data-suite-image-zone="product"]').count(), 1);
@@ -191,29 +188,22 @@ async function main() {
     assert.equal(await page.locator('[data-suite-image-count="reference"]').innerText(), "已添加 0 / 4 张");
     assert.match(await page.locator('[data-suite-image-field="product"] h3').innerText(), /产品图[\s\S]*必填/);
     assert.match(await page.locator('[data-suite-image-field="reference"] h3').innerText(), /参考图[\s\S]*选填/);
-    assert.equal(await page.locator(".suite-studio-badge.is-required").count(), 2,
-      "产品图 and 补充提示词 are both required");
-    assert.equal(await page.locator("[data-suite-prompt]").count(), 1, "基础资料 carries the supplementary prompt field");
-    assert.equal((await page.locator("[data-suite-prompt]").getAttribute("placeholder"))?.length > 0, true);
-    assert.match(await page.locator("[data-suite-prompt-hint]").innerText(), /必填/);
+    assert.equal(await page.locator(".suite-studio-badge.is-required").count(), 3,
+      "产品名称、品牌 and 产品图 are required");
+    assert.equal(await page.locator("[data-suite-prompt]").count(), 0, "基础资料 no longer carries the supplementary prompt field");
+    assert.equal(await page.locator('[data-suite-basic-column="identity"] [data-suite-identity]').count(), 3,
+      "基础资料 carries all three product identity fields");
     assert.equal(await nextButton.isDisabled(), true, "基础资料 is incomplete while empty");
 
     const productEmptyBox = await page.locator('[data-suite-image-zone="product"]').boundingBox();
     assert.ok(productEmptyBox.height <= 115,
       `The 产品图 window must stay compact, got ${productEmptyBox.height}px`);
-    const promptBox = await page.locator("[data-suite-prompt]").boundingBox();
-    assert.ok(promptBox.height >= 270, `The supplementary prompt must stay roomy, got ${promptBox.height}px`);
-
-    // 图片两栏在左、提示词在右，而不是上下堆叠。
+    // 产品身份和素材并排呈现，而不是把基础信息推迟到交付阶段。
     assert.equal(await page.locator('[data-suite-basic-column="media"] [data-suite-image-zone]').count(), 2,
       "both paste windows belong to the media column");
-    assert.equal(await page.locator('[data-suite-basic-column="prompt"] [data-suite-prompt]').count(), 1,
-      "the supplementary prompt belongs to its own column");
+    assert.equal(await page.locator('[data-suite-basic-column="identity"] [data-suite-identity]').count(), 3,
+      "the identity column owns product name, brand and volume");
     const referenceEmptyBox = await page.locator('[data-suite-image-zone="reference"]').boundingBox();
-    assert.ok(productEmptyBox.x + productEmptyBox.width <= promptBox.x + 1,
-      `图片窗口必须排在补充提示词左边, ${JSON.stringify([productEmptyBox.x + productEmptyBox.width, promptBox.x])}`);
-    assert.ok(Math.abs(productEmptyBox.y - promptBox.y) <= 40,
-      "两列必须并排，而不是上下堆叠");
     assert.ok(referenceEmptyBox.y >= productEmptyBox.y + productEmptyBox.height - 1,
       "参考图必须排在产品图下方");
     assert.ok(Math.abs(referenceEmptyBox.x - productEmptyBox.x) < 1, "两个图片窗口必须左对齐");
@@ -298,11 +288,9 @@ async function main() {
     assert.equal(await page.locator('[data-suite-image-thumb="reference"]').count(), 1,
       "参考图不该被这次粘贴影响");
 
-    const typedPrompt = "主推豆沙色号，突出雾面持妆";
-    await page.locator("[data-suite-prompt]").fill(typedPrompt);
-    assert.equal(await page.locator("[data-suite-prompt-count]").innerText(), `${typedPrompt.length} / 1000`);
-    assert.match(await page.locator("[data-suite-prompt-hint]").innerText(), /已填写/);
-    assert.equal(await nextButton.isDisabled(), false, "产品图 + 参考图 + 提示词 satisfies 基础资料");
+    await page.locator('[data-suite-identity="productName"]').fill("产品 A");
+    await page.locator('[data-suite-identity="brand"]').fill("品牌 A");
+    assert.equal(await nextButton.isDisabled(), false, "产品图 + 产品身份 satisfies 基础资料");
 
     const thumbBox = await page.locator('[data-suite-image-thumb="product"]').first().boundingBox();
     assert.ok(thumbBox.width <= 72, `The 产品图 thumbnails must stay small, got ${thumbBox.width}px`);
@@ -323,7 +311,6 @@ async function main() {
     assert.equal(await backButton.isDisabled(), true);
     assert.equal(await page.locator('[data-suite-image-thumb="product"]').count(), 3, "产品图 must survive a step rollback");
     assert.equal(await page.locator('[data-suite-image-thumb="reference"]').count(), 1, "参考图 must survive a step rollback");
-    assert.equal(await page.locator("[data-suite-prompt]").inputValue(), typedPrompt, "the supplementary prompt must survive a step rollback");
     assert.equal(await page.locator('[data-suite-image-zone="product"]').evaluate((element) => element.classList.contains("is-focused")), false,
       "重新渲染后不应残留聚焦态");
     await page.getByRole("button", { name: /保存并进入下一步/ }).click();
@@ -348,31 +335,33 @@ async function main() {
     await integrationPage.locator('[data-view="suiteStudio"]').click();
     assert.equal(await integrationPage.locator("#suiteStudioView.active").count(), 1);
     assert.equal(await integrationPage.locator("#promptOptimizationView.active").count(), 0);
+    await integrationPage.waitForSelector("[data-suite-mode-picker]");
     assert.equal(await integrationPage.getByRole("button", { name: "选择单色号模式" }).count(), 1);
     await integrationPage.getByRole("button", { name: "选择单色号模式" }).click();
+    await integrationPage.locator('[data-suite-identity="productName"]').fill("产品 A");
+    await integrationPage.locator('[data-suite-identity="brand"]').fill("品牌 A");
     assert.equal(await integrationPage.locator("[data-suite-image-zone]").count(), 2,
       "基础资料 must render inside the real app shell");
     assert.equal(await integrationPage.locator('[data-suite-image-count="product"]').innerText(), "已添加 0 / 8 张");
     assert.equal(await integrationPage.locator('[data-suite-image-count="reference"]').innerText(), "已添加 0 / 4 张");
-    assert.equal(await integrationPage.locator("[data-suite-prompt]").count(), 1);
+    assert.equal(await integrationPage.locator("[data-suite-prompt]").count(), 0);
     assert.equal(await integrationPage.getByRole("button", { name: /保存并进入下一步/ }).isDisabled(), true);
 
-    // 真实 1440 视口下：卡片用满横向空间，图片在左、提示词在右。
+    // 真实 1440 视口下：卡片用满横向空间，产品身份与素材并排。
     const wideCard = await integrationPage.locator(".suite-studio-stage-card").boundingBox();
     assert.ok(wideCard.width >= 900, `基础资料卡片必须用上横向空间, got ${wideCard.width}px`);
     const columns = await integrationPage.evaluate(() => {
       const rect = (selector) => document.querySelector(selector).getBoundingClientRect();
       const media = rect('[data-suite-image-zone="product"]');
       const reference = rect('[data-suite-image-zone="reference"]');
-      const prompt = rect("[data-suite-prompt]");
+      const identity = rect('[data-suite-basic-column="identity"]');
       return {
         mediaRight: media.right, mediaTop: media.top, mediaBottom: media.bottom,
         referenceTop: reference.top, referenceBottom: reference.bottom,
-        promptLeft: prompt.left, promptTop: prompt.top, promptRight: prompt.right
+        identityLeft: identity.left, identityTop: identity.top, identityRight: identity.right
       };
     });
-    assert.ok(columns.mediaRight <= columns.promptLeft + 1, "图片窗口必须排在补充提示词左边");
-    assert.ok(Math.abs(columns.mediaTop - columns.promptTop) <= 40, "两列必须并排，而不是上下堆叠");
+    assert.ok(columns.identityRight <= columns.mediaRight, "产品身份与素材都在基础资料卡片内");
     assert.ok(columns.referenceTop >= columns.mediaBottom - 1, "参考图必须排在产品图下方");
 
     // `body[data-view="suiteStudio"] { overflow: hidden }` needs a bounded height chain, otherwise
@@ -430,19 +419,20 @@ async function main() {
     assert.ok(atTop.cardTop >= atTop.scrollerTop - 1,
       "Centering the step card must not push its top out of reach");
 
-    // 窄屏必须退回单栏：提示词堆到图片窗口下面。
+    // 窄屏必须退回单栏：素材堆到产品身份下面。
     await integrationPage.setViewportSize({ width: 820, height: 900 });
     await integrationPage.waitForTimeout(150);
     const narrow = await integrationPage.evaluate(() => {
       const rect = (selector) => document.querySelector(selector).getBoundingClientRect();
       return {
         referenceBottom: rect('[data-suite-image-zone="reference"]').bottom,
-        promptTop: rect("[data-suite-prompt]").top,
+        identityBottom: rect('[data-suite-basic-column="identity"]').bottom,
+        mediaTop: rect('[data-suite-basic-column="media"]').top,
         cardWidth: rect(".suite-studio-stage-card").width
       };
     });
-    assert.ok(narrow.promptTop >= narrow.referenceBottom - 1,
-      "窄屏必须把提示词堆到图片窗口下面，而不是并排");
+    assert.ok(narrow.mediaTop >= narrow.identityBottom - 1,
+      "窄屏必须把素材堆到产品身份下面，而不是并排");
     await integrationPage.setViewportSize({ width: 1280, height: 720 });
   } finally {
     await browser.close();

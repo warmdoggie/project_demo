@@ -263,14 +263,16 @@ function submissionCalls(page) {
   return page.evaluate(() => window.__calls.filter((call) => !call.url.startsWith("/api/generation-jobs/")).length);
 }
 
-async function buildBasicInfo(page, { references = true, supplement = SUPPLEMENT } = {}) {
+async function buildBasicInfo(page, { references = true } = {}) {
+  await page.locator('[data-suite-identity="productName"]').fill("丝绒雾面唇釉");
+  await page.locator('[data-suite-identity="brand"]').fill("YOUR BRAND");
+  await page.locator('[data-suite-identity="volume"]').fill("3.5g");
   await page.setInputFiles('[data-suite-image-input="product"]',
     [{ name: "product.png", mimeType: "image/png", buffer: PNG_1X1 }]);
   if (references) {
     await page.setInputFiles('[data-suite-image-input="reference"]',
       [{ name: "reference.png", mimeType: "image/png", buffer: PNG_1X1 }]);
   }
-  await page.locator("[data-suite-prompt]").fill(supplement);
   await page.getByRole("button", { name: /保存并进入下一步/ }).click();
 }
 
@@ -292,9 +294,6 @@ async function driveToDelivery(page, options) {
   await page.getByRole("button", { name: "选择单色号模式" }).click();
   await buildBasicInfo(page, options);
   await fillPlanning(page);
-  await page.locator('[data-suite-identity="productName"]').fill("丝绒雾面唇釉");
-  await page.locator('[data-suite-identity="brand"]').fill("YOUR BRAND");
-  await page.locator('[data-suite-identity="volume"]').fill("3.5g");
 }
 
 async function main() {
@@ -377,14 +376,12 @@ async function main() {
   };
   const body = studio.buildSuiteGeneratePayload(valid);
   deep(Object.keys(body),
-    ["taskId", "productName", "brand", "brief", "supplement", "claims", "forbid", "productAssetIds", "referenceAssetIds", "modelConfig"],
+    ["taskId", "productName", "brand", "brief", "claims", "forbid", "productAssetIds", "referenceAssetIds", "modelConfig"],
     "the generate body uses exactly the agreed field names");
   eq(body.taskId, "task_1", "taskId is trimmed");
   eq(body.productName, "丝绒雾面唇釉");
   eq(body.brand, "YOUR BRAND");
   eq(body.brief, BRIEF.trim(), "the brief is trimmed before it is sent");
-  // 补充提示词必须有自己的键。它从前根本没有键——值在客户端就断了，所以「有没有这个键」本身就是回归断言。
-  eq(body.supplement, SUPPLEMENT.trim(), "补充提示词 is sent under its own key, verbatim and trimmed only at the edges");
   deep(body.claims, CLAIMS, "claims are trimmed and blank entries dropped");
   eq("preserve" in body, false, "product preservation is internal and is not a user request field");
   deep(body.forbid, ["真人模特", "促销角标"], "forbid is split one entry per line");
@@ -394,15 +391,11 @@ async function main() {
     "the selected image provider and model reach the suite generation request");
   eq("volume" in body, false, "a blank volume is omitted rather than sent empty");
   eq("slotIds" in body, false, "slotIds is omitted so the server returns the full six-slot suite");
-  // 空补充提示词也照样带上这个键：它的缺席不该让请求体的形状随内容变化。
-  eq(studio.buildSuiteGeneratePayload({ ...valid, supplement: "" }).supplement, "",
-    "an empty 补充提示词 is sent as an empty string rather than dropped");
 
   // · 每一个能打字的字段，值都必须真的进请求体 ---------------------------------------------------
   // 这是这次改动最该被钉住的一件事：一个用户能打字、值却出不了输入框的字段，只能靠测试发现。
   // 下面这张表把界面上每一个可输入字段和它在请求体里的位置一一对应，逐个核对值本身。
   const typedFields = [
-    ["补充提示词", "supplement", SUPPLEMENT.trim()],
     ["风格简报", "brief", BRIEF.trim()],
     ["产品名称", "productName", "丝绒雾面唇釉"],
     ["品牌", "brand", "YOUR BRAND"]
@@ -415,10 +408,6 @@ async function main() {
   deep(body.forbid, FORBID.split("\n"), "禁止 的值逐条进了 generate 请求体");
   // 规格是选填的，填了就必须发出去。
   eq(studio.buildSuiteGeneratePayload({ ...valid, volume: "3.5g" }).volume, "3.5g", "规格 的值填了就发出去");
-  // 两条通路都在：补充提示词没有被当成风格简报的别名，风格简报也没有被吞进补充提示词。
-  eq(body.supplement === body.brief, false, "补充提示词 与 风格简报 是两条独立通路，不互相代替");
-  ok(!body.brief.includes(SUPPLEMENT) && !body.supplement.includes(BRIEF),
-    "两个框的内容不会混到一起");
 
   const withOptionals = studio.buildSuiteGeneratePayload({ ...valid, volume: " 3.5g ", slotIds: ["hero", "dimensions"] });
   eq(withOptionals.volume, "3.5g", "a filled volume is included");
@@ -540,41 +529,28 @@ async function main() {
     eq(await page.locator("[data-suite-brief]").count(), 0, "planning stays out of the first step");
     eq(await page.locator("[data-suite-claims]").count(), 0, "claims stay out of the first step");
 
-    // ---- 第一步：多字段，右侧是「补充提示词」 ---------------------------------------------------
-    // 提炼已经放弃：输入侧回到多个各自独立、各自写清楚的字段，模型不再替你整理。右侧那一格就是补充提示词，
-    // 它有自己的名字和自己的通路（请求体的 supplement），不再是一个含糊的「输入资料」大框。
-    eq(await page.locator("[data-suite-prompt]").count(), 1, "基础资料 carries exactly one 补充提示词 field");
-    ok(await page.locator("[data-suite-prompt]").evaluate((element) => element.tagName === "TEXTAREA"),
-      "补充提示词 is a multi-line textarea");
-    ok(await page.locator(".suite-studio-supplement").boundingBox().then((box) => box.height >= 270),
-      "补充提示词 keeps the roomy multi-line area it always had");
-    ok(await page.locator("[data-suite-prompt]").getAttribute("maxlength") === "1000",
-      "补充提示词 is capped, with the counter showing the same limit");
-    const promptColumn = await page.locator('[data-suite-basic-column="prompt"]').innerText();
-    ok(/补充提示词/.test(promptColumn), "the field is named 补充提示词, not a vague 'input'");
-    for (const hint of ["内料颜色", "场景", "道具"]) {
-      ok(promptColumn.includes(hint) || (await page.locator("[data-suite-prompt]").getAttribute("placeholder") || "").includes(hint),
-        `the copy invites the user to write ${hint}`);
-    }
-    ok(/不改写|不翻译/.test(promptColumn),
-      "and says the user's own words are passed through untouched — no rewriting, no translating");
+    // ---- 第一步：基础资料先收齐产品身份，补充提示词不再作为独立字段 -----------------------------
+    // 产品身份在第一步填写；图片上传区域仍保持独立，便于用户先把事实和素材收齐。
+    eq(await page.locator("[data-suite-prompt]").count(), 0, "基础资料 no longer carries the meaningless 补充提示词 field");
+    eq(await page.locator('[data-suite-identity="productName"]').count(), 1, "基础资料 carries 产品名称");
+    eq(await page.locator('[data-suite-identity="brand"]').count(), 1, "基础资料 carries 品牌");
+    eq(await page.locator('[data-suite-identity="volume"]').count(), 1, "基础资料 carries 规格 / 容量");
     // 提炼那一整套必须真的没了，而不是藏起来。
     eq(await page.locator("[data-suite-parse-panel]").count(), 0, "提炼面板已经移除");
     eq(await page.locator("[data-suite-parse-button]").count(), 0, "解析按钮已经移除");
     eq(await page.locator("[data-suite-parsed]").count(), 0, "没有任何回显字段");
     eq(await page.locator("[data-suite-parse-stale]").count(), 0, "也没有 stale 提示");
-    ok(!/解析/.test(await page.locator('[data-suite-basic-column="prompt"]').innerText()),
-      "第一步的文案里不再出现「解析」");
+    ok(!/补充提示词|解析/.test(await page.locator('[data-suite-basic-column="identity"]').innerText()),
+      "第一步不再出现无效的补充提示词或解析入口");
 
     await page.setInputFiles('[data-suite-image-input="product"]',
       [{ name: "product.png", mimeType: "image/png", buffer: PNG_1X1 }]);
     await page.setInputFiles('[data-suite-image-input="reference"]',
       [{ name: "reference.png", mimeType: "image/png", buffer: PNG_1X1 }]);
-    await page.locator("[data-suite-prompt]").fill(SUPPLEMENT);
-    eq(await page.locator("[data-suite-prompt-count]").innerText(), `${SUPPLEMENT.length} / 1000`,
-      "the counter tracks 补充提示词 with the same 1000-character limit as before");
-    ok(/已填写/.test(await page.locator("[data-suite-prompt-hint]").innerText()), "the hint flips to ready");
-    // 打字本身不发任何请求：没有提炼，就没有「点一下解析」这一步。
+    await page.locator('[data-suite-identity="productName"]').fill("丝绒雾面唇釉");
+    await page.locator('[data-suite-identity="brand"]').fill("YOUR BRAND");
+    await page.locator('[data-suite-identity="volume"]').fill("3.5g");
+    // 基础信息输入本身不发网络请求，只有进入生成阶段才提交。
     eq(await submissionCalls(page), 0, "typing alone sends nothing");
     eq(await page.evaluate(() => window.__calls.length), 0, "and no request at all is made while the user types");
 
@@ -653,9 +629,7 @@ async function main() {
     eq(await page.locator('[data-suite-step="3"]').getAttribute("aria-current"), "step", "step three is 生成与交付");
     eq(await page.locator("[data-suite-next]").count(), 0, "the delivery step uses the generate button, not a plain advance button");
     eq(await page.locator("[data-suite-generate]").count(), 1, "the generate button exists");
-    eq(await page.locator('[data-suite-identity="productName"]').count(), 1);
-    eq(await page.locator('[data-suite-identity="brand"]').count(), 1);
-    eq(await page.locator('[data-suite-identity="volume"]').count(), 1);
+    eq(await page.locator('[data-suite-identity="productName"]').count(), 0, "产品名称不会在交付阶段重复填写");
     eq(await page.locator("[data-suite-image-model]").count(), 1,
       "delivery exposes a per-suite image model selector");
     deep(await page.locator("[data-suite-image-model] option").evaluateAll((options) => options.map((option) => option.value)),
@@ -666,29 +640,8 @@ async function main() {
 
     // Pre-flight validation must be readable and must not touch the network.
     // 没有提炼回填了，产品名与品牌本来就空着——这里删掉品牌，验的是必填拦截本身。
-    await page.locator('[data-suite-identity="productName"]').fill("");
-    await page.locator('[data-suite-identity="brand"]').fill("");
-    await page.locator("[data-suite-generate]").click();
-    eq(await page.locator("[data-suite-error]").count(), 1, "a missing product name surfaces a readable error");
-    ok(/产品名称/.test(await page.locator("[data-suite-error]").innerText()), "the error names the missing field");
-    eq(await submissionCalls(page), 0, "a failed pre-flight never hits the network");
-    await page.locator('[data-suite-identity="brand"]').fill("YOUR BRAND");
-    await page.locator("[data-suite-generate]").click();
-    eq(await submissionCalls(page), 0, "a missing brand is still caught before the network");
-
     // 生成前自检不放过任何一个空着的输入框：把第一步的补充提示词清空，生成必须被拦下、点名是哪一个框，
     // 并且一个请求都不发。这条路径是这次改动的重点——那个框从前就算写满了也进不了请求体。
-    await page.evaluate(() => window.__suite.setPrompt(""));
-    await page.locator("[data-suite-generate]").click();
-    await page.waitForSelector("[data-suite-error]");
-    ok(/补充提示词/.test(await page.locator("[data-suite-error]").innerText()),
-      "空着的补充提示词会被拦住，而且点名是哪一个框");
-    eq(await submissionCalls(page), 0, "被拦住时一个请求都没发出去");
-    await page.evaluate((value) => window.__suite.setPrompt(value), SUPPLEMENT);
-
-    await page.locator('[data-suite-identity="productName"]').fill("丝绒雾面唇釉");
-    await page.locator('[data-suite-identity="brand"]').fill("YOUR BRAND");
-    await page.locator('[data-suite-identity="volume"]').fill("3.5g");
     await page.waitForFunction(() => window.__savedSuiteWorkspace?.tasks?.[0]?.delivery?.volume === "3.5g");
     await page.evaluate(async () => {
       window.__suite.destroy();
@@ -704,12 +657,9 @@ async function main() {
       });
       await window.__suite.ready;
     });
-    eq(await page.locator('[data-suite-identity="productName"]').inputValue(), "丝绒雾面唇釉",
-      "a remounted suite restores its product name instead of asking for it again");
-    eq(await page.locator('[data-suite-identity="brand"]').inputValue(), "YOUR BRAND",
-      "a remounted suite restores its brand");
-    eq(await page.locator('[data-suite-identity="volume"]').inputValue(), "3.5g",
-      "a remounted suite restores its spec");
+    const remountedSummary = await page.locator('[data-suite-delivery-column="summary"]').innerText();
+    ok(/丝绒雾面唇釉/.test(remountedSummary), "a remounted suite restores its product name");
+    ok(/YOUR BRAND/.test(remountedSummary), "a remounted suite restores its brand");
     eq(await page.evaluate(() => window.__suite.readTask("v2-task").productImages.length), 1,
       "a remounted suite restores the uploaded product File from persistent storage");
     eq(await page.locator("[data-suite-image-model]").inputValue(), "gpt-image-2.5-flare",
@@ -718,13 +668,11 @@ async function main() {
     // 真实浏览器 IndexedDB：不是接口替身，刷新式重挂载仍应保留文本、模型和 File 对象。
     const realIdb = await setupPage(browser, {}, { realPersistence: true, ownerKey: "real-idb-user" });
     await driveToDelivery(realIdb);
-    await realIdb.locator('[data-suite-identity="productName"]').fill("真实存储测试产品");
-    await realIdb.locator('[data-suite-identity="brand"]').fill("IDB BRAND");
     await realIdb.locator("[data-suite-image-model]").selectOption("gpt-image-2.5-flare");
     await realIdb.waitForFunction(async () => {
       const store = window.FrameSuiteStudio.createSuiteStudioPersistence({ indexedDB });
       const workspace = await store.load("real-idb-user");
-      return workspace?.tasks?.[0]?.delivery?.productName === "真实存储测试产品";
+      return workspace?.tasks?.[0]?.delivery?.productName === "丝绒雾面唇釉";
     });
     await realIdb.evaluate(async () => {
       window.__suite.destroy();
@@ -739,10 +687,9 @@ async function main() {
       });
       await window.__suite.ready;
     });
-    eq(await realIdb.locator('[data-suite-identity="productName"]').inputValue(), "真实存储测试产品",
-      "real IndexedDB restores the current user's product name");
-    eq(await realIdb.locator('[data-suite-identity="brand"]').inputValue(), "IDB BRAND",
-      "real IndexedDB restores the current user's brand");
+    const realIdbSummary = await realIdb.locator('[data-suite-delivery-column="summary"]').innerText();
+    ok(/丝绒雾面唇釉/.test(realIdbSummary), "real IndexedDB restores the current user's product name");
+    ok(/YOUR BRAND/.test(realIdbSummary), "real IndexedDB restores the current user's brand");
     eq(await realIdb.locator("[data-suite-image-model]").inputValue(), "gpt-image-2.5-flare",
       "real IndexedDB restores the current user's selected image model");
     eq(await realIdb.evaluate(() => window.__suite.readTask("v2-task").productImages.length), 1,
@@ -775,7 +722,7 @@ async function main() {
       });
       await window.__suite.ready;
     });
-    eq(await realIdb.locator('[data-suite-identity="productName"]').inputValue(), "真实存储测试产品",
+    ok(/丝绒雾面唇釉/.test(await realIdb.locator('[data-suite-delivery-column="summary"]').innerText()),
       "returning to the first owner restores only that owner's suite workspace");
     await realIdb.close();
 
@@ -827,7 +774,7 @@ async function main() {
 
     eq(calls[3].url, "/api/suite-studio/generate", "the new generate endpoint is called last");
     deep(Object.keys(calls[3].json),
-      ["taskId", "productName", "brand", "brief", "supplement", "claims", "forbid", "productAssetIds", "referenceAssetIds", "volume", "modelConfig"],
+      ["taskId", "productName", "brand", "brief", "claims", "forbid", "productAssetIds", "referenceAssetIds", "volume", "modelConfig"],
       "the generate body includes the selected image model alongside the suite inputs");
     eq(calls[3].json.taskId, "task_v2", "the generate call targets the newly created task");
     eq(calls[3].json.productName, "丝绒雾面唇釉");
@@ -847,7 +794,6 @@ async function main() {
     // 本次改动的核心回归断言，走真实浏览器路径再核一遍：界面上的每一个可输入字段，值都必须能在
     // generate 请求体里逐字找到。死字段（能打字、值却出不去）只能靠这一条被发现。
     const typedOnScreen = [
-      ["补充提示词", "supplement", SUPPLEMENT],
       ["风格简报", "brief", BRIEF],
       ["产品名称", "productName", "丝绒雾面唇釉"],
       ["品牌", "brand", "YOUR BRAND"],
@@ -881,10 +827,9 @@ async function main() {
       "The object style summary is readable and never becomes [object Object]");
     eq(await page.locator("[data-suite-generate]").isDisabled(), false, "the button is usable again after success");
     eq(await page.locator("[data-suite-generate] > span").count(), 1, "the button restores its arrow after success");
-    // 交付前的那份清单也把补充提示词列出来了：用户看得到它真的进了这一次生成。
+    // 交付前的清单只展示真正会进入生成链路的字段。
     const deliverySummary = await page.locator('[data-suite-delivery-column="summary"]').innerText();
-    ok(/补充提示词/.test(deliverySummary), "「这次会用到什么」列出补充提示词");
-    ok(new RegExp(`${SUPPLEMENT.length} 字`).test(deliverySummary), "并给出它的字数，证明它没被丢掉");
+    ok(!/补充提示词/.test(deliverySummary), "交付摘要不再列出无效的补充提示词");
 
     // ---- 阶段二：逐图位真实进度轮询 ------------------------------------------------------------
     // The response carries six job ids; the wizard must query them in parallel, right away.
@@ -1196,17 +1141,16 @@ async function main() {
     await integration.getByRole("button", { name: "选择单色号模式" }).click();
     await integration.setInputFiles('[data-suite-image-input="product"]',
       [{ name: "product.png", mimeType: "image/png", buffer: PNG_1X1 }]);
-    await integration.locator("[data-suite-prompt]").fill(SUPPLEMENT);
+    await integration.locator('[data-suite-identity="productName"]').fill("丝绒雾面唇釉");
+    await integration.locator('[data-suite-identity="brand"]').fill("YOUR BRAND");
     // 输入侧不再有任何模型调用，所以「后端不可达」在这里只影响生成那一步。
     await integration.getByRole("button", { name: /保存并进入下一步/ }).click();
     eq(await integration.locator("[data-suite-brief]").count(), 1, "视觉策划 renders inside the real app shell");
-    eq(await integration.locator("[data-suite-prompt]").count(), 0, "补充提示词 留在第一步，不重复出现");
+    eq(await integration.locator("[data-suite-prompt]").count(), 0, "补充提示词不会出现在套图流程中");
     await integration.locator("[data-suite-brief]").fill(BRIEF);
     await integration.getByRole("button", { name: /保存并进入下一步/ }).click();
     eq(await integration.locator("[data-suite-generate]").count(), 1, "生成与交付 renders inside the real app shell");
-    eq(await integration.locator("[data-suite-identity]").count(), 3, "all three identity fields render");
-    await integration.locator('[data-suite-identity="productName"]').fill("丝绒雾面唇釉");
-    await integration.locator('[data-suite-identity="brand"]').fill("YOUR BRAND");
+    eq(await integration.locator("[data-suite-identity]").count(), 0, "identity fields are not duplicated in delivery");
     await integration.locator("[data-suite-generate]").click();
     await integration.waitForSelector("[data-suite-error]");
     const integrationError = await integration.locator("[data-suite-error]").innerText();

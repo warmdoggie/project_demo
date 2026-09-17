@@ -58,6 +58,8 @@ const STYLE_CONTRACT_POLICY = [
   "graphicLanguage must explain how the brand wordmark belongs to this visual vocabulary, but must not assign one fixed container, path or position to all six images. The slot planner chooses the concrete placement and treatment per frame. Never leave the brand out, and never make every slot repeat the same badge, band, stamp or corner mark.",
   "density must be honest about how full the frame is. A main image that carries a headline, a supporting line and a product should not be described as sparse.",
   "Answer every key in the contract, for the whole suite at once: this contract is shared by all six images, not repeated per image.",
+  "creativeIntent is the semantic spine of the suite. Write a free-English thesis that preserves any named theme, occasion, place or cultural reference in the brief, then state how a viewer should recognise it from visible art direction. Do not reduce a named theme to colour words or mood alone, and do not turn this into a fixed prop checklist.",
+  "When a brief names a theme, never put its defining symbols into the negative list. Describe the unwanted treatment instead — for example, reject toy-like plastic or costume-shop styling, while leaving the theme's symbols available for premium reinterpretation.",
   "palette has four fixed roles because six images must agree on which colour plays which part; what colour each role is stays entirely yours to describe.",
   "backgroundFamily is one shared description plus several distinct members: the description keeps the suite recognisably related, and each member is a concrete backdrop inside it. Give at least three members and make them genuinely different from each other.",
   // Settled by Gelly on 2026-09-14, and it is the line that separates what this contract may hold from what
@@ -109,6 +111,10 @@ const STYLE_CONTRACT_POLICY = [
  */
 const SUITE_CONTRACT_SCHEMA_EXAMPLE = Object.freeze({
   userStyleBrief: "<the user's brief, kept verbatim — do not rewrite or translate>",
+  creativeIntent: {
+    thesis: "<a free-English statement of the named creative intent that must survive into the suite>",
+    recognitionGoal: "<how the viewer should recognise that intent from visible art direction, not only colour or mood>"
+  },
   targetMarket: "<market code>",
   copyLanguage: "<language code for every word rendered inside the image>",
   palette: {
@@ -157,6 +163,7 @@ const SUITE_CONTRACT_SCHEMA_EXAMPLE = Object.freeze({
 const SUITE_CONTRACT_SCHEMA_NOTE = "Return the same keys with the same types; placeholders above describe what belongs in each field.";
 /** Every style value the model writes, so the example-reuse guard can compare field by field. */
 const STYLE_CONTRACT_PATHS = Object.freeze([
+  "creativeIntent.thesis", "creativeIntent.recognitionGoal",
   "palette.roles.primary", "palette.roles.secondary", "palette.roles.neutral", "palette.roles.accent",
   "palette.brightness", "lighting.keyLight", "lighting.fillLight", "lighting.shadowStyle",
   "lighting.contrast", "materialRendering", "typography.voice", "typography.scaleRatio",

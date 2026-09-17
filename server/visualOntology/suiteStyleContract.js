@@ -163,6 +163,19 @@ const MAX_SHORT_TEXT = 160;
 const MAX_LONG_TEXT = 800;
 
 /**
+ * The style fields describe how the suite looks. This companion carries why it looks that way: a
+ * named theme, occasion, place or cultural reference from the user's brief must survive the style
+ * extraction instead of being reduced to a palette and a mood. The values stay free text; this is not
+ * a theme catalogue or a list of required props.
+ */
+function defaultCreativeIntent(userStyleBrief = "") {
+  return {
+    thesis: "Translate the user's named creative intent into a premium, recognisable visual direction.",
+    recognitionGoal: "Any named theme, occasion, place or cultural reference must be recognisable from visible art direction, not only from colour or mood."
+  };
+}
+
+/**
  * Three times now a field has been moved from an enum to free text and its length bound was left at the
  * value that suited a token: `brightness` at 60 characters, then 160, both of which a real description
  * overran. The rule to apply when freeing a field is to give it `MAX_LONG_TEXT` unless it is genuinely
@@ -170,7 +183,7 @@ const MAX_LONG_TEXT = 800;
  */
 
 const CONTRACT_KEYS = Object.freeze([
-  "contractVersion", "targetMarket", "copyLanguage", "userStyleBrief", "palette", "lighting",
+  "contractVersion", "targetMarket", "copyLanguage", "userStyleBrief", "creativeIntent", "palette", "lighting",
   "materialRendering", "typography", "graphicLanguage", "backgroundFamily", "density", "mood",
   "negatives", "fingerprint"
 ]);
@@ -253,6 +266,11 @@ function validateSuiteStyleContract(contract) {
     fail("SUITE_STYLE_COPY_LANGUAGE_UNSUPPORTED", `copyLanguage 只支持 ${SUPPORTED_COPY_LANGUAGES.join(" / ")}`, { actual: copyLanguage });
   }
   const userStyleBrief = requireText(contract.userStyleBrief, "userStyleBrief", 2000);
+  const creativeIntentDraft = requireFreeObject(contract.creativeIntent, ["thesis", "recognitionGoal"], "creativeIntent");
+  const creativeIntent = Object.freeze({
+    thesis: requireText(creativeIntentDraft.thesis, "creativeIntent.thesis", MAX_LONG_TEXT),
+    recognitionGoal: requireText(creativeIntentDraft.recognitionGoal, "creativeIntent.recognitionGoal", MAX_LONG_TEXT)
+  });
 
   // The four palette roles stay structural: six images sharing one palette need to agree on which
   // colour plays which part. What colour that is stays entirely free.
@@ -316,6 +334,7 @@ function validateSuiteStyleContract(contract) {
     targetMarket,
     copyLanguage,
     userStyleBrief,
+    creativeIntent,
     palette: Object.freeze(palette),
     lighting,
     materialRendering,
@@ -363,6 +382,7 @@ function suiteStyleFingerprint(contract) {
     lighting: contract.lighting,
     materialRendering: contract.materialRendering,
     typography: contract.typography,
+    creativeIntent: contract.creativeIntent,
     graphicLanguage: contract.graphicLanguage,
     backgroundFamily: contract.backgroundFamily,
     density: contract.density,
@@ -382,10 +402,14 @@ function assertFingerprintMatches(contract) {
 
 /** Fill in the fingerprint and validate. The model returns every field except the fingerprint. */
 function createSuiteStyleContract(input) {
+  const creativeIntent = input && input.creativeIntent
+    ? input.creativeIntent
+    : defaultCreativeIntent(input?.userStyleBrief);
   const draft = {
     targetMarket: DEFAULT_TARGET_MARKET,
     copyLanguage: DEFAULT_COPY_LANGUAGE,
     ...input,
+    creativeIntent,
     contractVersion: SUITE_STYLE_CONTRACT_VERSION
   };
   draft.fingerprint = suiteStyleFingerprint(draft);
@@ -414,6 +438,7 @@ function buildDefaultSuiteStyleContract(input = {}) {
   const brief = String(input.userStyleBrief || "").trim();
   return createSuiteStyleContract({
     userStyleBrief: brief || "no style brief was available; using the neutral default commercial style",
+    creativeIntent: defaultCreativeIntent(brief),
     targetMarket: input.targetMarket || DEFAULT_TARGET_MARKET,
     copyLanguage: input.copyLanguage || DEFAULT_COPY_LANGUAGE,
     palette: {
@@ -463,7 +488,7 @@ function buildDefaultSuiteStyleContract(input = {}) {
 
 /** Top-level field groups that can be kept or replaced one at a time. */
 const SALVAGE_BRANCHES = Object.freeze([
-  "palette", "lighting", "materialRendering", "typography",
+  "creativeIntent", "palette", "lighting", "materialRendering", "typography",
   "graphicLanguage", "backgroundFamily", "density", "mood", "negatives"
 ]);
 

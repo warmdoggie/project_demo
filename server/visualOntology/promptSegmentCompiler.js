@@ -99,6 +99,8 @@ function candidate(section, sourceRef, rule) {
 
 function styleLines(contract) {
   return [
+    `创意主旨：${contract.creativeIntent.thesis}`,
+    `主题识别标准：${contract.creativeIntent.recognitionGoal}`,
     `配色：主色 ${contract.palette.roles.primary}；辅助色 ${contract.palette.roles.secondary}；中性色 ${contract.palette.roles.neutral}；点缀色 ${contract.palette.roles.accent}；整体明度 ${contract.palette.brightness}`,
     `光线：主光 ${contract.lighting.keyLight}；补光 ${contract.lighting.fillLight}；阴影 ${contract.lighting.shadowStyle}；反差 ${contract.lighting.contrast}`,
     `材质表现：${contract.materialRendering.join("；")}`,
@@ -257,6 +259,8 @@ function renderImagePrompt({ facts, styleEn, card, plan, contract, platformNegat
 /** English rendering of the shared style, for the image prompt. */
 function styleLinesEn(contract) {
   return [
+    `Creative intent: ${contract.creativeIntent.thesis}`,
+    `Theme recognition goal: ${contract.creativeIntent.recognitionGoal}`,
     `Palette: primary ${contract.palette.roles.primary}; secondary ${contract.palette.roles.secondary}; neutral ${contract.palette.roles.neutral}; accent ${contract.palette.roles.accent}; overall brightness ${contract.palette.brightness}.`,
     `Lighting: key light ${contract.lighting.keyLight}; fill ${contract.lighting.fillLight}; shadows ${contract.lighting.shadowStyle}; contrast ${contract.lighting.contrast}.`,
     `Material rendering: ${contract.materialRendering.join("; ")}.`,

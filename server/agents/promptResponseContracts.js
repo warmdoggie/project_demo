@@ -104,6 +104,10 @@ const CREATIVE_EXAMPLE = Object.freeze({
 // local schema, so it must never carry a finished art direction, product, prop or copy to imitate.
 const SUITE_STYLE_CONTRACT_EXAMPLE = Object.freeze({
   userStyleBrief: "<user brief, verbatim>",
+  creativeIntent: {
+    thesis: "<free English statement of the named creative intent that must survive into the suite>",
+    recognitionGoal: "<free English recognition goal based on visible art direction, not only colour or mood>"
+  },
   palette: {
     roles: {
       primary: "<free English primary-colour description>",

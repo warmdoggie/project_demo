@@ -35,6 +35,10 @@ const SLOT_INSTANCES = ["suite_slot_01", "suite_slot_02", "suite_slot_03", "suit
 
 function contract() {
   return createSuiteStyleContract({
+    creativeIntent: {
+      thesis: "A premium Halloween beauty campaign with bold editorial typography.",
+      recognitionGoal: "The image must read unmistakably as Halloween through visible art direction, not merely a dark palette."
+    },
     userStyleBrief: "豆沙色系，温柔雾面",
     palette: {
       roles: { primary: "dusty rose #B57A7A", secondary: "warm cream #E8D5CE", neutral: "pale greige #C9BEB8", accent: "caramel rose #9E6B6B" },
@@ -311,6 +315,10 @@ async function main() {
     assert.equal(/[\u4e00-\u9fff]/.test(prompt.imagePrompt), false,
       "The image prompt carries no Chinese at all — it goes straight to the generator");
     assert.equal(prompt.imagePrompt.includes("must be in English"), true, "The image prompt pins the on-image copy language");
+    assert.match(prompt.imagePrompt, /Halloween/i,
+      "The final image prompt retains the named creative theme");
+    assert.match(prompt.imagePrompt, /unmistakably as Halloween/i,
+      "The final image prompt retains the theme recognition goal");
     assert.equal(prompt.imagePrompt.includes("Set no text at all in this frame"), true,
       "Without copy the frame is told to stay wordless");
     assert.equal(prompt.imagePrompt.includes(card0Job(prompt)), true, "The image prompt states the slot job");

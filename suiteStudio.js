@@ -10,28 +10,8 @@
     multi: ["基础资料", "色号编排", "视觉策划", "生成与交付"]
   });
 
+  // 旧草稿可能仍带有 prompt 字段，因此暂时保留它的状态兼容接口；新界面不再展示或提交该字段。
   const PROMPT_LIMIT = 1000;
-  const PROMPT_ROWS = 10;
-
-  // · 输入侧：多个各自独立的字段，每一个都必须真的被发出去 -------------------------------
-  //
-  // 这里曾经是一个大自由输入框 + 一次服务端「解析」：用户随便写，模型整理成七个字段再回显确认。方案已废弃——
-  // 提炼读错时用户拿到的字段跟他写的对不上，而回显只是把「静默失效」换成了「静默读错」。所以输入侧回到多个各
-  // 自独立、各自写清楚的字段：产品图、参考图、补充提示词（基础资料步），风格简报、卖点、禁止（视觉策划步）。
-  // 产品保真由产品图与 L0 公共事实统一负责，不再让用户重复填写“保持”。
-  //
-  // 回到独立字段的前提，是每一个能打字的字段都真的被发出去。这正是最初的那个 bug：「补充提示词」
-  // （`data-suite-prompt` / `task.prompt`）从来没有被任何代码读过，设计师把一整段风格简报写进去，一个字都没
-  // 进提示词。所以它现在有自己的通路：请求体的 `supplement`，由服务端逐字接进风格输入的第二段
-  // （server/services/suiteOntologyPipelineService.js `composeSuiteStyleInput`），并且有回归断言钉住
-  // 「请求体里必须出现这个框里的字」——一个用户能打字、值却出不了输入框的字段，必须被测试挡住。
-  //
-  // 字符上限沿用 PROMPT_LIMIT：`data-suite-prompt-count` 在冻结的 126 用例里被钉死为「N / 1000」
-  // （verifySuiteStudio.js:303 是字面量），所以这个框仍是 1000 字。
-  const PROMPT_PLACEHOLDER = "必填。写你希望 AI 知道、别处没写的信息：特殊工艺、必须点名的元素、"
-    + "内料颜色、场景与道具、任何补充要求。你写的原话会一起交给模型，不改写、不翻译。";
-  const SUPPLEMENT_HINT_EMPTY = "必填。这里写的原话会跟风格简报一起交给模型，不改写、不翻译。";
-  const SUPPLEMENT_HINT_READY = "已填写。";
 
   // Step · 视觉策划 is the highest-leverage step: the thickness of the style brief decides
   // the quality of the generated suite. It is a free-form brief, never a list of presets.
@@ -294,10 +274,6 @@
     const brand = String(input.brand ?? "").trim();
     const volume = String(input.volume ?? "").trim();
     const brief = String(input.brief ?? "").trim();
-    // 补充提示词走它自己的通路。它和风格简报是两个不同的输入，谁都不能代替谁：风格简报是效果最强的杠杆
-    // （实测 76 字能出好图、17 字出不来），补充提示词是用户自己写的补充要求。两者都由服务端逐字接进风格
-    // 输入，不被模型改写、不被翻译（见 server/services/suiteOntologyPipelineService.js）。
-    const supplement = String(input.supplement ?? "").trim();
     const claims = parseLineList(input.claims);
     const forbid = parseLineList(input.forbid);
     const productAssetIds = parseLineList(input.productAssetIds);
@@ -317,7 +293,6 @@
       productName,
       brand,
       brief,
-      supplement,
       claims,
       forbid,
       productAssetIds,
@@ -455,12 +430,15 @@
       if (!task?.mode) return "请先选择套图模式";
       if (task.currentStep !== 1) return null;
       if (!task.productImages.length) return "请先添加至少 1 张产品图";
-      if (!task.prompt.trim()) return "请先填写补充提示词";
+      const delivery = deliveryRecord(task.id);
+      if (!delivery.productName.trim()) return "请先填写产品名称";
+      if (!delivery.brand.trim()) return "请先填写品牌";
       return null;
     }
 
     function isBasicInfoReady(task) {
-      return Boolean(task?.productImages?.length) && Boolean(task.prompt.trim());
+      const delivery = task ? deliveryRecord(task.id) : null;
+      return Boolean(task?.productImages?.length) && Boolean(delivery?.productName.trim()) && Boolean(delivery?.brand.trim());
     }
 
     function addImages(taskId, field, incoming) {
@@ -1142,32 +1120,14 @@
         </div>`;
     }
 
-    // 补充提示词是用户自己写的补充要求，风格简报是效果最强的杠杆，两者都会原样交给模型。所以这个框的文案只
-    // 说「你写什么」和「它去哪」，不再提「整理成字段」——提炼已经不做，用户看到的就是最终会发出去的东西。
-    function promptHintCopy(task) {
-      return task.prompt.trim() ? SUPPLEMENT_HINT_READY : SUPPLEMENT_HINT_EMPTY;
-    }
-
-    function renderPromptField(task) {
-      return `<div class="suite-studio-field">
-          <div class="suite-studio-field-head">
-            <h3>补充提示词 <b class="suite-studio-badge is-required">必填</b></h3>
-            <span class="suite-studio-field-count" data-suite-prompt-count>${task.prompt.length} / ${PROMPT_LIMIT}</span>
-          </div>
-          <textarea class="suite-studio-prompt suite-studio-supplement" data-suite-prompt aria-label="补充提示词" rows="${PROMPT_ROWS}" maxlength="${PROMPT_LIMIT}" placeholder="${escapeHtml(PROMPT_PLACEHOLDER)}">${escapeHtml(task.prompt)}</textarea>
-          <div class="suite-studio-field-foot">
-            <p class="suite-studio-field-hint${task.prompt.trim() ? " is-ready" : ""}" data-suite-prompt-hint>${promptHintCopy(task)}</p>
-          </div>
-        </div>`;
-    }
-
     function renderBasicInfo(task) {
+      const delivery = state.readDelivery(activeTaskId);
       return `<div class="suite-studio-basic-grid">
+          <div class="suite-studio-basic-column" data-suite-basic-column="identity">
+            ${DELIVERY_FIELDS.map((key) => renderIdentityField(delivery, key)).join("")}
+          </div>
           <div class="suite-studio-basic-column" data-suite-basic-column="media">
             ${IMAGE_FIELD_KEYS.map((field) => renderImageField(task, field)).join("")}
-          </div>
-          <div class="suite-studio-basic-column" data-suite-basic-column="prompt">
-            ${renderPromptField(task)}
           </div>
         </div>`;
     }
@@ -1288,10 +1248,10 @@
     function renderDeliverySummary(task, delivery) {
       const plan = state.readPlanning(activeTaskId);
       const rows = [
+        ["品牌", delivery.brand || "未填写"],
+        ["规格 / 容量", delivery.volume || "未填写"],
         ["产品图", `${task.productImages.length} 张`],
         ["参考图", `${task.referenceImages.length} 张`],
-        // 这一行是给用户看的清单：这两个框里的原话会一起交给模型，谁都没被改写。
-        ["补充提示词", `${task.prompt.trim().length} 字`],
         ["风格简报", `${plan.brief.trim().length} 字`],
         ["卖点", `${parseLineList(plan.claims).length} 条`],
         ["禁止", `${parseLineList(plan.forbid).length} 条`]
@@ -1480,9 +1440,6 @@
       const running = ["running", "cancelling", "interrupted"].includes(gen.status);
       return `<div class="suite-studio-delivery" data-suite-delivery>
           <div class="suite-studio-basic-grid">
-            <div class="suite-studio-basic-column" data-suite-delivery-column="identity">
-              ${DELIVERY_FIELDS.map((key) => renderIdentityField(delivery, key)).join("")}
-            </div>
             <div class="suite-studio-basic-column" data-suite-delivery-column="summary">
               ${renderDeliverySummary(task, delivery)}
             </div>
@@ -1604,11 +1561,7 @@
           hint.classList.toggle("is-ready", Boolean(files.length));
         }
       });
-      const promptHint = root.querySelector("[data-suite-prompt-hint]");
-      if (promptHint) {
-        promptHint.textContent = promptHintCopy(task);
-        promptHint.classList.toggle("is-ready", Boolean(task.prompt.trim()));
-      }
+      DELIVERY_FIELDS.forEach((field) => syncIdentityCount(field));
       syncNextButton(task);
       renderRailStatus();
     }
@@ -1659,7 +1612,7 @@
     }
 
     function syncIdentityCount(key) {
-      if (!isDeliveryStage()) return;
+      if (!isBasicInfoStage() && !isDeliveryStage()) return;
       const delivery = state.readDelivery(activeTaskId);
       const count = root.querySelector(`[data-suite-identity-count="${key}"]`);
       if (count) count.textContent = `${delivery[key].length} / ${IDENTITY_LIMIT}`;
@@ -1728,7 +1681,6 @@
     function preflightError(task, delivery, plan) {
       if (!task?.mode) return "请先选择套图模式。";
       if (!task.productImages.length) return "请先回到「基础资料」添加至少 1 张产品图。";
-      if (!task.prompt.trim()) return "请先回到「基础资料」填写补充提示词。";
       if (plan.brief.trim().length < BRIEF_MIN_CHARS) return `请先回到「视觉策划」填写风格简报（至少 ${BRIEF_MIN_CHARS} 字）。`;
       if (!delivery.productName.trim()) return "请先填写产品名称。";
       if (!delivery.brand.trim()) return "请先填写品牌。";
@@ -1811,8 +1763,6 @@
           brand: delivery.brand,
           volume: delivery.volume,
           brief: plan.brief,
-          // 补充提示词就是第一步那个框里的原文，逐字发出去。以前它到这一行就断了——没有任何代码读它。
-          supplement: task.prompt,
           claims: plan.claims,
           forbid: plan.forbid,
           productAssetIds,
@@ -1885,8 +1835,7 @@
       const files = imageFiles(event.clipboardData?.files || []);
       if (!files.length) return;
       const hasText = Boolean(event.clipboardData?.getData?.("text/plain"));
-      const inPrompt = Boolean(event.target?.closest?.("[data-suite-prompt]"));
-      if (!(inPrompt && hasText)) event.preventDefault();
+      if (hasText) event.preventDefault();
       const field = focusedImageField || activeImageField;
       addImages(files, field);
       setFieldNote(field, `${files.length} 张图片已加入${IMAGE_FIELDS[field].label}`);
@@ -2021,23 +1970,6 @@
     });
 
     root.addEventListener("input", (event) => {
-      const prompt = event.target.closest?.("[data-suite-prompt]");
-      if (prompt) {
-        const value = state.setPrompt(activeTaskId, prompt.value);
-        if (prompt.value !== value) prompt.value = value;
-        const count = root.querySelector("[data-suite-prompt-count]");
-        if (count) count.textContent = `${value.length} / ${PROMPT_LIMIT}`;
-        const task = state.readTask(activeTaskId);
-        if (!task) return;
-        const hint = root.querySelector("[data-suite-prompt-hint]");
-        if (hint) {
-          hint.textContent = promptHintCopy(task);
-          hint.classList.toggle("is-ready", Boolean(task.prompt.trim()));
-        }
-        syncNextButton(task);
-        renderRailStatus();
-        return;
-      }
       const brief = event.target.closest?.("[data-suite-brief]");
       if (brief) {
         const value = state.setBrief(activeTaskId, brief.value);
@@ -2062,6 +1994,8 @@
         const value = state.setDeliveryField(activeTaskId, field, identity.value);
         if (identity.value !== value) identity.value = value;
         syncIdentityCount(field);
+        syncNextButton(state.readTask(activeTaskId));
+        renderRailStatus();
       }
     });
 
@@ -2176,7 +2110,6 @@
     IMAGE_LIMITS,
     PRODUCT_ASSET_TYPE,
     PROMPT_LIMIT,
-    PROMPT_ROWS,
     REFERENCE_ASSET_TYPE,
     SLOT_LABELS,
     SLOT_STATUS_LABELS,
