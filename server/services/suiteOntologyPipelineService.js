@@ -1311,6 +1311,7 @@ async function generateSuiteFromInput({ input = {}, actorInput } = {}) {
       slotId: item.slotType,
       slotInstanceId: item.slotInstanceId,
       headline: (copy.slots[item.slotType] || {}).headline || "",
+      imagePrompt: item.imagePrompt || "",
       imagePromptChars: String(item.imagePrompt || "").length
     })),
     jobs: queued.jobs,

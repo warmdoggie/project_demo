@@ -154,7 +154,8 @@ async function main() {
       productPlacement: "placement",
       productBase: `base ${slotId}`,
       props: [],
-      graphicTreatment: `graphic ${slotId}`
+      graphicTreatment: `graphic ${slotId}`,
+      themeExpression: `theme treatment ${slotId}`
     },
     variations: []
   }));

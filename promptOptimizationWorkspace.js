@@ -1639,6 +1639,10 @@ if (typeof document !== "undefined") (function definePromptOptimizationWorkspace
     const generated = [...state.jobs, ...state.versions].some((entry) => (
       (entry?.job || entry)?.promptOptimizationItemId === item.id
     ));
+    const executionPrompt = item.renderedPromptText || item.imagePrompt || "";
+    const executionPromptMarkup = executionPrompt
+      ? `<label><span>实际执行 Prompt（本次已送入模型）</span><textarea rows="10" readonly data-temu-execution-prompt>${escape(executionPrompt)}</textarea></label>`
+      : "";
     const itemStatus = saving ? "保存中…" : generating ? "正在启动生成…" : "等待审核";
     const actions = state.readOnly
       ? '<div class="temu-item-actions"><span data-temu-item-status>\u53ea\u8bfb</span></div>'
@@ -1647,10 +1651,11 @@ if (typeof document !== "undefined") (function definePromptOptimizationWorkspace
       <header><div><small>第 ${escape(item.slotIndex)} 张 · ${escape(item.slotType || item.slotId)}</small><h4>${escape(item.objective)}</h4></div><span>Prompt V${item.promptVersion}</span></header>
       <div class="temu-locked-facts"><b>不可改写的产品事实</b><div>${lockedFacts || "<span>以标准产品图为准</span>"}</div></div>
       <label><span>图片内英文广告文案</span><input value="${escape(item.englishAdCopy)}" data-temu-english-copy${identityOwned ? " readonly" : ""}></label>
-      <p class="temu-copy-meaning"><b>中文释义：</b>${escape(item.englishAdCopyChineseMeaning || "请按已核验卖点理解英文原文")}</p>
-      <p class="temu-copy-note">成图使用上方英文原文；中文释义仅供审核，不会传给生图模型。</p>
-      <label><span>中文生图 Prompt</span><textarea rows="8" data-temu-prompt${identityOwned ? " readonly" : ""}>${escape(item.chinesePrompt)}</textarea></label>
-      <details class="temu-technical-details"><summary>技术详情</summary><pre>${escape(JSON.stringify(item.creativePlan || {}, null, 2))}</pre></details>
+       <p class="temu-copy-meaning"><b>中文释义：</b>${escape(item.englishAdCopyChineseMeaning || "请按已核验卖点理解英文原文")}</p>
+       <p class="temu-copy-note">成图使用上方英文原文；中文释义仅供审核，不会传给生图模型。</p>
+       <label><span>中文生图 Prompt</span><textarea rows="8" data-temu-prompt${identityOwned ? " readonly" : ""}>${escape(item.chinesePrompt)}</textarea></label>
+       ${executionPromptMarkup}
+       <details class="temu-technical-details"><summary>技术详情</summary><pre>${escape(JSON.stringify(item.creativePlan || {}, null, 2))}</pre></details>
       ${actions}
     </article>`;
   }

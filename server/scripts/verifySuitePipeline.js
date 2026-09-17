@@ -61,7 +61,8 @@ function expression(seed) {
     productPlacement: `the product occupies the lower-right third (${seed})`,
     productBase: "no pedestal; the tube stands on its own base",
     props: [`prop ${seed}`],
-    graphicTreatment: "one hairline rule and one small badge"
+    graphicTreatment: "one hairline rule and one small badge",
+    themeExpression: `Halloween is expressed through ${seed}-specific editorial tension, not a repeated prop`
   };
 }
 
@@ -331,6 +332,10 @@ async function main() {
   prompts.prompts.forEach((prompt, index) => {
     assert.equal(prompt.imagePrompt.includes(assembled.plans[index].expressions.graphicTreatment), true,
       `${prompt.slotId} receives its own graphic treatment`);
+    assert.equal(prompt.imagePrompt.includes("Theme treatment for this frame:"), true,
+      `${prompt.slotId} receives a dedicated theme treatment instruction`);
+    assert.equal(prompt.imagePrompt.includes(assembled.plans[index].expressions.themeExpression), true,
+      `${prompt.slotId} receives its own theme expression`);
   });
   const comparisonImagePrompt = prompts.prompts.find((prompt) => prompt.slotId === "comparison").imagePrompt;
   assert.match(comparisonImagePrompt, /one clearly visible difference between the untreated and treated states/i,

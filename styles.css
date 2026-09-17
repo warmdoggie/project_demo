@@ -3472,6 +3472,25 @@ textarea {
   cursor: pointer;
 }
 
+.prompt-view-action {
+  position: absolute;
+  z-index: 8;
+  left: 10px;
+  bottom: 10px;
+  padding: 7px 10px;
+  border: 1px solid rgba(255, 255, 255, .75);
+  border-radius: 8px;
+  color: #fff;
+  background: rgba(32, 38, 55, .82);
+  font-weight: 800;
+  cursor: pointer;
+}
+
+.prompt-view-action:hover,
+.prompt-view-action:focus-visible {
+  background: rgba(72, 83, 112, .96);
+}
+
 .generated-delete-action {
   position: absolute;
   top: 8px;
@@ -13674,6 +13693,31 @@ body[data-view="skuImage"] .context-task-sidebar [data-generation-task-group="sk
   font-style: normal;
   text-align: right;
   font-variant-numeric: tabular-nums;
+}
+.suite-studio-slot-prompt { grid-column: 1 / -1; }
+.suite-studio-slot-prompt summary {
+  width: fit-content;
+  padding: 4px 9px;
+  border: 1px solid rgba(82, 110, 200, .28);
+  border-radius: 7px;
+  color: #3d55ad;
+  background: rgba(240, 244, 255, .8);
+  cursor: pointer;
+  font-size: 11.5px;
+  font-weight: 700;
+}
+.suite-studio-slot-prompt textarea {
+  display: block;
+  width: 100%;
+  box-sizing: border-box;
+  margin-top: 8px;
+  padding: 9px;
+  border: 1px solid rgba(148, 163, 184, .25);
+  border-radius: 8px;
+  color: #26314a;
+  background: #fff;
+  font: 12px/1.6 Consolas, "Courier New", monospace;
+  resize: vertical;
 }
 .suite-studio-slot-error { grid-column: 1 / -1; color: #a63a32; font-size: 11.5px; line-height: 1.6; }
 

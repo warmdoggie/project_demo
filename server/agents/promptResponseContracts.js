@@ -152,7 +152,8 @@ const SLOT_CREATIVE_PLANS_EXAMPLE = Object.freeze({
         productPlacement: "<free English product-placement description>",
         productBase: "<free English grounding description>",
         props: [],
-        graphicTreatment: "<free English graphic-treatment description>"
+        graphicTreatment: "<free English graphic-treatment description>",
+        themeExpression: "<free English description of how this frame expresses the user's named theme>"
       }
     }
   ]

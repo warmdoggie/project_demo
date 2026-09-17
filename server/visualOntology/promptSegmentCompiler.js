@@ -235,6 +235,7 @@ function renderImagePrompt({ facts, styleEn, card, plan, contract, platformNegat
     craft.push(`How the product is supported: ${plan.expressions.productBase}.`);
     if (plan.expressions.props.length) craft.push(`Props: ${plan.expressions.props.join(", ")}.`);
     craft.push(`Graphics: ${plan.expressions.graphicTreatment}.`);
+    craft.push(`Theme treatment for this frame: ${plan.expressions.themeExpression}.`);
   }
   if (craft.length) paragraphs.push(craft.join(" "));
 
@@ -390,7 +391,8 @@ function compileSlotPrompt(input = {}) {
           `产品在画面里的位置：${plan.expressions.productPlacement}`,
           `产品承托：${plan.expressions.productBase}`,
           ...(plan.expressions.props.length ? [`道具：${plan.expressions.props.join("、")}`] : []),
-          `图形处理：${plan.expressions.graphicTreatment}`
+          `图形处理：${plan.expressions.graphicTreatment}`,
+          `主题表达：${plan.expressions.themeExpression}`
         ]
         : ["（无创意提案，仅按图位义务与共享风格编译）"]
     },

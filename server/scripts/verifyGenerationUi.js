@@ -359,6 +359,7 @@ expect(lifecycle.summarizeRevisionResults([rejectedRevision("network unavailable
 const root = path.join(__dirname, "..", "..");
 const html = fs.readFileSync(path.join(root, "index.html"), "utf8");
 const app = fs.readFileSync(path.join(root, "app.js"), "utf8");
+const promptWorkspace = fs.readFileSync(path.join(root, "promptOptimizationWorkspace.js"), "utf8");
 
 function verifyFailedPromptSlotWithoutImageCanRetryInPlace() {
   const appended = [];
@@ -405,6 +406,64 @@ function verifyFailedPromptSlotWithoutImageCanRetryInPlace() {
 
   expect(appended.some((node) => node.className === "fidelity-retry-action" && node.textContent === "重新生成此图"),
     "A failed Prompt image slot exposes in-place regeneration even when no image version exists");
+}
+
+function verifyGeneratedPromptSlotExposesPromptAction() {
+  const appended = [];
+  const selector = { disabled: false, title: "" };
+  const versionLabel = { textContent: "原版 V1" };
+  const artboard = {
+    dataset: {}, hidden: false,
+    querySelector: (selectorName) => selectorName === ".slot-select"
+      ? selector
+      : selectorName === ".artboard-version" ? versionLabel : null,
+    classList: { add() {} },
+    prepend() {},
+    append: (node) => appended.push(node)
+  };
+  const elements = new Map([
+    [".temu-suite-history-actions", { hidden: false }],
+    ["#temuViewHistory", { hidden: false }],
+    ["#canvasStatus", { textContent: "" }],
+    ["#temuResultStatus", { textContent: "" }]
+  ]);
+  let focusedSlot = null;
+  const source = app.slice(app.indexOf("function legacySuiteArtboardCount()"), app.indexOf("function promptSuiteDetail"));
+  const context = {
+    activeGenerationReadOnly: false,
+    API_BASE_URL: "",
+    clearGeneratedPreview() {},
+    imageUrlFromAsset: () => "/mock/prompt-action.png",
+    document: {
+      createElement: () => ({ addEventListener(type, handler) { this[type] = handler; }, setAttribute() {} }),
+      querySelector: (selectorName) => elements.get(selectorName) || null,
+      querySelectorAll: (selectorName) => selectorName === ".suite-artboard" ? [artboard] : []
+    },
+    FrameWorkspaceAccess: { canMutate: () => true },
+    GenerationLifecycle: lifecycle,
+    suiteRevisionSelectionState,
+    window: { TemuPromptOptimization: { focusPromptItem: (slotInstanceId) => { focusedSlot = slotInstanceId; } } }
+  };
+  context.globalThis = context;
+  vm.runInNewContext(`${source}\nglobalThis.testRenderSuiteJob = renderSuiteJob;`, context,
+    { filename: "generated-prompt-slot-action.behavior.js" });
+
+  context.testRenderSuiteJob({
+    task: { id: "task_prompt_action", ownerUserId: "designer_1" },
+    job: {
+      id: "job_prompt_action", taskId: "task_prompt_action", requestedCount: 1,
+      slots: [{ id: "slot_prompt_action", slotInstanceId: "suite_slot_01", index: 1, status: "succeeded", promptOptimizationItemId: "prompt_item_01" }]
+    },
+    versions: [{ id: "version_prompt_action", slotId: "suite_slot_01", promptOptimizationItemId: "prompt_item_01", assetId: "asset_prompt_action", versionNumber: 1 }],
+    assets: [{ id: "asset_prompt_action", url: "/mock/prompt-action.png" }]
+  });
+
+  const promptAction = appended.find((node) => node.className === "prompt-view-action");
+  expect(promptAction && promptAction.textContent === "查看 Prompt",
+    "A generated Prompt image slot exposes a direct view-Prompt action");
+  promptAction.click({ preventDefault() {}, stopPropagation() {} });
+  expect(focusedSlot === "suite_slot_01",
+    "View Prompt focuses the matching persisted Prompt item instead of opening the image lightbox");
 }
 
 async function verifySuiteRevisionRefreshCannotBreakAcceptedSubmission() {
@@ -699,6 +758,10 @@ expect(app.includes("GenerationLifecycle.pollPromptSuiteTask"), "Prompt suite ca
 expect(app.includes("verificationStatus: entry.verificationStatus"), "Prompt suite canvas should retain projected fidelity state");
 expect(app.includes("fidelity-review-action"), "Manual review slots expose a review action");
 expect(app.includes("fidelity-retry-action"), "Failed fidelity slots should expose a targeted regeneration action");
+expect(app.includes("prompt-view-action"), "Generated suite slots should expose a direct Prompt-view action");
+expect(styles.includes(".prompt-view-action"), "The Prompt-view action should have dedicated result-card styling");
+expect(promptWorkspace.includes("item.renderedPromptText"), "Prompt view should expose the actual execution Prompt when it exists");
+expect(promptWorkspace.includes("实际执行 Prompt"), "Prompt view should label the actual execution Prompt clearly");
 expect(app.includes("async function reuseLibraryAssets"), "Generation should convert library selections to task assets");
 expect(app.includes("/assets/from-reference-library"), "Generation should reuse library files without uploading them again");
 expect(!app.includes("suiteOpenToken"), "Suite polling should not retain the legacy global token");
@@ -836,6 +899,7 @@ expect(app.includes("所选参考素材已被删除，请重新选择后再试")
   await verifyMissingDetailFetchesAuthoritativeTask();
   await verifyAbortedTaskOpenCannotApply();
   verifyFailedPromptSlotWithoutImageCanRetryInPlace();
+  verifyGeneratedPromptSlotExposesPromptAction();
   await verifySuiteRevisionRefreshCannotBreakAcceptedSubmission();
   await verifyRejectedSuiteRevisionRestoresSubmittedArtboard();
   verifySuiteRevisionSelectionReasons();

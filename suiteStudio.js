@@ -1315,7 +1315,7 @@
           </figure>`;
     }
 
-    function renderSlotRow(entry, headline) {
+    function renderSlotRow(entry, headline, imagePrompt = "") {
       const stateLabel = entry.failed ? "失败"
         : entry.stalled ? "状态未知"
           : slotStatusLabel(entry.slotStatus);
@@ -1324,12 +1324,16 @@
       const errorLine = entry.failed && entry.errorMessage
         ? `<span class="suite-studio-slot-error">${escapeHtml(entry.errorMessage)}</span>`
         : "";
+      const promptPanel = imagePrompt
+        ? `<details class="suite-studio-slot-prompt"><summary>查看 Prompt</summary><textarea rows="8" readonly aria-label="${escapeHtml(entry.label)}实际执行 Prompt">${escapeHtml(imagePrompt)}</textarea></details>`
+        : "";
       return `<li class="suite-studio-slot-row${entry.failed ? " is-failed" : ""}" data-suite-result-slot="${escapeHtml(entry.slotId)}" data-suite-slot-job="${escapeHtml(entry.jobId)}" data-suite-slot-state="${escapeHtml(entry.status)}">
             ${renderSlotImage(entry)}
             <span class="suite-studio-slot-name">${escapeHtml(entry.label)}</span>
             <span class="suite-studio-slot-headline">${escapeHtml(headline)}</span>
             <span class="suite-studio-slot-state${stateClass}">${stateLabel}</span>
             <span class="suite-studio-slot-progress" data-suite-slot-progress="${progress}"><span class="suite-studio-slot-bar"><i style="width:${progress}%"></i></span><em>${progress}%</em></span>
+            ${promptPanel}
             ${errorLine}
           </li>`;
     }
@@ -1345,7 +1349,10 @@
       const failed = suiteFailedCount(entries);
       const progress = suiteOverallProgress(entries);
       const rows = entries.length
-        ? entries.map((entry) => renderSlotRow(entry, String(promptBySlot.get(entry.slotId)?.headline || "").trim())).join("")
+        ? entries.map((entry) => {
+          const prompt = promptBySlot.get(entry.slotId) || {};
+          return renderSlotRow(entry, String(prompt.headline || "").trim(), String(prompt.imagePrompt || "").trim());
+        }).join("")
         : `<li class="suite-studio-slot-row"><span class="suite-studio-slot-name">服务端没有返回任何图位，请稍后重试。</span></li>`;
       return `<div class="suite-studio-result-body" data-suite-result-body>
           <h3 class="suite-studio-result-title">生成进度</h3>

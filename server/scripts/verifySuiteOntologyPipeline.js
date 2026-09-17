@@ -84,7 +84,8 @@ function rawPlans(cards) {
         productPlacement: "the product occupies the lower-right third",
         productBase: `the product rests on ${slotId}-specific support`,
         props: [],
-        graphicTreatment: `one graphic device for ${slotId}`
+        graphicTreatment: `one graphic device for ${slotId}`,
+        themeExpression: `the theme is expressed through a distinct treatment for ${slotId}`
       }
     }))
   };

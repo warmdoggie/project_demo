@@ -3749,6 +3749,20 @@ function renderSuiteJob(detail) {
     });
     artboard.append(deleteAction);
     }
+    if (slot.promptOptimizationItemId) {
+      const promptAction = document.createElement("button");
+      promptAction.type = "button";
+      promptAction.className = "prompt-view-action";
+      promptAction.setAttribute("aria-label", `查看第 ${slot.index} 张图片的 Prompt`);
+      promptAction.title = "查看本次实际执行的 Prompt";
+      promptAction.textContent = "查看 Prompt";
+      promptAction.addEventListener("click", (event) => {
+        event.preventDefault();
+        event.stopPropagation();
+        window.TemuPromptOptimization?.focusPromptItem?.(slot.slotInstanceId);
+      });
+      artboard.append(promptAction);
+    }
     if (slot.status === "manual_review_required") {
       const badge = document.createElement("span");
       badge.className = "suite-fidelity-badge";
@@ -3903,6 +3917,7 @@ function clearGeneratedPreview(container) {
   container?.querySelectorAll(".suite-fidelity-badge").forEach((item) => item.remove());
   container?.querySelectorAll(".fidelity-review-action").forEach((item) => item.remove());
   container?.querySelectorAll(".generated-delete-action").forEach((item) => item.remove());
+  container?.querySelectorAll(".prompt-view-action").forEach((item) => item.remove());
   container?.classList.remove("has-generated-preview", "missing-generated-preview");
 }
 

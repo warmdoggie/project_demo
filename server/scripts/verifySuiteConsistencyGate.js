@@ -40,7 +40,7 @@ function rawPlans(cards) {
       slotId,
       rationale: `${slotId} 按它自己的使命组织画面`,
       variations: cards[slotId].variationAxes.map((fieldId) => ({ fieldId, candidates: legalCandidates(fieldId) })),
-      expressions: { layoutGrammar: layoutFor(slotId), productPlacement: "the product occupies the lower-right third", productBase: `承托方式（${slotId}）`, props: [], graphicTreatment: `图形处理（${slotId}）` }
+      expressions: { layoutGrammar: layoutFor(slotId), productPlacement: "the product occupies the lower-right third", productBase: `承托方式（${slotId}）`, props: [], graphicTreatment: `图形处理（${slotId}）`, themeExpression: `theme expression（${slotId}）` }
     }))
   };
 }
@@ -121,7 +121,7 @@ function main() {
         slotId,
         rationale: `${slotId} 的理由`,
         variations: [],
-        expressions: { layoutGrammar: "所有图都用同一种居中版式", productPlacement: "产品都在正中央", productBase: "底座", props: [], graphicTreatment: "the same diagonal teal band behind the product" }
+        expressions: { layoutGrammar: "所有图都用同一种居中版式", productPlacement: "产品都在正中央", productBase: "底座", props: [], graphicTreatment: "the same diagonal teal band behind the product", themeExpression: "the same theme treatment in every frame" }
       }))
     }
   });

@@ -44,8 +44,8 @@ const SLOT_CREATIVE_PLAN_VERSION = "slot-creative-plan-v1";
  * state where the product sits — for every slot, as its own field — is the same fix that stopped a shade
  * code from becoming the main-image headline: turn the requirement into something the plan must answer.
  */
-const EXPRESSION_KEYS = Object.freeze(["layoutGrammar", "productPlacement", "productBase", "props", "graphicTreatment"]);
-const FREE_TEXT_KEYS = Object.freeze(["layoutGrammar", "productBase", "graphicTreatment"]);
+const EXPRESSION_KEYS = Object.freeze(["layoutGrammar", "productPlacement", "productBase", "props", "graphicTreatment", "themeExpression"]);
+const FREE_TEXT_KEYS = Object.freeze(["layoutGrammar", "productBase", "graphicTreatment", "themeExpression"]);
 const MAX_CANDIDATES = 3;
 const MAX_PROPS = 4;
 /**
@@ -72,7 +72,8 @@ const SLOT_CREATIVE_PLANS_SCHEMA_EXAMPLE = Object.freeze({
       productPlacement: "<where the product is, its scale, and what it is doing>",
       productBase: "<what supports or grounds the product; use none when appropriate>",
       props: ["<a prop justified by this slot and brief; otherwise return an empty array>"],
-      graphicTreatment: "<the slot-specific use of the suite's graphic language>"
+      graphicTreatment: "<the slot-specific use of the suite's graphic language>",
+      themeExpression: "<how this frame expresses the user's named theme through its own scene, light, material, person or graphic treatment>"
     }
   }]
 });
@@ -95,6 +96,7 @@ const SLOT_CREATIVE_POLICY = [
   "Treat styleContract.graphicLanguage as a vocabulary to reinterpret, not a literal overlay to copy six times. Give every slot its own graphicTreatment and its own brand-wordmark integration; vary form, scale, path and placement while preserving the shared visual character.",
   "variations is a legacy compatibility field. Return it as an empty array for every plan.",
   "For the expressive axes write your own concrete wording: the layout grammar, what the product rests on, which props appear (if any), and how graphics are layered. Describe the intended result precisely enough to draw it.",
+  "For every slot, write a distinct themeExpression explaining how that frame expresses the user's named theme through its own scene, light, material, person or graphic treatment. Preserve the meaning of the theme, but do not turn it into a fixed prop checklist or repeat one cue in every frame.",
   "Prefer specific over tidy: '产品压在右下角，标题沿左上角斜向排开' beats '非对称构图'.",
   "**The example in the contract shows structure only.** It belongs to a different product and an unrelated brief. Do not reuse its props, its layout wording, its support surface or its graphic treatment — choose what fits THIS suite's brief, and choose nothing where nothing fits. An empty props list is a valid answer; a borrowed prop is not.",
   "Give a one-sentence rationale per slot saying how that image achieves its job.",
@@ -246,7 +248,8 @@ function validateRawExpressions(value, path) {
     layoutGrammar: requireText(value.layoutGrammar, `${path}.layoutGrammar`),
     productPlacement: requireText(value.productPlacement, `${path}.productPlacement`),
     productBase: requireText(value.productBase, `${path}.productBase`),
-    graphicTreatment: requireText(value.graphicTreatment, `${path}.graphicTreatment`)
+    graphicTreatment: requireText(value.graphicTreatment, `${path}.graphicTreatment`),
+    themeExpression: requireText(value.themeExpression, `${path}.themeExpression`)
   };
   const props = value.props;
   if (!Array.isArray(props) || props.length > MAX_PROPS) {
