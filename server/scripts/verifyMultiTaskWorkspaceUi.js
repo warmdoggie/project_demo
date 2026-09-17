@@ -120,7 +120,7 @@ assert.equal(grouped.suite.latest.id, "suite_new");
 assert.deepEqual(grouped.suite.entries.map((entry) => entry.id), ["suite_new", "suite_old"]);
 assert.equal(grouped.single.count, 0);
 assert.equal(grouped.single.latest, null);
-assert.equal(grouped.precision.latest.id, "precision_new");
+assert.equal(grouped.precision, undefined, "Retired precision tasks must not receive an active sidebar group");
 assert.ok(grouped.single_conversation,
   "The task list must expose a conversational single-image group");
 assert.equal(grouped.single_conversation?.latest.id, "conversation_new",
@@ -152,7 +152,6 @@ async function verifyNewSkuWaitsForWorkspaceDeactivation() {
   await startNewGenerationWorkflow("sku_image", {
     clearActive: async () => newWorkflowEffects.push("clear"),
     createDraft: (workflowType) => newWorkflowEffects.push(`draft:${workflowType}`),
-    resetPrecision: () => newWorkflowEffects.push("precision"),
     resetSku: () => newWorkflowEffects.push("sku"),
     showView: (view) => newWorkflowEffects.push(`view:${view}`)
   });
@@ -171,7 +170,6 @@ async function verifyHomepageEntryCreatesIsolatedSuiteAndSingleDrafts() {
     }),
     getTaskList: () => ({ refresh: async () => { refreshes += 1; } }),
     clearActive: async () => {},
-    resetPrecision() {},
     resetSku() {},
     showView() {}
   });
@@ -415,7 +413,6 @@ async function verifyTerminalActivationEvictionAndTransientRetention() {
         async setWorkspaceLoadError(ref, error) { loadErrors.push({ ref, error }); }
       },
       FrameSingleWorkspace: { resetSingleTask() { projectionEffects.push("single:reset"); } },
-      PrecisionWorkspace: { reset() { projectionEffects.push("precision:reset"); } },
       FrameSkuImageWorkspace: { newTask() { projectionEffects.push("sku:new"); } }
     },
     getTaskList: () => ({
@@ -447,7 +444,6 @@ async function verifyTerminalActivationEvictionAndTransientRetention() {
 
   const terminalWorkflows = [
     ["single", "single:reset"],
-    ["precision", "precision:reset"],
     ["sku_image", "sku:new"]
   ];
   for (const [workflowType, expectedEffect] of terminalWorkflows) {
@@ -458,8 +454,8 @@ async function verifyTerminalActivationEvictionAndTransientRetention() {
     assert.equal(projectionEffects.at(-1), expectedEffect, `Terminal ${workflowType} must clear its visible projection`);
     assert.equal(activeRef, null);
   }
-  assert.deepEqual(projectionEffects, ["single:reset", "precision:reset", "sku:new"]);
-  assert.equal(refreshCount, 4);
+  assert.deepEqual(projectionEffects, ["single:reset", "sku:new"]);
+  assert.equal(refreshCount, 3);
   assert.deepEqual(views, ["request", "promptOptimization"],
     "Terminal suite eviction leaves the editor while transient errors retain it for retry");
   assert.equal(isTerminalServerTaskLoadError(Object.assign(new Error(), { status: 403 })), true);
@@ -826,11 +822,12 @@ assert(html.indexOf('id="generationTaskSidebar"') > html.indexOf('</div>\n\n    
 assert(html.includes('id="newSuiteTask"'));
 assert(html.includes('id="newSingleTask"'));
 assert(html.includes('id="newSkuImageTask"'));
-assert(html.includes('id="newPrecisionTask"'));
-for (const workflow of ["suite", "single", "single_conversation", "sku_image", "precision"]) {
+assert(!html.includes('id="newPrecisionTask"'));
+for (const workflow of ["suite", "single", "single_conversation", "sku_image"]) {
   assert(html.includes(`data-generation-task-group="${workflow}"`));
   assert(html.includes(`data-task-workflow="${workflow}"`));
 }
+assert(!html.includes('data-generation-task-group="precision"'));
 assert(
   styles.includes('body[data-view="singleConversation"] .context-task-sidebar [data-generation-task-group="single_conversation"]'),
   "The conversational view must reveal its own task group"
@@ -848,7 +845,6 @@ assert(workspaceTaskListSource.includes("GROUPED_WORKFLOWS.forEach((item) => exp
 assert(workspaceTaskListSource.includes("setActiveWorkflow"),
   "The task list exposes a current-module isolation control");
 assert(html.indexOf('data-generation-task-group="single"') < html.indexOf('data-generation-task-group="sku_image"'));
-assert(html.indexOf('data-generation-task-group="sku_image"') < html.indexOf('data-generation-task-group="precision"'));
 assert(html.includes('id="generationTaskDeleteDialog"'));
 assert(html.includes("data-confirm-task-delete"));
 assert(html.includes("data-task-delete-title"));

@@ -11,9 +11,9 @@
     generating: "生成中", waiting_review: "待确认", partial_failed: "部分失败", failed: "失败",
     partial_cancelled: "部分完成后暂停", cancelled: "已暂停", completed: "已完成"
   };
-  const GROUPED_WORKFLOWS = Object.freeze(["suite", "single", "single_conversation", "sku_image", "precision"]);
+  const GROUPED_WORKFLOWS = Object.freeze(["suite", "single", "single_conversation", "sku_image"]);
   const SUMMARY_ACTIVE_STATES = new Set(["submitting", "queued", "generating", "partial_completed"]);
-  const DEFAULT_TITLES = { suite: "未命名套图", single: "未命名单图", single_conversation: "未命名对话式单图", sku_image: "未命名 SKU 图", precision: "未命名精修" };
+  const DEFAULT_TITLES = { suite: "未命名套图", single: "未命名单图", single_conversation: "未命名对话式单图", sku_image: "未命名 SKU 图" };
   const SINGLE_STAGE_LABELS = {
     running: "生成中",
     submitting: "正在提交 APIMart",

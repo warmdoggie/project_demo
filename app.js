@@ -106,14 +106,8 @@ async function saveLocalDraftBeforeDispose({ userId, draft, capture, dispose = (
 }
 
 async function startNewGenerationWorkflow(workflowType, {
-  clearActive = () => {}, createDraft, resetPrecision = () => {}, resetSku = () => {}, showView: showTargetView = () => {}
+  clearActive = () => {}, createDraft, resetSku = () => {}, showView: showTargetView = () => {}
 }) {
-  if (workflowType === "precision") {
-    await clearActive();
-    resetPrecision();
-    showTargetView("precision");
-    return;
-  }
   if (workflowType === "sku_image") {
     await clearActive();
     resetSku();
@@ -127,7 +121,6 @@ function createGenerationWorkflowEntry({
   getCoordinator = () => null,
   getTaskList = () => null,
   clearActive = async () => {},
-  resetPrecision = () => {},
   resetSku = () => {},
   showView: showTargetView = () => {}
 } = {}) {
@@ -142,7 +135,6 @@ function createGenerationWorkflowEntry({
     const result = await startNewGenerationWorkflow(workflowType, {
       clearActive,
       createDraft: (nextWorkflowType) => coordinator.createDraft(nextWorkflowType),
-      resetPrecision,
       resetSku,
       showView: showTargetView
     });
@@ -519,7 +511,6 @@ function createGenerationActivationErrorReporter({
       clearActiveProjection(ref) {
         if (ref.workflowType === "suite") return suiteWorkspace?.evictWorkspace?.(ref);
         if (ref.workflowType === "single") return workspaceRoot.FrameSingleWorkspace?.resetSingleTask?.();
-        if (ref.workflowType === "precision") return workspaceRoot.PrecisionWorkspace?.reset?.();
         if (ref.workflowType === "sku_image") return workspaceRoot.FrameSkuImageWorkspace?.newTask?.();
       }
     });
@@ -668,11 +659,6 @@ const views = {
     el: document.querySelector("#singleConversationView"),
     eyebrow: "可选新模式",
     title: "对话式单图"
-  },
-  precision: {
-    el: document.querySelector("#precisionView"),
-    eyebrow: "精确制作",
-    title: "精确需求制作 + AI 辅助"
   },
   productLibrary: {
     el: document.querySelector("#productLibraryView"),
@@ -876,7 +862,6 @@ const launchGenerationWorkflow = createGenerationWorkflowEntry({
     await generationWorkspaceCoordinator.deactivate();
     generationActiveWorkspaceRef = null;
   },
-  resetPrecision: () => window.PrecisionWorkspace?.reset?.(),
   resetSku: () => window.FrameSkuImageWorkspace?.newTask?.(),
   showView
 });
@@ -943,10 +928,7 @@ async function disposeGenerationWorkspace() {
     console.error("[single-workspace-purge]", error);
   });
   singleConversationWorkspace?.reset?.();
-  window.PrecisionWorkspace?.reset?.();
   window.FrameSkuImageWorkspace?.newTask?.();
-  const precisionButton = document.querySelector("#newPrecisionTask");
-  if (precisionButton) precisionButton.onclick = null;
 }
 
 async function initializeGenerationWorkspace(user, sessionToken = generationWorkspaceSessionEpoch.current()) {
@@ -1028,13 +1010,6 @@ async function initializeGenerationWorkspace(user, sessionToken = generationWork
             await singleConversationWorkspace?.openServerTask?.(workspace, context);
           }
         },
-        precision: async () => {
-          showView("precision");
-          if (context.workspaceRef.source === "local-draft") {
-            throw new Error("Precision local drafts are not supported");
-          }
-          await window.PrecisionWorkspace?.open?.({ taskId: workspace.task.id }, context);
-        },
         sku_image: async () => {
           showView("skuImage");
           await window.FrameSkuImageWorkspace?.openServerTask?.(workspace, context);
@@ -1054,8 +1029,7 @@ async function initializeGenerationWorkspace(user, sessionToken = generationWork
       promptOptimization: "suite",
       single: "single",
       singleConversation: "single_conversation",
-      skuImage: "sku_image",
-      precision: "precision"
+      skuImage: "sku_image"
     })[document.body.dataset.view] || null,
     createWorkflow: launchGenerationWorkflow,
     removeServerTaskFromSidebar: (taskId) => apiRequest(`/api/tasks/${encodeURIComponent(taskId)}/sidebar-removal`, { method: "POST" }),
@@ -1068,7 +1042,6 @@ async function initializeGenerationWorkspace(user, sessionToken = generationWork
       if (deleted.workflowType === "single_conversation") singleConversationWorkspace?.evictWorkspace?.(deleted);
       if (!wasActive || !targetStillActive()) return;
       if (deleted.workflowType === "single") await window.FrameSingleWorkspace?.resetSingleTask?.();
-      if (deleted.workflowType === "precision") window.PrecisionWorkspace?.reset?.();
       if (deleted.workflowType === "sku_image") window.FrameSkuImageWorkspace?.newTask?.();
       if (!targetStillActive()) return;
       generationActiveWorkspaceRef = null;
@@ -1264,7 +1237,7 @@ function showView(requestedName) {
   });
   document.querySelector("#pageEyebrow").textContent = views[name].eyebrow;
   document.querySelector("#pageTitle").textContent = views[name].title;
-  document.querySelector(".main").classList.toggle("canvas-mode", name === "single" || name === "singleConversation" || name === "precision");
+  document.querySelector(".main").classList.toggle("canvas-mode", name === "single" || name === "singleConversation");
   if (name === "singleConversation") document.querySelector(".main").scrollTop = 0;
   if (name === "suiteStudio" && !suiteStudioWorkspace) {
     suiteStudioWorkspace = window.FrameSuiteStudio.mount({
@@ -1284,7 +1257,6 @@ function showView(requestedName) {
     });
   }
   if (name === "commerce") void commerceDashboard.open();
-  if (name === "precision" && window.PrecisionWorkspace) window.PrecisionWorkspace.open();
   if (name === "skuImage") window.FrameSkuImageWorkspace?.open();
   if (name === "singleConversation" && !singleConversationWorkspace) {
     singleConversationWorkspace = window.FrameSingleConversationWorkspace.mount({
@@ -1359,11 +1331,6 @@ document.querySelectorAll("[data-method]").forEach((button) => {
         notice.textContent = error.message || "新建任务失败，请重试。";
         notice.classList.add("show");
       });
-      return;
-    }
-    if (method === "precision") {
-      notice.classList.remove("show");
-      showView(method);
       return;
     }
     notice.textContent = "暂不支持这种制作方式。";
@@ -6403,13 +6370,8 @@ function mountImageModelControls() {
     [defaultSelector, { includeFollowDefault: false, useDefaultModel: true }],
     [document.querySelector("#singleImageModelSelect"), {}],
     [document.querySelector("#skuImageModelSelect"), {}],
-    ...((window.FRAME_PRECISION_EDIT_MODE || "guided_edit") === "guided_edit"
-      ? [[document.querySelector("#precisionImageModelSelect"), {}]]
-      : []),
     [document.querySelector("#temuImageModelSelect"), {}]
   ];
-  const precisionModelControl = document.querySelector("#precisionImageModelControl");
-  if (precisionModelControl) precisionModelControl.hidden = (window.FRAME_PRECISION_EDIT_MODE || "guided_edit") !== "guided_edit";
   const render = () => selectors.forEach(([select, options]) => imageModelSelection.mountSelector(select, options));
   render();
   defaultSelector?.addEventListener("change", async () => {
@@ -6445,7 +6407,6 @@ window.FrameSkuImageWorkspace?.mount({
   onTaskCreated: () => generationWorkspaceTaskList?.refresh?.(),
   onSubmissionAccepted: () => generationWorkspaceTaskList?.refresh?.()
 });
-window.PrecisionWorkspace?.mount({ request: apiRequest, imageModelSelection });
 productStandardizationAvailability.initialize();
 
 const requestedView = new URLSearchParams(window.location.search).get("view");

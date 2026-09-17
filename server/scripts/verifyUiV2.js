@@ -90,7 +90,6 @@ const navigationLabels = [
   "AI 套图策划",
   "AI 单张制作",
   "AI SKU 图",
-  "精确需求制作",
   "商品库",
   "AI 视觉研究",
   "保存历史",
@@ -101,9 +100,10 @@ const navigationSection = html.slice(
   html.indexOf("</nav>", html.indexOf('<nav class="nav-list"')) + 6
 );
 expect(/<button class="nav-item" data-view="single" hidden\s/.test(navigationSection), "The legacy AI single-image dock entry should remain in code but stay hidden");
-expect(/<button class="nav-item" data-view="precision" hidden\s/.test(navigationSection), "The precision dock entry should remain in code but stay hidden");
+expect(!navigationSection.includes('data-view="precision"'), "The retired precision dock entry must be removed");
 expect(/<button class="nav-item" data-view="workspace" hidden\s/.test(navigationSection), "The artist workspace dock entry should remain in code but stay hidden");
-expect(html.includes('id="singleView"') && html.includes('id="precisionView"'), "Hidden dock entries must keep their underlying workspace implementations");
+expect(html.includes('id="singleView"'), "The hidden legacy single-image dock entry must keep its underlying workspace implementation");
+expect(!html.includes('id="precisionView"'), "The retired precision workspace implementation must be removed");
 expect(html.includes('id="workspaceView"'), "Hiding the artist workspace entry must keep its underlying page implementation");
 const navigationItemCount = (navigationSection.match(/<button class="nav-item(?:\s|\")/g) || []).length;
 expect(navigationItemCount > 0, "The dock should expose semantic navigation items");
@@ -120,7 +120,7 @@ expect(html.includes('data-method="singleConversation"'), "The method picker sho
 expect(html.includes('id="singleConversationView"'), "Conversational single-image implementation should remain available for later tuning");
 const singleConversationView = html.slice(
   html.indexOf('id="singleConversationView"'),
-  html.indexOf('id="precisionView"')
+  html.indexOf('id="historyView"')
 );
 expect(!singleConversationView.includes('id="singleConversationImageType"'), "Conversational creation should rely on the user's prompt instead of an image-type selector");
 expect(singleConversationView.includes('id="singleConversationFiles"'), "Conversational creation should expose one ordered P-image input");

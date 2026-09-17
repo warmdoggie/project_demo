@@ -51,18 +51,9 @@ function loadController({ request, getCurrentUser, storage }) {
 }
 
 async function main() {
-  const appSource = fs.readFileSync(path.join(root, "app.js"), "utf8");
   const serverSource = fs.readFileSync(path.join(root, "server", "index.js"), "utf8");
-  const precisionSource = fs.readFileSync(path.join(root, "precisionWorkspace.js"), "utf8");
-  const htmlSource = fs.readFileSync(path.join(root, "index.html"), "utf8");
   assert.equal(serverSource.includes('"/imageModelSelection.js"'), true,
     "the server must expose the global image model controller loaded by every generation entry");
-  assert.equal(appSource.includes('precisionModelControl.hidden = (window.FRAME_PRECISION_EDIT_MODE || "guided_edit") !== "guided_edit"'), true,
-    "strict exact-edit mode hides selectable models that lack a verified region contract");
-  assert.equal(precisionSource.includes('((window.FRAME_PRECISION_EDIT_MODE || "guided_edit") === "guided_edit" ? {'), true,
-    "precision sends selectable overrides only through the guided-edit path");
-  assert.equal(htmlSource.includes('id="precisionImageModelControl"'), true,
-    "the precision model control has a stable capability-visibility target");
   const initial = loadController({ request: async () => ({ models: catalog, defaultModelId: GPT }) });
   assert.equal(initial.getDefaultModelId(), GPT, "the client starts with GPT Image 2 as the default");
   const authenticatedRequests = [];
@@ -218,7 +209,7 @@ async function main() {
   assert.equal(refreshedIdentitySelector.options.some((option) => option.value === GPT), false,
     "catalog notifications rerender the locked selector with the current allowed models");
 
-  console.log(JSON.stringify({ ok: true, cases: 25, providerCalls: 0 }));
+  console.log(JSON.stringify({ ok: true, cases: 22, providerCalls: 0 }));
 }
 
 main().catch((error) => {

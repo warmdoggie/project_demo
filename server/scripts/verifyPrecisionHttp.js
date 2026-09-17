@@ -23,6 +23,8 @@ async function main() {
   process.env.DEFAULT_ADMIN_NAME = "Precision HTTP Admin";
   // Keep a local .env from overriding the Provider selected by each test request.
   process.env.AI_PROVIDER = "";
+  process.env.PROMPT_PIPELINE_DEFAULT = "legacy_v5";
+  process.env.PROMPT_PIPELINE_IDENTITY_CREATIVE_ENABLED = "false";
 
   const apimartProvider = require("../providers/apimartProvider");
   const mockProvider = require("../providers/mockProvider");

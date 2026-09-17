@@ -1589,7 +1589,7 @@ function verifyStaticUiContracts() {
 
   const homepageMarkup = html.match(/<section class="method-home-layout"[\s\S]*?<\/section>/)?.[0] || "";
   assert.ok(homepageMarkup.includes("<strong>单张制图</strong>"), "Homepage method 02 uses the shortened title");
-  assert.ok(homepageMarkup.includes("<strong>精确修图</strong>"), "Homepage method 03 uses the shortened title");
+  assert.ok(!homepageMarkup.includes("<strong>精确修图</strong>"), "Homepage no longer exposes the retired precision method");
   assert.ok(!homepageMarkup.includes("method-status"), "Homepage method cards do not show availability badges");
   for (const required of [
     'class="method-home-layout"', 'class="method-creation-zone"', 'class="method-tool-zone"',

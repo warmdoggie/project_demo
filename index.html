@@ -30,7 +30,6 @@
             <span class="nav-label">对话式单图</span>
           </button>
         <button class="nav-item" data-view="skuImage" aria-label="AI SKU 图"><span class="nav-icon" aria-hidden="true"><span class="sku-letter-icon">S</span></span><span class="nav-label">AI SKU 图</span></button>
-        <button class="nav-item" data-view="precision" hidden aria-label="精确需求制作"><span class="nav-icon" aria-hidden="true"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="5"></circle><path d="M12 2v4M12 18v4M2 12h4M18 12h4"></path><circle cx="12" cy="12" r="1"></circle></svg></span><span class="nav-label">精确需求制作</span></button>
         <button class="nav-item" data-view="productLibrary" aria-label="商品库">
           <span class="nav-icon" aria-hidden="true">
             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m4 8 8-4 8 4-8 4-8-4Z"></path><path d="m4 8 8 4 8-4v8l-8 4-8-4V8Z"></path><path d="M12 12v8"></path></svg>
@@ -86,10 +85,6 @@
       <div class="generation-nav-group" data-generation-task-group="sku_image">
         <button type="button" class="context-task-heading" data-task-workflow="sku_image"><span><small>SKU TASKS</small><strong>SKU 图任务</strong></span><b class="generation-task-count" data-task-group-count hidden>0</b></button>
         <section class="generation-task-group-panel"><button type="button" class="generation-task-new" id="newSkuImageTask" data-task-group-new>＋ 新建 SKU 图</button><div class="generation-task-list" data-task-group-list></div><button type="button" class="generation-task-all" data-task-group-all hidden>查看全部 0 个任务</button></section>
-      </div>
-      <div class="generation-nav-group" data-generation-task-group="precision">
-        <button type="button" class="context-task-heading" data-task-workflow="precision"><span><small>PRECISION TASKS</small><strong>精修任务</strong></span><b class="generation-task-count" data-task-group-count hidden>0</b></button>
-        <section class="generation-task-group-panel"><button type="button" class="generation-task-new" id="newPrecisionTask" data-task-group-new>＋ 新建精修</button><div class="generation-task-list" data-task-group-list></div><button type="button" class="generation-task-all" data-task-group-all hidden>查看全部 0 个任务</button></section>
       </div>
     </aside>
 
@@ -161,14 +156,6 @@
                 <span class="method-action">进入对话式单图 <i>→</i></span>
               </button>
 
-              <button type="button" class="method-card" data-method="precision">
-                <span class="method-number">03</span>
-                <span class="method-icon">⌖</span>
-                <strong>精确修图</strong>
-                <p>按明确要求精修已有版本，支持指定替换、精确排版、人工交付和版本审核。</p>
-                <span class="method-meta"><b>质量优先</b></span>
-                <span class="method-action">进入精修画布 <i>→</i></span>
-              </button>
             </div>
           </div>
           <div class="method-tool-zone">
@@ -805,114 +792,6 @@
               </div>
             </form>
           </main>
-        </div>
-      </section>
-
-      <section class="view canvas-view" id="precisionView">
-        <div class="suite-page-head">
-          <button type="button" class="back-link" data-back="request">← 返回主页</button>
-          <div>
-            <span class="tag">方式 03</span>
-            <strong>精确需求制作 + AI 辅助</strong>
-          </div>
-        </div>
-
-        <div class="creator-shell precision-creator-shell">
-          <aside class="brief-inspector">
-            <div class="inspector-title">
-              <span>03</span>
-              <div><strong>精确制作单</strong><small>PRECISION BRIEF</small></div>
-            </div>
-            <div class="inspector-scroll">
-              <div class="precision-source-delivery" aria-live="polite">
-                <span>交付尺寸</span>
-                <strong id="precisionDeliverySize">随原稿</strong>
-                <small>按原稿像素尺寸记录，不强制 1:1</small>
-              </div>
-              <label class="suite-field"><span>完整排版要求</span><textarea id="precisionLayout">严格保持现有构图、模特位置和文案区不变。</textarea></label>
-              <label class="suite-field"><span>风格与人群</span><textarea id="precisionStyle">高级商业摄影；欧美 25–35 岁女性，真实自然。</textarea></label>
-              <label class="suite-field"><span>模特年龄段 / 细节</span><input id="precisionModelProfile" value="25–35 岁；手部姿势、肤色与光影保持不变"></label>
-              <label class="suite-field"><span>文案位置</span><input id="precisionCopyPlacement" value="左上区域，位置和字号不变"></label>
-              <label class="suite-field"><span>产品角度要求</span><input id="precisionProductAngle" value="沿用原稿角度；替换物朝向必须一致"></label>
-
-            </div>
-          </aside>
-
-          <section class="canvas-workspace precision-workspace">
-            <div class="canvas-toolbar">
-              <div><span class="canvas-dot"></span><strong>精修对照画布</strong><small id="precisionCanvasStatus">等待上传原稿</small></div>
-              <div class="canvas-tools"><button type="button">−</button><span>68%</span><button type="button">＋</button><i></i><button type="button">⌗</button></div>
-            </div>
-            <section class="precision-materials-bar">
-              <div class="frame-label"><span>MATERIALS</span><b>精修素材</b></div>
-              <div class="precision-material-pickers">
-                <div class="precision-material-picker-wrap">
-                  <input type="file" id="precisionSourceFile" accept="image/*" data-precision-role="source_image" hidden>
-                  <button type="button" class="precision-material-picker" data-reference-library-target="precisionSourceFile">
-                    <span>＋</span><span><strong>待精修原稿</strong><small id="precisionSourceLabel">从素材库选择 · 必选</small></span>
-                  </button>
-                </div>
-                <div class="precision-material-picker-wrap">
-                  <input type="file" id="precisionReplacementFile" accept="image/*" multiple data-precision-role="replacement_reference" hidden>
-                  <button type="button" class="precision-material-picker" data-reference-library-target="precisionReplacementFile">
-                    <span>＋</span><span><strong>指定替换参照</strong><small id="precisionReplacementLabel">从素材库选择</small></span>
-                  </button>
-                  <div class="precision-reference-list" id="precisionReplacementList" data-precision-reference-list="precisionReplacementFile" aria-live="polite"></div>
-                </div>
-                <div class="precision-material-picker-wrap">
-                  <input type="file" id="precisionAngleFile" accept="image/*" multiple data-precision-role="product_angle" hidden>
-                  <button type="button" class="precision-material-picker" data-reference-library-target="precisionAngleFile">
-                    <span>＋</span><span><strong>产品角度图</strong><small id="precisionAngleLabel">从素材库选择</small></span>
-                  </button>
-                  <div class="precision-reference-list" data-precision-reference-list="precisionAngleFile" aria-live="polite"></div>
-                </div>
-                <div class="precision-material-picker-wrap">
-                  <input type="file" id="precisionLayoutFile" accept="image/*" multiple data-precision-role="layout_reference" hidden>
-                  <button type="button" class="precision-material-picker" data-reference-library-target="precisionLayoutFile">
-                    <span>＋</span><span><strong>排版参考图</strong><small id="precisionLayoutLabel">从素材库选择</small></span>
-                  </button>
-                  <div class="precision-reference-list" data-precision-reference-list="precisionLayoutFile" aria-live="polite"></div>
-                </div>
-              </div>
-            </section>
-            <div class="precision-compare-stage">
-              <section class="precision-frame source-frame">
-                <div class="frame-label"><span>SOURCE · V1</span><b>原始版本</b></div>
-                <div class="precision-image-empty" id="precisionSourceEmpty"><span>↥</span><strong>上传待精修版本</strong><small>它将作为所有修改的保留基准</small></div>
-                <img id="precisionSourcePreview" alt="待精修原稿预览" hidden>
-              </section>
-              <div class="precision-link" aria-hidden="true"><span>→</span><small>只改允许区域</small></div>
-              <section class="precision-frame current-frame">
-                <div class="frame-label"><span id="precisionCurrentVersion">CURRENT</span><b>当前结果</b></div>
-                <div class="precision-image-empty" id="precisionCurrentEmpty"><span>⌖</span><strong>等待精修结果</strong><small>原稿之外的元素默认全部锁定</small></div>
-                <img id="precisionCurrentPreview" alt="当前精修版本预览" hidden>
-              </section>
-            </div>
-            <div class="precision-version-rail">
-              <div><strong>版本记录</strong><small>原稿、AI 精修和人工交付统一追踪</small></div>
-              <div id="precisionVersionList"><button type="button" class="active"><b>V1</b><span>待上传</span></button></div>
-            </div>
-          </section>
-
-          <aside class="ai-assistant precision-assistant">
-            <div class="assistant-head"><span>AI</span><div><strong>精修执行台</strong><small>严格约束 · 人工确认</small></div></div>
-            <div class="assistant-thread">
-              <label class="suite-field"><span>本次操作</span><select id="precisionOperationType"><option value="object_replacement">指定物体替换</option><option value="product_retouch">产品精修</option><option value="background_change">背景修改</option><option value="model_change">模特修改</option><option value="local_effect">局部效果</option><option value="layout_refinement">精确排版</option></select></label>
-              <label class="suite-field"><span>必须保持不变</span><textarea id="precisionLockedElements">模特、手部姿势、背景、构图、文案、光影、肤色</textarea></label>
-              <label class="suite-field"><span>只允许修改</span><textarea id="precisionAllowedChanges">模特手中的原有物体</textarea></label>
-              <label class="suite-field"><span>精确修改指令</span><textarea id="precisionInstruction">仅替换模特手中的物体，必须与上传的指定参照在形状、颜色、纹理和细节上一致；其余内容完全不变。</textarea></label>
-              <button type="button" class="secondary-button precision-run-button" id="precisionCancelGeneration" hidden>取消生成</button>
-              <label class="image-model-control" id="precisionImageModelControl"><span>本次模型</span><select id="precisionImageModelSelect"></select></label>
-              <button type="button" class="primary-button precision-run-button" id="precisionRunEdit">执行严格精修 <b>⌖</b></button>
-              <div class="precision-checklist" id="precisionChecklist"><span><i></i>原稿保留</span><span><i></i>产品事实</span><span><i></i>参照匹配</span><span><i></i>局部融合</span></div>
-              <div class="precision-manual-box">
-                <div><strong>人工精修交付</strong><small>可直接上传 PSD 导出的最终版本</small></div>
-                <label class="mini-upload"><input type="file" id="precisionManualFile" accept="image/*" data-precision-role="manual_delivery"><span>＋</span><div class="upload-copy"><strong>上传人工完成稿</strong><small id="precisionManualLabel">登记为新的交付版本</small></div></label>
-                <button type="button" class="confirm-button" id="precisionRegisterManual" disabled>登记人工版本</button>
-              </div>
-              <div class="suite-feedback" id="precisionFeedback" aria-live="polite"></div>
-            </div>
-          </aside>
         </div>
       </section>
 
@@ -1681,8 +1560,6 @@
   <script src="visualResearchWorkspace.js"></script>
   <script src="directVisualAnalysisWorkspace.js"></script>
   <script src="promptOptimizationWorkspace.js?v=prompt-recovery-v1"></script>
-  <script src="precisionSourceMetadata.js"></script>
-  <script src="precisionWorkspace.js"></script>
   <script src="commerceDashboard.js"></script>
   <script src="workspaceRefreshCoordinator.js"></script>
   <script src="app.js"></script>

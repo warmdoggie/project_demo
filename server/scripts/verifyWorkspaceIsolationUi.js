@@ -168,21 +168,11 @@ function loadScripts() {
     "skuImageWorkspace.js",
     "suiteWorkspaceState.js",
     "promptOptimizationWorkspace.js",
-    "precisionSourceMetadata.js",
-    "precisionWorkspace.js",
     "workspaceRefreshCoordinator.js",
     "app.js"
   ]) {
     vm.runInContext(fs.readFileSync(path.join(__dirname, "..", "..", file), "utf8"), context, { filename: file });
   }
-  context.PrecisionWorkspace.mount({
-    request: async (requestPath, options = {}) => {
-      const response = await context.fetch(`${context.location.origin}${requestPath}`, options);
-      const payload = await response.json();
-      if (!response.ok || payload?.success === false) throw new Error(payload?.error?.message || "request failed");
-      return payload?.data ?? payload;
-    }
-  });
   return { context, elements, windowListeners };
 }
 
@@ -274,15 +264,6 @@ async function main() {
   prompt.setReadOnly(false);
   check(() => assert.equal(prompt.isReadOnly(), false));
 
-  const precision = context.PrecisionWorkspace;
-  precision.setReadOnly(true);
-  check(() => assert.equal(precision.isReadOnly(), true));
-  check(() => assert.equal(elements.get("#precisionRunEdit").disabled, true));
-  check(() => assert.equal(elements.get("#precisionRegisterManual").disabled, true));
-  check(() => assert.equal(elements.get("#precisionSourceFile").disabled, true));
-  precision.setReadOnly(false);
-  check(() => assert.equal(precision.isReadOnly(), false));
-
   await new Promise((resolve) => setImmediate(resolve));
   ui.setCurrentUser(admin);
   const lateRevision = deferred();
@@ -343,8 +324,7 @@ async function main() {
     "#singleProduct", "#singlePrompt", "#singleGeneratedArt", "#singleOutputEmpty", "#singleFeedback",
     ".single-creator-shell", "#singleAssistantMessage", "#singleAssistantTitle", "#singleAssistantText",
     "#singleResultMeta", "#singleVersion", "#singleFidelityReport", "#singleRevisionPrompt", "#applySingleRevision",
-    "#precisionSourcePreview", "#precisionSourceEmpty", "#precisionCurrentPreview", "#precisionCurrentEmpty",
-    "#precisionVersionList", "#precisionFeedback", "#skuImageTextureResults", "#precisionChecklist"
+    "#skuImageTextureResults"
   ].forEach((selector) => context.document.querySelector(selector));
 
   elements.get("#singleProduct").value = "Stale single product";
@@ -380,26 +360,6 @@ async function main() {
   check(() => assert.equal(elements.get("#singleProduct").disabled, false, "Terminal reset restores mutable controls"));
   check(() => assert.equal(activeWorkspaceRef, null));
 
-  elements.get("#precisionSourcePreview").src = "/stale-source.png";
-  elements.get("#precisionSourcePreview").hidden = false;
-  elements.get("#precisionSourceEmpty").hidden = true;
-  elements.get("#precisionCurrentPreview").src = "/stale-current.png";
-  elements.get("#precisionCurrentPreview").hidden = false;
-  elements.get("#precisionCurrentEmpty").hidden = true;
-  elements.get("#precisionVersionList").innerHTML = "<button>stale</button>";
-  elements.get("#precisionFeedback").textContent = "Stale precision feedback";
-  elements.get("#precisionChecklist").classList.add("passed");
-  activeWorkspaceRef = { source: "server-task", id: "precision_gone", workflowType: "precision" };
-  await reportActivationError(terminalError(), activeWorkspaceRef);
-  check(() => assert.equal(elements.get("#precisionSourcePreview").hidden, true));
-  check(() => assert.equal(elements.get("#precisionSourceEmpty").hidden, false));
-  check(() => assert.equal(elements.get("#precisionCurrentPreview").hidden, true));
-  check(() => assert.equal(elements.get("#precisionCurrentEmpty").hidden, false));
-  check(() => assert.equal(elements.get("#precisionVersionList").innerHTML, ""));
-  check(() => assert.equal(elements.get("#precisionFeedback").textContent, ""));
-  check(() => assert.equal(elements.get("#precisionChecklist").classList.contains("passed"), false));
-  check(() => assert.equal(activeWorkspaceRef, null));
-
   elements.get("#skuImageTextureResults").append(new Element("stale-sku-result"));
   assert.equal(elements.get("#skuImageTextureResults").children.length, 1);
   activeWorkspaceRef = { source: "server-task", id: "sku_gone", workflowType: "sku_image" };
@@ -433,15 +393,6 @@ async function main() {
       error: Object.assign(new Error("single forbidden"), { status: 403 }),
       seed() { elements.get("#singleProduct").value = "Visible task A"; },
       verify() { assert.equal(elements.get("#singleProduct").value, "Visible task A"); }
-    },
-    {
-      workflowType: "precision",
-      error: Object.assign(new Error("precision missing"), { status: 404 }),
-      seed() {
-        elements.get("#precisionCurrentPreview").src = "/visible-a.png";
-        elements.get("#precisionCurrentPreview").hidden = false;
-      },
-      verify() { assert.equal(elements.get("#precisionCurrentPreview").hidden, false); }
     },
     {
       workflowType: "sku_image",
@@ -919,39 +870,12 @@ async function main() {
       versions: [{ id: "single_version_a", versionNumber: 1, assetId: "single_asset_a", isSaved: true }],
       assets: [{ id: "single_asset_a", url: "/private-single-a.png" }]
     });
-    context.fetch = async (url) => {
-      if (!String(url).endsWith("/api/tasks/precision_user_a/precision-workspace")) {
-        throw new Error(`Unexpected session purge request: ${url}`);
-      }
-      return {
-        ok: true,
-        status: 200,
-        json: async () => ({
-          success: true,
-          data: {
-            task: { id: "precision_user_a", ownerUserId: userA.id },
-            items: [{ id: "precision_item_a" }],
-            assets: [{
-              id: "precision_asset_a", type: "source_image", url: "/private-precision-a.png",
-              width: 1200, height: 1200, metadata: { precisionItemId: "precision_item_a" }
-            }],
-            versions: [{
-              id: "precision_version_a", versionNumber: 1, sourceType: "external",
-              precisionItemId: "precision_item_a", assetId: "precision_asset_a"
-            }]
-          }
-        })
-      };
-    };
-    await context.PrecisionWorkspace.open({ taskId: "precision_user_a" }, { signal: new AbortController().signal });
     await context.FrameSkuImageWorkspace.openServerTask({
       task: { id: "sku_user_a", workflowType: "sku_image", ownerUserId: userA.id, brief: {} },
       jobs: [{ id: "sku_job_a", imageType: "sku", status: "succeeded" }],
       versions: [{ id: "sku_version_a", imageType: "sku", jobId: "sku_job_a", assetId: "sku_asset_a" }],
       assets: [{ id: "sku_asset_a", type: "generated_output", url: "/private-sku-a.png" }]
     }, { signal: new AbortController().signal });
-    check(() => assert.equal(context.PrecisionWorkspace.currentTaskId(), "precision_user_a"));
-    check(() => assert.equal(elements.get("#precisionCurrentPreview").hidden, false));
     check(() => assert.equal(elements.get("#skuImageTextureResults").children.length, 1));
 
     const staleAssetsStarted = deferred();
@@ -990,8 +914,6 @@ async function main() {
     check(() => assert.equal(elements.get("#singleOutputEmpty").hidden, false));
     check(() => assert.equal(context.FrameAssetLibrary.get("singleProductFile").length, 0,
       "An old user's deferred single restore must not repopulate the new session's assets"));
-    check(() => assert.equal(elements.get("#precisionCurrentPreview").hidden, true));
-    check(() => assert.equal(context.PrecisionWorkspace.currentTaskId(), null));
     check(() => assert.equal(elements.get("#skuImageTextureResults").children.length, 0));
   }
 

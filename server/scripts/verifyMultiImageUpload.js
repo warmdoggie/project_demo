@@ -105,14 +105,14 @@ const fittedSingleCanvasCss = css.slice(
 );
 assert(/grid-template-rows:\s*auto auto/.test(fittedSingleCanvasCss), "single output should size from its square content");
 assert(/gap:\s*12px/.test(fittedSingleCanvasCss), "single canvas sections should use compact spacing");
-assert(/padding:\s*10px 14px 14px/.test(fittedSingleCanvasCss), "single materials should align with precision padding");
+assert(/padding:\s*10px 14px 14px/.test(fittedSingleCanvasCss), "single materials should retain compact canvas padding");
 const squarePreviewCss = css.slice(css.indexOf("/* Single-image square preview */"));
 assert(/\.output-frame\s*\{[\s\S]*?width:\s*min\(100%,\s*620px\)/.test(squarePreviewCss), "single output frame should be responsive and capped at 620 pixels");
 assert(/justify-self:\s*center/.test(squarePreviewCss), "single output frame should be horizontally centered");
 assert(/:is\(\.single-output-empty,\s*\.single-generated-art,\s*\.output-frame\s*>\s*\.canvas-loading\)[\s\S]*?aspect-ratio:\s*1\s*\/\s*1/.test(squarePreviewCss), "all single output states should remain square");
 assert(/\.single-generated-art[\s\S]*?background-image:\s*none/.test(squarePreviewCss), "single generated art should use a neutral background without decorative side fills");
 const singleMaterialCss = css.slice(css.indexOf(".single-materials-frame"), css.indexOf(".reference-thumb-stack"));
-assert(/\.single-material-picker\s*\{[\s\S]*?min-height:\s*66px/.test(singleMaterialCss), "single pickers should match precision height");
+assert(/\.single-material-picker\s*\{[\s\S]*?min-height:\s*66px/.test(singleMaterialCss), "single pickers should retain their established height");
 assert(/\.single-material-selection-list\s*\{[\s\S]*?grid-auto-flow:\s*column/.test(singleMaterialCss), "single thumbnails should stay in one row");
 assert(/\.single-material-selection-list\s*\{[\s\S]*?overflow-x:\s*auto/.test(singleMaterialCss), "single thumbnails should scroll horizontally");
 assert(!/body\[data-view="single"\][\s\S]{0,1800}max-height:\s*58vh/.test(css), "single output should not keep the old preview cap");
@@ -129,14 +129,12 @@ for (const inputId of ["referenceFile", "suiteProductFile", "suiteReferenceFile"
 }
 const reusableInputIds = [
   "referenceFile", "temuProductIdentityFiles", "temuCreativeReferenceFiles",
-  "suiteProductFile", "suiteReferenceFile", "singleProductFile", "singleReferenceFile",
-  "precisionSourceFile", "precisionReplacementFile", "precisionAngleFile", "precisionLayoutFile"
+  "suiteProductFile", "suiteReferenceFile", "singleProductFile", "singleReferenceFile"
 ];
-assert.strictEqual(new Set(reusableInputIds).size, 11, "the reusable business upload inventory should contain eleven unique entries");
+assert.strictEqual(new Set(reusableInputIds).size, 7, "the reusable business upload inventory should contain seven unique entries");
 for (const inputId of reusableInputIds) {
   assert(html.includes(`data-reference-library-target="${inputId}"`), `${inputId} should reuse library assets`);
 }
-assert(!html.includes('data-reference-library-target="precisionManualFile"'), "manual precision delivery should remain upload-only");
 assert(/id="referenceLibraryUpload"[^>]*multiple/.test(html), "asset library should accept multiple image uploads");
 assert(html.includes("上传图片"), "asset library should expose a concise upload action");
 assert(html.includes('id="referenceLibraryUploadFeedback"'), "asset library should expose upload feedback");
@@ -149,4 +147,4 @@ assert(
   libraryUploadHandler.indexOf('event.target.value = "";') < libraryUploadHandler.indexOf("try {"),
   "library upload input should reset before the request so the same file can be retried"
 );
-console.log(JSON.stringify({ ok: true, cases: 53 }, null, 2));
+console.log(JSON.stringify({ ok: true, cases: 48 }, null, 2));
