@@ -100,107 +100,68 @@ const CREATIVE_EXAMPLE = Object.freeze({
   }]
 });
 
-// Style values are free descriptive text, never tokens from a closed list, and the example is written
-// in English because the values go straight into the image prompt.
-//
-// **The example is deliberately about a different product for a different brief** — a ceramic coffee mug
-// for a specialty roaster, not a beauty product. A filled example is required (an all-blank one teaches
-// the model to answer nothing), but a same-category filled example gets copied wholesale: the live run
-// once returned all twelve fields at 100% overlap with the example, which is where an unasked-for acrylic
-// surface and a pair of makeup brushes came from. `exampleGuard` now rejects reuse as a repairable error.
+// These suite defaults are shape-only. A shared fallback can be sent by callers that do not supply a
+// local schema, so it must never carry a finished art direction, product, prop or copy to imitate.
 const SUITE_STYLE_CONTRACT_EXAMPLE = Object.freeze({
-  userStyleBrief: "用户原话，逐字保留，不要改写或翻译",
+  userStyleBrief: "<user brief, verbatim>",
   palette: {
     roles: {
-      primary: "kiln-fired clay, close to #B8624A, matte and slightly uneven where the glaze thinned over the rim",
-      secondary: "unbleached linen, close to #E4DACB, the colour of the napkin the mug sits on",
-      neutral: "cool slate, close to #6E7476, the shadow side of the table it stands on",
-      accent: "baked espresso, close to #4A2E22, used only in the small type and the rule beneath it"
+      primary: "<free English primary-colour description>",
+      secondary: "<free English secondary-colour description>",
+      neutral: "<free English neutral-colour description>",
+      accent: "<free English accent-colour description>"
     },
-    brightness: "mid-key overall — the table holds the midtones so the clay reads warm against it rather than glowing on a white page"
+    brightness: "<free English brightness description>"
   },
   lighting: {
-    keyLight: "one window high and to the right, unmodified, so the glaze carries a long soft gradient rather than a hotspot",
-    fillLight: "a white card low on the shadow side, just enough to keep the unglazed foot from going to black",
-    shadowStyle: "a single directional shadow falling left across the table grain, with a soft edge that stays readable",
-    contrast: "medium contrast, midtones doing the work, no clipped highlight on the glaze"
+    keyLight: "<free English key-light description>",
+    fillLight: "<free English fill-light description>",
+    shadowStyle: "<free English shadow description>",
+    contrast: "<free English contrast description>"
   },
-  materialRendering: [
-    "the glaze reads as satin rather than glassy, with fine crazing visible where the light rakes across it",
-    "the unglazed foot ring shows raw grogged clay, matte and slightly abrasive against the polished table"
-  ],
+  materialRendering: ["<free English material-rendering description>"],
   typography: {
-    voice: "a condensed grotesque for the roast name, with a small letterspaced line beneath it",
-    scaleRatio: "the roast name clearly dominant, the tasting note small enough to stay a caption",
-    alignment: "flush left with the mug's left edge, so type and object share one optical line"
+    voice: "<free English type-voice description>",
+    scaleRatio: "<free English hierarchy description>",
+    alignment: "<free English alignment description>"
   },
-  graphicLanguage: "one short rule in the accent colour under the roast name, and a small circular stamp at the lower right — nothing else drawn",
+  graphicLanguage: "<free English graphic-language description>",
   backgroundFamily: {
-    description: "all warm neutral surfaces under the same window light; they differ only in surface grain and how far the shadow travels",
-    members: [
-      "an oiled walnut table with the shadow falling a short distance to the left",
-      "a bare concrete counter that keeps the shadow tight and cool",
-      "a linen runner over wood, softening the shadow edge and warming the midtones",
-      "a dark steel worktop that lets the shadow disappear and the mug carry the frame"
-    ]
+    description: "<one shared English background-family description>",
+    members: ["<member one>", "<member two>", "<member three>"]
   },
-  density: "the mug, the roast name and the stamp share the frame, with the left third deliberately quiet for the shadow",
-  mood: ["grounded", "crafted"],
-  negatives: ["no steam or poured liquid", "no hands", "no second vessel in frame"]
+  density: "<free English density description>",
+  mood: ["<mood word>", "<mood word>"],
+  negatives: ["<optional style effect to avoid>"]
 });
 
-// Six plans in one response, because the point is that the six differ from each other and a per-slot
-// call cannot see what the others chose. `variations` nominates candidates for the axes a slot is
-// measured to vary on; `expressions` is free text — English, because it goes into the image prompt.
-//
-// Same rule as the style example: **this belongs to a different product and an unrelated brief.** Its
-// props, its support surface and its layout wording are not suggestions. A live run once copied these
-// props verbatim, which is why every usage-scene image arrived with makeup brushes in it.
+// A plan's expressions are free English descriptions. The entries below demonstrate fields only;
+// the supplied slot briefs decide every visual method.
 const SLOT_CREATIVE_PLANS_EXAMPLE = Object.freeze({
   plans: [
     {
-      slotId: "hero",
-      rationale: "The mug carries the frame alone so the glaze and the roast name land in one look",
-      variations: [{ fieldId: "D03.F022", candidates: ["centered", "diagonal"] }],
+      slotId: "<supplied slot id>",
+      rationale: "<why this composition serves this slot>",
+      variations: [],
       expressions: {
-        layoutGrammar: "the mug sits low and right of centre, and the roast name hangs from the upper-left corner on a shared optical margin with a short rule beneath it",
-        productPlacement: "the mug occupies the lower-right third, roughly a third of the frame height, the surface reading as the largest single object",
-        productBase: "no riser — the mug rests directly on the table and its own shadow does the grounding",
+        layoutGrammar: "<free English composition description>",
+        productPlacement: "<free English product-placement description>",
+        productBase: "<free English grounding description>",
         props: [],
-        graphicTreatment: "one short rule in the accent colour under the name, plus a small circular stamp at the lower right"
-      }
-    },
-    {
-      slotId: "usage_scene",
-      rationale: "Show the mug mid-morning, so the viewer places it on their own table",
-      variations: [{ fieldId: "D03.F018", candidates: ["left", "bottom"] }],
-      expressions: {
-        layoutGrammar: "the tabletop fills the frame; the upper right falls away into a defocused kitchen, with the roast name on a clear part of the surface",
-        productPlacement: "the mug anchors the lower-left foreground at about a quarter of the frame width, sharp against the defocused room behind it",
-        productBase: "the mug stands on a folded linen napkin that softens the contact shadow",
-        props: ["a scatter of whole coffee beans", "a small brass spoon resting on the napkin edge"],
-        graphicTreatment: "no drawn graphics — depth of field and the fall of window light separate the layers"
+        graphicTreatment: "<free English graphic-treatment description>"
       }
     }
   ]
 });
 
-// The words that appear inside each image. Same rule as the other examples: it belongs to a different
-// product on an unrelated brief (a coffee mug), so any reuse is visibly wrong content.
+// Copy defaults demonstrate the response shape only; no product claim or finished wording belongs here.
 const SLOT_COPY_EXAMPLE = Object.freeze({
   slots: [
     {
-      slotId: "hero",
-      headline: "Ethiopia Guji, Washed",
-      supporting: ["Roasted in small batches every Tuesday"],
-      badge: "250G",
-      labels: []
-    },
-    {
-      slotId: "core_selling_point",
-      headline: "Notes of Apricot and Cocoa",
-      supporting: ["Natural process, dried on raised beds for 18 days"],
-      badge: "",
+      slotId: "<supplied slot id>",
+      headline: "<slot-specific approved headline>",
+      supporting: ["<optional approved supporting line>"],
+      badge: "<optional approved badge>",
       labels: []
     }
   ]

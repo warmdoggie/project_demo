@@ -516,7 +516,7 @@ function normalizeInput(task, input = {}) {
         : normalizeString(input.modelConfig?.model) || DEFAULT_IMAGE_MODEL_ID,
       size: normalizeString(input.modelConfig?.size) || "1:1",
       resolution: normalizeString(input.modelConfig?.resolution),
-      quality: normalizeString(input.modelConfig?.quality) || "draft",
+      quality: normalizeString(input.modelConfig?.quality) || "high",
       seed: Number.isFinite(Number(input.modelConfig?.seed)) ? Number(input.modelConfig.seed) : undefined
     },
     parentVersionId: normalizeString(input.parentVersionId),

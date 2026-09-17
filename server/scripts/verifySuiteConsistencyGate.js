@@ -121,7 +121,7 @@ function main() {
         slotId,
         rationale: `${slotId} 的理由`,
         variations: [],
-        expressions: { layoutGrammar: "所有图都用同一种居中版式", productPlacement: "产品都在正中央", productBase: "底座", props: [], graphicTreatment: "无" }
+        expressions: { layoutGrammar: "所有图都用同一种居中版式", productPlacement: "产品都在正中央", productBase: "底座", props: [], graphicTreatment: "the same diagonal teal band behind the product" }
       }))
     }
   });
@@ -132,6 +132,9 @@ function main() {
   assert.equal(sameLayoutReport.passed, true, "A major-only failure does not fail the suite outright");
   assert.equal(sameLayoutReport.score < 100, true, "A major failure still lowers the score");
   assert.match(layoutCheck.detail, /版式雷同/, "The report says what collided");
+  const graphicCheck = findCheck(sameLayoutReport, "graphic_treatments_distinct");
+  assert.equal(graphicCheck.status, "fail", "Six identical graphic devices are reported as a repeated template");
+  assert.equal(graphicCheck.severity, SEVERITY.MAJOR, "A repeated suite device is major rather than critical");
 
   // Direct job collision: two slots claiming the same job is the "各司其职" failure.
   const twinJobCards = { ...suite.cards, comparison: { ...suite.cards.comparison, job: suite.cards.hero.job } };
@@ -174,6 +177,19 @@ function main() {
   assert.equal(textCheck.severity, SEVERITY.MAJOR, "The conflict is major, not critical");
   assert.match(textCheck.detail, /文字排版/, "The conflicting negative is named");
   assert.equal(findCheck(clean, "negatives_allow_text_slots").status, "pass", "A suite without such a negative passes this check");
+  const typographyQualityNegative = createSuiteStyleContract({
+    ...JSON.parse(JSON.stringify({ ...contract(), fingerprint: undefined })),
+    negatives: ["no timid or small-scale typography that recedes behind the product"]
+  });
+  const typographyQualitySuite = buildSuite({ contract: typographyQualityNegative });
+  const typographyQualityReport = verifySuiteConsistency({
+    prompts: typographyQualitySuite.prompts,
+    plans: typographyQualitySuite.plans,
+    contract: typographyQualityNegative,
+    cards: typographyQualitySuite.cards
+  });
+  assert.equal(findCheck(typographyQualityReport, "negatives_allow_text_slots").status, "pass",
+    "A ban on weak typography asks for stronger copy treatment; it does not ban the text slot itself");
 
   // Every slot is a listing image, so the product has to appear in every frame.
   assert.equal(findCheck(clean, "every_slot_requires_the_product").status, "pass", "The six cards all require the product in frame");
@@ -210,21 +226,31 @@ function main() {
   assert.equal(subjectCheck.status, "fail", "A suite banning faces while a slot needs lips is unsatisfiable");
   assert.equal(subjectCheck.severity, SEVERITY.CRITICAL, "The contradiction is critical");
   assert.match(subjectCheck.detail, /lips/, "The blocked subject is named");
-  // The comparison slot now requires skin in frame — "a local crop or a half-face" — so a ban on faces
-  // genuinely conflicts even without the extra lips requirement. The hyphen in "half-face" still forms a
-  // word boundary, so the term is matched, and it should be: banning faces bans a half-face crop.
+  // The generic comparison slot does not choose a human subject in L2. A face ban is therefore compatible
+  // until this particular suite chooses a face-dependent comparison method.
   const faceBan = verifySuiteConsistency({ prompts: suite.prompts, plans: suite.plans, contract: skinContract, cards: suite.cards });
-  assert.equal(findCheck(faceBan, "negatives_allow_required_subjects").status, "fail",
-    "A face ban conflicts with a half-face crop");
-  assert.match(findCheck(faceBan, "negatives_allow_required_subjects").detail, /half-face|face/, "The blocked subject is named");
-  // A ban on something no slot needs is fine.
+  assert.equal(findCheck(faceBan, "negatives_allow_required_subjects").status, "pass",
+    "A face ban does not conflict with a comparison whose subject is left open");
+  // A ban on something no slot needs is fine. This used "no hands in frame" until 2026-09-14, when Gelly
+  // made the usage_scene slot require a real person holding the product — at which point banning hands
+  // became a genuine conflict, and this fixture's premise was the thing that had gone stale. Legs are used
+  // instead: no card asks for them.
   const handBanContract = createSuiteStyleContract({
     ...JSON.parse(JSON.stringify({ ...contract(), fingerprint: undefined })),
-    negatives: ["no hands in frame"]
+    negatives: ["no legs in frame"]
   });
   const allowed = verifySuiteConsistency({ prompts: suite.prompts, plans: suite.plans, contract: handBanContract, cards: suite.cards });
   assert.equal(findCheck(allowed, "negatives_allow_required_subjects").status, "pass",
     "A ban on something no slot needs is not a conflict");
+  // Hands are also a possible method rather than an invariant; banning them leaves L3 free to show use
+  // through a trace, prop or environmental interaction.
+  const handsBanContract = createSuiteStyleContract({
+    ...JSON.parse(JSON.stringify({ ...contract(), fingerprint: undefined })),
+    negatives: ["no hands in frame"]
+  });
+  const handsAllowed = verifySuiteConsistency({ prompts: suite.prompts, plans: suite.plans, contract: handsBanContract, cards: suite.cards });
+  assert.equal(findCheck(handsAllowed, "negatives_allow_required_subjects").status, "pass",
+    "Banning hands leaves non-human usage methods available");
   // A negative that merely mentions a subject without forbidding it is not a conflict.
   const mentionsOnly = createSuiteStyleContract({
     ...JSON.parse(JSON.stringify({ ...contract(), fingerprint: undefined })),
@@ -242,10 +268,8 @@ function main() {
   const sharedAxis = buildSuite({ templates });
   const sharedAxisReport = verifySuiteConsistency({ prompts: sharedAxis.prompts, plans: sharedAxis.plans, contract: sharedAxis.style, cards: sharedAxis.cards });
   const axisCheck = findCheck(sharedAxisReport, "shared_variation_axes_differ");
-  assert.equal(axisCheck.status === "pass" || axisCheck.status === "warn", true, "A shared axis is either clean or flagged");
-  if (axisCheck.status === "warn") {
-    assert.match(axisCheck.detail, /D03\.F022/, "A collision names the axis");
-  }
+  assert.equal(axisCheck.status, "not_applicable",
+    "Measured open axes no longer force L3 to select from a closed candidate list");
   const noSharedAxis = verifySuiteConsistency({ prompts: suite.prompts, plans: suite.plans, contract: suite.style, cards: suite.cards });
   assert.equal(findCheck(noSharedAxis, "shared_variation_axes_differ").status, "not_applicable",
     "With no shared axis the check is not applicable");

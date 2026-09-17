@@ -40,6 +40,8 @@ function normalizeImageQuality(quality) {
     medium: "medium",
     high: "high",
     hd: "high",
+    xhigh: "xhigh",
+    max: "max",
     auto: "auto"
   };
   return aliases[value] || "auto";

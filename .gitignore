@@ -11,6 +11,15 @@ __pycache__/
 .worktrees/
 .local/error-reports/
 .local/lingxing-collector-profile/
+# Local experiments, generated previews, and run logs stay outside release commits.
+/.local/*
+/outputs/*
+/tmp/*
+/.aionrs/
+/.workbuddy-ai/
+/deliverables/
+server/storage/objects/*
+server/storage/.metadata/*
 outputs/load-tests/
 server/storage/uploads/*
 !server/storage/uploads/.gitkeep

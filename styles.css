@@ -12818,6 +12818,19 @@ body[data-view="singleConversation"] .main { height: calc(100vh - 36px); overflo
 }
 .single-conversation-add-button:hover { border-color: #7489cf; background: #e9eefc; }
 .single-conversation-add-button.is-disabled { cursor: not-allowed; opacity: .48; }
+.single-conversation-option { position: relative; }
+.single-conversation-option > span { display: none; }
+.single-conversation-option select { min-width: 74px; min-height: 32px; padding: 5px 25px 5px 10px; border: 1px solid rgba(218, 225, 238, .95); border-radius: 9px; color: #4d5a72; background: #f8faff; font-size: 11px; font-weight: 650; }
+.single-conversation-option:first-of-type select { min-width: 126px; }
+.single-conversation-option select:focus { border-color: rgba(111, 143, 224, .72); outline: 0; }
+.single-conversation-composer #singleConversationSubmit { position: relative; min-height: 36px; padding: 7px 14px 7px 12px; border-radius: 10px; white-space: nowrap; }
+.single-conversation-composer #singleConversationSubmit::before { content: "➤"; display: inline-block; margin-right: 6px; font-size: 13px; transform: rotate(-18deg); }
+
+@media (max-width: 680px) {
+  .single-conversation-composer > .single-conversation-composer-actions { flex-wrap: wrap; }
+  .single-conversation-composer small { order: 3; width: 100%; margin-left: 0; }
+  .single-conversation-composer #singleConversationSubmit { margin-left: auto; }
+}
 .single-conversation-editor { position: fixed; inset: 0; z-index: 1250; display: grid; place-items: center; padding: 24px; background: rgba(24, 29, 43, .68); backdrop-filter: blur(6px); }
 .single-conversation-editor[hidden] { display: none; }
 .single-conversation-editor-dialog { width: min(920px, 96vw); max-height: 94vh; overflow: auto; padding: 18px; border: 1px solid rgba(184, 195, 221, .7); border-radius: 18px; background: #fff; box-shadow: 0 28px 80px rgba(22, 29, 48, .3); }
@@ -13441,16 +13454,482 @@ body[data-view="skuImage"] .context-task-sidebar [data-generation-task-group="sk
     transform: none;
   }
 }
-.single-conversation-option { position: relative; }
-.single-conversation-option > span { display: none; }
-.single-conversation-option select { min-width: 74px; min-height: 32px; padding: 5px 25px 5px 10px; border: 1px solid rgba(218, 225, 238, .95); border-radius: 9px; color: #4d5a72; background: #f8faff; font-size: 11px; font-weight: 650; }
-.single-conversation-option:first-of-type select { min-width: 126px; }
-.single-conversation-option select:focus { border-color: rgba(111, 143, 224, .72); outline: 0; }
-.single-conversation-composer #singleConversationSubmit { position: relative; min-height: 36px; padding: 7px 14px 7px 12px; border-radius: 10px; white-space: nowrap; }
-.single-conversation-composer #singleConversationSubmit::before { content: "➤"; display: inline-block; margin-right: 6px; font-size: 13px; transform: rotate(-18deg); }
 
-@media (max-width: 680px) {
-  .single-conversation-composer > .single-conversation-composer-actions { flex-wrap: wrap; }
-  .single-conversation-composer small { order: 3; width: 100%; margin-left: 0; }
-  .single-conversation-composer #singleConversationSubmit { margin-left: auto; }
+/* ----------------------------------------------------------------------------------------------
+   新套图生成 · 视觉策划 / 生成与交付（追加规则，不改动上面的既有样式）
+   视觉策划用和「基础资料」相同的两列语义：关键字段在左，附加信息在右。
+----------------------------------------------------------------------------------------------- */
+.suite-studio-stage-card.is-planning,
+.suite-studio-stage-card.is-delivery { width: min(1120px, 100%); }
+
+/* 风格简报是全流程最关键的一个字段，给它最大的书写面积。 */
+.suite-studio-brief { min-height: 300px; }
+.suite-studio-lines { min-height: 92px; font-size: 13px; }
+
+.suite-studio-field-hint.is-warn { color: #b0473c; }
+
+.suite-studio-text-input {
+  width: 100%;
+  margin-top: 10px;
+  padding: 12px 15px;
+  border: 1px solid #d5dbe5;
+  border-radius: 12px;
+  color: #1b2538;
+  background: rgba(255, 255, 255, .82);
+  font-family: inherit;
+  font-size: 13.5px;
+  transition: border-color .16s ease, box-shadow .16s ease, background .16s ease;
+}
+
+.suite-studio-text-input:focus {
+  border-color: #7d92d6;
+  background: white;
+  box-shadow: 0 0 0 4px rgba(82, 110, 200, .1);
+  outline: none;
+}
+
+.suite-studio-text-input::placeholder { color: #a8b1c0; }
+
+.suite-studio-claims { display: grid; gap: 8px; margin-top: 10px; }
+
+.suite-studio-claim { display: flex; align-items: center; gap: 8px; }
+.suite-studio-claim .suite-studio-text-input { margin-top: 0; }
+
+.suite-studio-claim-remove {
+  flex: 0 0 auto;
+  display: grid;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  border: 1px solid #d8dde6;
+  border-radius: 50%;
+  color: #7b8698;
+  background: rgba(255, 255, 255, .9);
+  font-family: inherit;
+  font-size: 15px;
+  line-height: 1;
+  cursor: pointer;
+  transition: color .15s ease, border-color .15s ease, background .15s ease;
+}
+
+.suite-studio-claim-remove:hover { color: white; border-color: #d4574e; background: #d4574e; }
+
+.suite-studio-claim-add {
+  flex: 0 0 auto;
+  padding: 6px 14px;
+  border: 1px dashed #c3ccda;
+  border-radius: 999px;
+  color: #55617a;
+  background: rgba(255, 255, 255, .6);
+  font-family: inherit;
+  font-size: 11.5px;
+  font-weight: 700;
+  cursor: pointer;
+  transition: border-color .16s ease, color .16s ease, background .16s ease;
+}
+
+.suite-studio-claim-add:hover { border-color: #7d92d6; color: #3d55ad; background: white; }
+
+.suite-studio-summary-list {
+  display: grid;
+  gap: 8px;
+  margin: 12px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.suite-studio-summary-list li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 14px;
+  border: 1px solid rgba(148, 163, 184, .2);
+  border-radius: 11px;
+  color: #7b8698;
+  background: rgba(247, 249, 252, .8);
+  font-size: 12.5px;
+}
+
+.suite-studio-summary-list b { color: #33405a; font-size: 13px; font-variant-numeric: tabular-nums; }
+
+.suite-studio-placeholder.is-not-ready {
+  border-style: dashed;
+  border-color: #d9c6a3;
+  color: #7a6a4f;
+  background: rgba(252, 248, 240, .82);
+}
+
+.suite-studio-placeholder.is-not-ready > i {
+  border-color: #d2b98d;
+  box-shadow: inset 0 0 0 6px #f6efe2;
+}
+
+.suite-studio-generate-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 16px;
+  margin-top: 28px;
+}
+
+.suite-studio-generate {
+  margin: 0;
+  min-width: 190px;
+  gap: 20px;
+}
+
+.suite-studio-cancel {
+  min-height: 42px;
+  padding: 0 16px;
+  border: 1px solid rgba(148, 163, 184, .45);
+  border-radius: 12px;
+  background: rgba(255, 255, 255, .78);
+  color: #596579;
+  font: inherit;
+  cursor: pointer;
+}
+
+.suite-studio-cancel:disabled {
+  cursor: wait;
+  opacity: .65;
+}
+
+.suite-studio-generate-status { margin: 0; color: #7d8797; font-size: 12.5px; line-height: 1.7; }
+
+.suite-studio-result:empty { display: none; }
+.suite-studio-result { margin-top: 22px; }
+
+.suite-studio-result-body {
+  padding: 22px;
+  border: 1px solid rgba(148, 163, 184, .2);
+  border-radius: 18px;
+  background: rgba(255, 255, 255, .74);
+}
+
+.suite-studio-result-title { margin: 0 0 14px; color: #172033; font-size: 16px; }
+
+.suite-studio-slot-list {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.suite-studio-slot-row {
+  display: grid;
+  grid-template-columns: minmax(96px, 1fr) minmax(0, 2fr) auto auto;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 13px;
+  border: 1px solid rgba(148, 163, 184, .2);
+  border-radius: 12px;
+  background: rgba(247, 249, 252, .78);
+  font-size: 12.5px;
+}
+
+.suite-studio-slot-name { color: #26314a; font-weight: 700; }
+.suite-studio-slot-headline { overflow: hidden; color: #7b8698; text-overflow: ellipsis; white-space: nowrap; }
+.suite-studio-slot-state { padding: 2px 9px; border-radius: 999px; font-size: 11px; font-weight: 700; }
+.suite-studio-slot-state.is-ok { color: #40704f; background: rgba(226, 242, 231, .92); }
+.suite-studio-slot-state.is-pending { color: #a3742c; background: rgba(250, 240, 218, .92); }
+.suite-studio-slot-job { color: #98a1b1; font-size: 11px; font-variant-numeric: tabular-nums; }
+
+.suite-studio-gate { margin: 14px 0 0; font-size: 12.5px; font-weight: 700; }
+.suite-studio-gate.is-ok { color: #40704f; }
+.suite-studio-gate.is-warn { color: #a3742c; }
+
+.suite-studio-style-summary { margin: 12px 0 0; color: #55617a; font-size: 12.5px; line-height: 1.8; }
+
+.suite-studio-warnings { display: grid; gap: 6px; margin: 12px 0 0; padding-left: 18px; color: #a3742c; font-size: 12px; line-height: 1.75; }
+
+.suite-studio-progress {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 14px 18px;
+  border: 1px solid rgba(82, 110, 200, .28);
+  border-radius: 14px;
+  color: #3d55ad;
+  background: rgba(240, 244, 255, .8);
+  font-size: 13px;
+  font-weight: 700;
+}
+
+.suite-studio-progress > i {
+  width: 14px;
+  height: 14px;
+  border: 2px solid rgba(82, 110, 200, .3);
+  border-top-color: #526ec8;
+  border-radius: 50%;
+  animation: suite-studio-spin .8s linear infinite;
+}
+
+@keyframes suite-studio-spin { to { transform: rotate(360deg); } }
+
+.suite-studio-error {
+  padding: 15px 18px;
+  border: 1px solid rgba(212, 87, 78, .35);
+  border-radius: 14px;
+  color: #a63a32;
+  background: rgba(252, 236, 234, .86);
+  font-size: 13px;
+  line-height: 1.8;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .suite-studio-progress > i { animation: none; }
+}
+
+@media (max-width: 900px) {
+  .suite-studio-brief { min-height: 220px; }
+  .suite-studio-slot-row { grid-template-columns: minmax(0, 1fr) auto; }
+  .suite-studio-slot-headline, .suite-studio-slot-job { grid-column: 1 / -1; }
+}
+
+/* · 新套图生成：阶段一等待提示 + 阶段二逐图位进度 ------------------------------- */
+/* 阶段一没有真实百分比，所以这里只排版「已用时长 + 正在做什么」，刻意不做进度条。 */
+.suite-studio-progress-body { display: grid; gap: 5px; margin-left: 2px; }
+.suite-studio-elapsed { color: #6b78a6; font-size: 12px; font-weight: 600; font-variant-numeric: tabular-nums; }
+.suite-studio-compile-steps {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  margin: 3px 0 0;
+  padding: 0;
+  list-style: none;
+  color: #55617a;
+  font-size: 12px;
+  font-weight: 500;
+}
+.suite-studio-compile-steps li { display: inline-flex; align-items: center; gap: 5px; }
+.suite-studio-compile-steps li::before {
+  content: "";
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: rgba(82, 110, 200, .55);
+}
+.suite-studio-compile-note { margin: 3px 0 0; color: #7d8797; font-size: 12px; font-weight: 500; line-height: 1.7; }
+
+/* 阶段二：整体进度条 + 每个图位自己的状态与进度。 */
+.suite-studio-overall { margin: 0 0 14px; }
+.suite-studio-overall-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  color: #26314a;
+  font-size: 13px;
+  font-weight: 700;
+}
+.suite-studio-overall-head b { font-size: 15px; font-variant-numeric: tabular-nums; }
+.suite-studio-overall-bar {
+  margin-top: 8px;
+  height: 8px;
+  border-radius: 999px;
+  background: rgba(148, 163, 184, .22);
+  overflow: hidden;
+}
+.suite-studio-overall-bar > i {
+  display: block;
+  height: 100%;
+  border-radius: 999px;
+  background: linear-gradient(90deg, #6d8bf0, #526ec8);
+  transition: width .3s ease;
+}
+.suite-studio-overall-failed { margin: 8px 0 0; color: #a63a32; font-size: 12px; font-weight: 600; }
+
+.suite-studio-slot-state.is-running { color: #3d55ad; background: rgba(240, 244, 255, .92); }
+.suite-studio-slot-state.is-failed { color: #a63a32; background: rgba(252, 236, 234, .92); }
+.suite-studio-slot-row.is-failed { border-color: rgba(212, 87, 78, .35); background: rgba(253, 244, 243, .9); }
+
+.suite-studio-slot-progress { display: inline-flex; align-items: center; gap: 7px; }
+.suite-studio-slot-bar {
+  display: inline-block;
+  width: 54px;
+  height: 6px;
+  border-radius: 999px;
+  background: rgba(148, 163, 184, .24);
+  overflow: hidden;
+}
+.suite-studio-slot-bar > i { display: block; height: 100%; border-radius: 999px; background: #6d8bf0; transition: width .3s ease; }
+.suite-studio-slot-progress > em {
+  min-width: 30px;
+  color: #7b8698;
+  font-size: 11px;
+  font-style: normal;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+.suite-studio-slot-error { grid-column: 1 / -1; color: #a63a32; font-size: 11.5px; line-height: 1.6; }
+
+@media (max-width: 900px) {
+  .suite-studio-slot-row { grid-template-columns: minmax(0, 1fr) auto auto; }
+  .suite-studio-slot-headline, .suite-studio-slot-error { grid-column: 1 / -1; }
+}
+
+/* · 输入侧：一个大自由输入框 + 解析结果面板 -----------------------------------------
+   以前 基础资料 右侧是一个「补充提示词」框，视觉策划 里另有风格简报 / 卖点 / 保持 / 禁止。
+   现在右侧只有这一个自由输入框，用户把产品信息、卖点、规格、内料颜色、风格方向全写进去，
+   由服务端一次模型调用整理成结构化字段，再回显到下面的面板里让他逐项确认。
+   只追加，不改动上面任何既有规则。 */
+.suite-studio-free-input { min-height: 320px; }
+
+.suite-studio-parse-button {
+  flex: none;
+  padding: 7px 18px;
+  border: 1px solid #c9d3e6;
+  border-radius: 10px;
+  color: #3d55ad;
+  background: white;
+  font-size: 12px;
+  font-weight: 700;
+  cursor: pointer;
+  transition: border-color .16s ease, color .16s ease, background .16s ease;
+}
+.suite-studio-parse-button:hover { border-color: #7d92d6; color: #2f47a0; background: #f4f6ff; }
+.suite-studio-parse-button:disabled { color: #98a2b1; border-color: #e0e5ec; background: #f4f6f9; cursor: default; }
+
+.suite-studio-parse {
+  margin-top: 26px;
+  padding: 20px 22px;
+  border: 1px solid #dde3ed;
+  border-radius: 16px;
+  background: rgba(248, 250, 253, .82);
+}
+
+.suite-studio-parse-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+}
+.suite-studio-parse-head > h4 { margin: 0; color: #1b2538; font-size: 14px; }
+.suite-studio-parse-status { color: #98a1b1; font-size: 11.5px; font-weight: 700; }
+.suite-studio-parse[data-suite-parse-state="done"] .suite-studio-parse-status { color: #4f7a5f; }
+.suite-studio-parse[data-suite-parse-state="stale"] .suite-studio-parse-status,
+.suite-studio-parse[data-suite-parse-state="error"] .suite-studio-parse-status { color: #b0473c; }
+
+.suite-studio-parse-note { margin: 10px 0 0; color: #6d7789; font-size: 12px; line-height: 1.8; }
+.suite-studio-parse-note b { color: #1b2538; }
+.suite-studio-parse-note.is-error { color: #a63a32; font-weight: 600; }
+.suite-studio-parse-note.is-warn { color: #b0473c; font-weight: 600; }
+
+.suite-studio-parse-warnings {
+  margin: 12px 0 0;
+  padding: 12px 14px 12px 30px;
+  border-radius: 12px;
+  color: #8a5a13;
+  background: rgba(253, 246, 227, .9);
+  font-size: 11.5px;
+  line-height: 1.75;
+}
+
+.suite-studio-parse-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 16px 18px;
+  margin-top: 16px;
+}
+.suite-studio-parse-field { display: block; }
+.suite-studio-parse-field.is-wide { grid-column: 1 / -1; }
+
+.suite-studio-parse-label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 6px;
+  color: #1b2538;
+  font-size: 12.5px;
+  font-weight: 700;
+}
+.suite-studio-parse-label > b { color: #98a1b1; font-size: 11px; font-weight: 700; }
+.suite-studio-parse-tag {
+  padding: 2px 8px;
+  border-radius: 999px;
+  color: #2f47a0;
+  background: rgba(232, 238, 255, .95);
+  font-size: 10px;
+  font-style: normal;
+  font-weight: 700;
+}
+
+.suite-studio-parse-hint { margin: 8px 0 0; color: #98a1b1; font-size: 11px; line-height: 1.7; }
+.suite-studio-parse-brief { min-height: 150px; }
+.suite-studio-parse-grid .suite-studio-text-input { margin-top: 0; }
+.suite-studio-parse-grid .suite-studio-claims { margin-top: 0; }
+
+@media (max-width: 900px) {
+  .suite-studio-parse-grid { grid-template-columns: minmax(0, 1fr); }
+}
+
+/* · 输入侧：多字段（补充提示词回归独立字段） -----------------------------------------
+   第一格是补充提示词。它以前是一个「输入资料」大自由框 + 一次服务端解析；提炼放弃之后，它回到自己的名字与
+   自己的通路：值随请求体的 supplement 逐字发出去，由服务端接进风格输入的第二段。
+   高度沿用原来那个自由框的 320px，保证这个框仍然是「可以放开写」的那一格。只追加，不改动上面任何既有规则。 */
+.suite-studio-supplement { min-height: 320px; }
+
+/* · 生成结果图 -----------------------------------------------------------------------
+   轮询拿到的 job 详情里本来就有 asset，这里只是把它显示出来。地址走既有做法：asset 的 url 是
+   `/api/stored-objects/assets/<id>`（server/storage/storedObjectUrls.js），前面补上 API base。
+   三种状态各有一格，永远不留空白；图加载不出来时加 is-broken，把占位文案露出来。
+   只追加：下面这几条 grid-template-columns 覆盖了上面原来的 4 列布局，因为最前面多了一格图。 */
+.suite-studio-slot-row {
+  grid-template-columns: 76px minmax(96px, 1fr) minmax(0, 2fr) auto auto;
+  align-items: start;
+}
+
+.suite-studio-slot-figure {
+  position: relative;
+  display: block;
+  width: 76px;
+  min-height: 56px;
+  margin: 0;
+  overflow: hidden;
+  border: 1px solid rgba(148, 163, 184, .28);
+  border-radius: 10px;
+  background: rgba(240, 243, 249, .9);
+}
+
+.suite-studio-slot-figure img {
+  display: block;
+  width: 100%;
+  height: auto;
+  max-height: 96px;
+  object-fit: cover;
+}
+
+.suite-studio-slot-figure .suite-studio-slot-placeholder {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 56px;
+  padding: 6px 8px;
+  color: #7b8698;
+  font-size: 10.5px;
+  line-height: 1.6;
+  text-align: center;
+}
+
+/* 出好图的那一格：图优先，占位文案只在图加载失败时出现。 */
+.suite-studio-slot-figure.is-ready .suite-studio-slot-placeholder { display: none; }
+.suite-studio-slot-figure.is-ready.is-broken .suite-studio-slot-placeholder { display: flex; color: #a3742c; }
+.suite-studio-slot-figure.is-ready.is-broken img { display: none; }
+
+/* 这一张没成：红色，和上面的失败态同一套语言。 */
+.suite-studio-slot-figure.is-failed {
+  border-color: rgba(212, 87, 78, .4);
+  background: rgba(252, 236, 234, .92);
+}
+.suite-studio-slot-figure.is-failed .suite-studio-slot-placeholder { color: #a63a32; font-weight: 600; }
+
+.suite-studio-slot-figure.is-missing .suite-studio-slot-placeholder { color: #a3742c; }
+.suite-studio-slot-figure.is-pending .suite-studio-slot-placeholder { color: #98a1b1; }
+
+@media (max-width: 900px) {
+  .suite-studio-slot-row { grid-template-columns: 64px minmax(0, 1fr) auto auto; }
+  .suite-studio-slot-figure { width: 64px; }
+  .suite-studio-slot-headline, .suite-studio-slot-error { grid-column: 2 / -1; }
 }

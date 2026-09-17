@@ -109,7 +109,7 @@ async function generate(input, dependencies = {}) {
     referenceImagesParameter: process.env.APIMART_REFERENCE_IMAGES_PARAMETER || "image_urls",
     maxReferenceImages: numberFromEnv("APIMART_MAX_REFERENCE_IMAGES", 10),
     maxReferenceImageBytes: numberFromEnv("APIMART_MAX_REFERENCE_IMAGE_BYTES", 10 * 1024 * 1024),
-    includeQuality: process.env.APIMART_INCLUDE_QUALITY === "true",
+    includeQuality: isGptImageModel(effectiveModel),
     pollTask: true,
     taskStatusPath: process.env.APIMART_TASK_STATUS_PATH || "/tasks/{task_id}",
     taskPollAttempts: numberFromEnv("APIMART_TASK_POLL_ATTEMPTS", 80),

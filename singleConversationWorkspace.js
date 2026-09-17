@@ -243,7 +243,7 @@
             assistScopes: ["background"]
           },
           inputAssetIds: state.fixedAssets.map((asset) => asset.id),
-          modelConfig: { size: "1:1", quality: "draft", ...modelConfig },
+          modelConfig: { size: "1:1", quality: "high", ...modelConfig },
           requestedCount: 1,
           imageType,
           idempotencyKey: `${clientSubmissionId}:generation:single-conversation`

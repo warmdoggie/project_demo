@@ -40,6 +40,23 @@ function fieldLabel(fieldId) {
 }
 
 /**
+ * The readable pack keeps every source for auditability. The generator does not benefit from seeing
+ * the same prohibition three times, though: repetition only makes that visual idea disproportionately
+ * prominent. User wording wins when it overlaps an internal rule, so an explicit request stays intact.
+ */
+function uniquePromptLines(...groups) {
+  const seen = new Set();
+  return groups.flat().filter((item) => {
+    if (typeof item !== "string" || !item.trim()) return false;
+    const value = item.trim();
+    const key = value.replace(/\s+/g, " ").toLocaleLowerCase();
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  }).map((item) => item.trim());
+}
+
+/**
  * L4 — compile one slot into a prompt.
  *
  * Deterministic: no model is called here. Everything this layer needs has already been decided by
@@ -92,16 +109,64 @@ function styleLines(contract) {
   ];
 }
 
+/**
+ * The line that makes the attached photo authoritative.
+ *
+ * Without it the compiler passed the product photo to the image model and never mentioned it: on the
+ * 2026-09-14 run the reference went out as `image_urls` while the prompt's entire product-identity
+ * block was 258 characters of *names* (`brand_name, packaging_text, volume_marking`) against 5,262
+ * characters of style, composition and copy. The model redrew the product, which is the predictable
+ * result of asking for a product picture and describing everything except the product.
+ *
+ * Every reference implementation this project has looked at states this explicitly — MxPage ("Image 1
+ * is the exact product reference and must remain visually identical"), 1click ("The uploaded main
+ * product image is the source of truth for product identity"), and the suite design note. This compiler
+ * was the one that did not.
+ *
+ * It is written as an authority claim rather than a preservation list on purpose: `identityLocks` names
+ * which *facts* are frozen, and that reads as a checklist of tokens. What was missing is the statement
+ * that the pixels of the attached photo outrank the model's idea of what the product looks like.
+ */
+const REFERENCE_AUTHORITY_EN = "The attached product photo is the single source of truth for the product's own appearance — its shape and proportions, its cap and applicator, its label and printed details, its own colours, and its finish. Reproduce the product exactly as photographed; do not redesign, recolour, restyle or substitute it";
+const REFERENCE_AUTHORITY_ZH = "附上的产品照是该产品外观的唯一真值源——形状与比例、盖子与涂抹头、标签与印刷细节、它自己的颜色、以及表面质感。必须原样还原照片里的产品，不得重新设计、重新上色、改换造型或替换成相似的东西";
+
+/**
+ * How many exact facts reach the prompt.
+ *
+ * Was 8, raised because the identity block now also carries the product's measured colours: a profile
+ * contributes one fact, and at 8 an existing fact would have been dropped silently — the same class of
+ * quiet loss as the `target` facts that never rendered at all.
+ */
+const MAX_PROMPT_FACTS = 12;
+
+/**
+ * Elements that have to be **visible in the frame**, as opposed to facts that must be preserved if present.
+ *
+ * `identityLocks` means "when this appears, reproduce it faithfully" — it is a preservation rule, and on
+ * every run so far the brand wordmark simply never appeared, so there was nothing to preserve. Gelly
+ * decided on 2026-09-12 that the brand name has to be on the image ("要，图上要出品牌名 heci BEAUTY"),
+ * the test case records that decision, and no layer ever consumed it: nothing in this repository had a
+ * concept of "must appear". An image that cannot be told apart from an unbranded one is not just missing
+ * decoration — it is the difference between a listing and a picture.
+ *
+ * The list is data, supplied by L0, so what must appear is decided with the product rather than guessed
+ * by the compiler. Text is still rendered by the image model here; when the programmatic text layer
+ * lands, a wordmark is one of the first things that should move onto it, because a model that renders
+ * "heci BEAUTY" is one bad generation away from rendering "Leci BEAUTY".
+ */
 function productLines(productFacts) {
   if (!productFacts || typeof productFacts !== "object") return [];
-  const lines = [];
+  const lines = [REFERENCE_AUTHORITY_ZH];
+  const mustAppear = (Array.isArray(productFacts.mustAppear) ? productFacts.mustAppear : [])
+    .filter((item) => typeof item === "string" && item.trim());
+  if (mustAppear.length) lines.push(`画面上必须可见：${mustAppear.join("；")}`);
   if (Array.isArray(productFacts.identityLocks) && productFacts.identityLocks.length) {
     lines.push(`必须保真的产品身份：${productFacts.identityLocks.join("、")}`);
   }
   if (Array.isArray(productFacts.facts)) {
     productFacts.facts
       .filter((fact) => fact && fact.lockLevel === "exact" && fact.value)
-      .slice(0, 8)
+      .slice(0, MAX_PROMPT_FACTS)
       .forEach((fact) => lines.push(`${fact.type || "事实"}：${fact.value}`));
   }
   if (productFacts.description) lines.push(String(productFacts.description));
@@ -125,7 +190,7 @@ function describeRule(rule) {
  * photographic vocabulary and the generator knows them; the catalogue has no Chinese label for enum
  * values yet, and inventing one here would be a guess.
  */
-function renderImagePrompt({ facts, styleEn, card, plan, contract, platformNegatives, backgroundMember, productFactLines, copy }) {
+function renderImagePrompt({ facts, styleEn, card, plan, contract, platformNegatives, userNegatives = [], backgroundMember, productFactLines, copy }) {
   const paragraphs = [];
   const languageName = { en: "English", zh: "Chinese" }[contract.copyLanguage] || "English";
   const unit = contract.copyLanguage === "en" ? "words" : "characters";
@@ -141,7 +206,10 @@ function renderImagePrompt({ facts, styleEn, card, plan, contract, platformNegat
 
   const jobs = [`What this frame has to achieve: ${card.job}.`, `Evidence it has to show: ${card.evidenceForm}.`];
   if (card.readingOrder.length) jobs.push(`Reading order: ${card.readingOrder.join(" then ")}.`);
-  if (card.mustHave.length) jobs.push(`Non-negotiable: ${card.mustHave.join("; ")}.`);
+  // A slot card fixes the evidence the frame needs to communicate, not the method used to stage it.
+  // Calling these items "Non-negotiable" turned every useful intent into a compositional wall and made
+  // otherwise different suites converge on the same literal answer.
+  if (card.mustHave.length) jobs.push(`Key elements to make clear: ${card.mustHave.join("; ")}.`);
   paragraphs.push(jobs.join(" "));
 
   const craft = [];
@@ -179,7 +247,7 @@ function renderImagePrompt({ facts, styleEn, card, plan, contract, platformNegat
   paragraphs.push(`${copySentence} Every word that appears in the image must be in ${languageName}.`);
 
   // The suite's own negatives live on the contract; the slot contributes its own mustNot list.
-  const avoid = [...card.mustNot, ...contract.negatives];
+  const avoid = uniquePromptLines(userNegatives, card.mustNot, contract.negatives);
   if (avoid.length) paragraphs.push(`Do not include: ${avoid.join("; ")}.`);
   if (platformNegatives.length) paragraphs.push(`Compliance: ${platformNegatives.join("; ")}.`);
 
@@ -193,26 +261,42 @@ function styleLinesEn(contract) {
     `Lighting: key light ${contract.lighting.keyLight}; fill ${contract.lighting.fillLight}; shadows ${contract.lighting.shadowStyle}; contrast ${contract.lighting.contrast}.`,
     `Material rendering: ${contract.materialRendering.join("; ")}.`,
     `Typography: ${contract.typography.voice}; hierarchy ${contract.typography.scaleRatio}; alignment ${contract.typography.alignment}.`,
-    `Graphic language: ${contract.graphicLanguage}.`,
     `Density: ${contract.density}.`,
     `Mood: ${contract.mood.join(", ")}.`
   ];
 }
 
+/**
+ * Render the verified dimension value for an English image-model prompt without changing L0 itself.
+ * The source fact stays verbatim for audit; only the generator-facing representation changes.
+ */
+function dimensionValueEn(value) {
+  return String(value)
+    .trim()
+    .replace(/(?:\s*[\/,，;；]\s*|\s+)(?:高度|高)\s*(?=\d)/g, "; height ")
+    .replace(/^(?:高度|高)\s*(?=\d)/, "height ");
+}
+
 /** English rendering of the product facts that the image has to preserve. */
 function productLinesEn(productFacts) {
   if (!productFacts || typeof productFacts !== "object") return [];
-  const lines = [];
+  const lines = [REFERENCE_AUTHORITY_EN];
+  const mustAppear = (Array.isArray(productFacts.mustAppear) ? productFacts.mustAppear : [])
+    .filter((item) => typeof item === "string" && item.trim());
+  if (mustAppear.length) lines.push(`Must be visible in the frame: ${mustAppear.join("; ")}`);
   if (Array.isArray(productFacts.identityLocks) && productFacts.identityLocks.length) {
     lines.push(`Preserve exactly: ${productFacts.identityLocks.join(", ")}`);
   }
   if (Array.isArray(productFacts.facts)) {
     productFacts.facts
       .filter((fact) => fact && fact.lockLevel === "exact" && fact.value)
-      .slice(0, 8)
+      .slice(0, MAX_PROMPT_FACTS)
       // Fact values come from the product registry and may still be in the source language; the value is
       // passed through rather than translated, because translating a shade name would be a guess.
-      .forEach((fact) => lines.push(`${fact.type || "fact"}: ${fact.value}`));
+      .forEach((fact) => {
+        const value = fact.type === "dimensions" ? dimensionValueEn(fact.value) : fact.value;
+        lines.push(`${fact.type || "fact"}: ${value}`);
+      });
   }
   if (productFacts.description) lines.push(String(productFacts.description));
   return lines;
@@ -253,6 +337,7 @@ function compileSlotPrompt(input = {}) {
     throw Object.assign(new Error("编译需要图位卡、创意计划与风格契约"), { code: "PROMPT_COMPILE_INPUT_INVALID" });
   }
   const platformNegatives = Array.isArray(input.platformNegatives) ? input.platformNegatives : [];
+  const userNegatives = Array.isArray(input.userNegatives) ? input.userNegatives : [];
   const facts = productLines(input.productFacts);
   const style = styleLines(contract);
   // The words for this frame, keyed by slot id. Absent means the copy layer did not run or had nothing
@@ -320,7 +405,11 @@ function compileSlotPrompt(input = {}) {
     {
       id: "negatives",
       title: "禁止项",
-      lines: [...contract.negatives.map((item) => `禁止：${item}`), ...platformNegatives.map((item) => `平台合规：${item}`)]
+      lines: [
+        ...userNegatives.map((item) => `用户禁止：${item}`),
+        ...contract.negatives.map((item) => `禁止：${item}`),
+        ...platformNegatives.map((item) => `平台合规：${item}`)
+      ]
     }
   ];
   // Slot-specific background member, so six images share a family but not one backdrop.
@@ -347,7 +436,10 @@ function compileSlotPrompt(input = {}) {
   card.mustHave.forEach((item, index) => pack.requiredVisuals.push(candidate("requiredVisuals", `l2:${card.slotId}:mustHave:${index}`, {
     code: `slot_must_${card.slotId}_${index + 1}`,
     text: item,
-    strength: "hard",
+    // L2 fixes the commercial purpose and required evidence, while L3 remains free to decide its
+    // visual execution. Product identity, platform compliance and explicit prohibitions are the
+    // hard boundaries; a slot obligation is a target within them.
+    strength: "target",
     priority: DEMOTION_PRIORITY.slot_obligation,
     sourceRef: `slot:${card.slotId}`,
     fieldId: null
@@ -396,6 +488,14 @@ function compileSlotPrompt(input = {}) {
     strength: "negative",
     priority: DEMOTION_PRIORITY.style,
     sourceRef: "l1:style_contract",
+    fieldId: null
+  })));
+  userNegatives.forEach((item, index) => pack.negativeConstraints.push(candidate("negativeConstraints", `user:forbid:${index}`, {
+    code: `user_forbid_${index + 1}`,
+    text: item,
+    strength: "negative",
+    priority: DEMOTION_PRIORITY.slot_obligation,
+    sourceRef: "user:forbid",
     fieldId: null
   })));
   card.mustNot.forEach((item, index) => pack.negativeConstraints.push(candidate("negativeConstraints", `l2:${card.slotId}:mustNot:${index}`, {
@@ -456,6 +556,7 @@ function compileSlotPrompt(input = {}) {
       plan,
       contract,
       platformNegatives,
+      userNegatives,
       backgroundMember
     }),
     pack: isUsablePack(budget.pack) ? budget.pack : pack,

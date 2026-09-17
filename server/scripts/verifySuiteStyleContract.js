@@ -1,7 +1,8 @@
 const assert = require("node:assert/strict");
 const { getPromptContract } = require("../agents/promptResponseContracts");
 const { STYLE_CONTRACT_PATHS, STYLE_CONTRACT_POLICY, buildStyleContractTask, extractSuiteStyleContract, styleReferenceVocabularies } = require("../agents/suiteStyleContractAgent");
-const { CONTAMINATION_THRESHOLD, assertNoExampleReuse, findExampleReuse, overlapRatio } = require("../agents/exampleGuard");
+const { REPAIR_INSTRUCTION } = require("../agents/exampleGuard");
+const { SUPPORTED_SLOT_IDS } = require("../visualOntology/slotRoleCards");
 const {
   CONTRACT_KEYS,
   PALETTE_ROLE_KEYS,
@@ -10,6 +11,7 @@ const {
   SUITE_STYLE_CONTRACT_VERSION,
   assertFingerprintMatches,
   assignBackgroundMembers,
+  buildDefaultSuiteStyleContract,
   createSuiteStyleContract,
   normalizeText,
   suiteStyleFingerprint,
@@ -157,41 +159,10 @@ async function main() {
   assert.equal(briefsDiffer.fingerprint, contract.fingerprint,
     "The brief is excluded from the fingerprint so the same style from differently worded briefs still collides");
 
-  // --- the example is structure, not content -------------------------------------------
+  // --- the shared fallback is structure, not content ------------------------------------
   const example = getPromptContract("suite_style_contract").example;
-  assert.equal(/lip |gloss|makeup|blush|acrylic|tray/i.test(JSON.stringify(example)), false,
-    "The example belongs to a different product category, so any reuse stands out as wrong content");
-  assert.equal(typeof CONTAMINATION_THRESHOLD, "number", "A contamination threshold is declared");
-  assert.equal(CONTAMINATION_THRESHOLD > 0.5, true, "The threshold is strict enough to catch copying");
-  assert.equal(overlapRatio("alpha beta gamma delta", "alpha beta gamma delta") > 0.99, true, "An identical string is a full overlap");
-  assert.equal(overlapRatio("alpha beta gamma delta", "wholly unrelated wording here") < 0.2, true, "Unrelated wording barely overlaps");
-  assert.deepEqual(findExampleReuse(draft(), example, ["palette.roles.primary"]), [],
-    "A brief-derived value is not reported as reuse");
-  assert.equal(findExampleReuse(example, example, ["palette.roles.primary", "lighting.keyLight"]).length, 2,
-    "An answer copied from the example is reported field by field");
-
-  const guardFail = (code, message, details) => {
-    const error = new Error(message);
-    error.details = { ...details, repairable: true, contractCode: code };
-    throw error;
-  };
-  assert.throws(
-    () => assertNoExampleReuse({ output: example, example, paths: [...STYLE_CONTRACT_PATHS], fail: guardFail, label: "风格契约" }),
-    (error) => error.details.contractCode === "CONTRACT_EXAMPLE_REUSED" && error.details.repairable === true,
-    "Copying the example must be a repairable failure, not a silent success"
-  );
-  assert.doesNotThrow(
-    () => assertNoExampleReuse({ output: draft(), example, paths: [...STYLE_CONTRACT_PATHS], fail: guardFail, label: "风格契约" }),
-    "A contract answering the brief passes the guard"
-  );
-
-  // The live failure this guard exists for: every field equal to the example, while every schema check
-  // passed. Without the guard the copy is invisible.
-  assert.throws(
-    () => assertNoExampleReuse({ output: example, example, paths: ["density"], fail: guardFail, label: "风格契约" }),
-    /CONTRACT_EXAMPLE_REUSED|示例/,
-    "Even a single copied field is caught"
-  );
+  assert.equal(/coffee|mug|ethiopia|circular stamp|roast name/i.test(JSON.stringify(example)), false,
+    "The shared fallback has no finished-product content to imitate");
 
   // --- reference vocabulary is advisory ------------------------------
   assert.equal(STYLE_CONTRACT_POLICY.includes("inspiration only"), true, "The policy states the vocabulary is inspiration");
@@ -213,9 +184,69 @@ async function main() {
   const task = buildStyleContractTask({ userStyleBrief: "  豆沙色，温柔雾面  " });
   assert.equal(task.userStyleBrief, "豆沙色，温柔雾面", "The brief is trimmed and kept verbatim");
   assert.equal(typeof task.referenceVocabulary.lightingSetup, "object", "The model receives the reference vocabulary");
-  assert.equal(task.referenceVocabularyNote.includes("不必"), true, "The task marks the vocabulary as optional");
+  // Asserts the intent, not a keyword. The previous version looked for the word 「不必」 and broke the
+  // moment the note was rewritten to be more specific — which is the wrong failure: the note is prose and
+  // prose gets edited. What must stay true is that the list is presented as optional, and that going
+  // outside it is encouraged rather than merely tolerated.
+  assert.equal(/参考|inspiration/.test(task.referenceVocabularyNote), true, "The vocabulary is presented as a reference");
+  assert.equal(/鼓励/.test(task.referenceVocabularyNote), true, "Writing something absent from the list is encouraged, not just allowed");
+
+
   assert.deepEqual(task.platformNegativesHandledBySystem, [...PLATFORM_REQUIRED_NEGATIVES],
     "The task tells the model which negatives the system already handles");
+
+  // --- the slots travel with the task ---------------------------------------------------------
+  //
+  // L1 writes a ban list that applies to all six images. Until 2026-09-14 it was never told what those
+  // six images are, so it could not help writing a ban that blocks one of them — and it did, twice. The
+  // obligations now travel with the task, and the policy tells the model to check against them rather
+  // than merely to be careful, because the "be careful" wording was already there and did not work.
+  assert.equal(Array.isArray(task.slots), true, "The task carries the slots this suite will produce");
+  assert.equal(task.slots.length, SUPPORTED_SLOT_IDS.length, "Every supported slot is listed");
+  assert.equal(
+    task.slots.every((slot) => slot.slotId && slot.job && Array.isArray(slot.mustHave) && slot.mustHave.length),
+    true,
+    "Each listed slot carries its job and its obligations"
+  );
+  assert.equal(
+    /half-face|same person|skin/.test(task.slots.find((slot) => slot.slotId === "comparison").mustHave.join(" ")),
+    false,
+    "The comparison obligation leaves its subject open instead of forcing a face"
+  );
+  assert.equal(
+    /real person|holds or applies/.test(task.slots.find((slot) => slot.slotId === "usage_scene").mustHave.join(" ")),
+    false,
+    "The usage obligation requires evidence of use instead of forcing a person"
+  );
+  assert.match(STYLE_CONTRACT_POLICY, /checked against the slots/, "The policy states the check as a step, not a preference");
+  assert.match(STYLE_CONTRACT_POLICY, /at most two entries/, "The policy caps how many negatives are worth writing");
+
+  // --- the contract holds what is true of all six, not what each image contains ----------------
+  //
+  // Gelly, 2026-09-14: "不是不能同时存在文字和横线，而是现在除了这些没别的" — the complaint was not the
+  // shared graphic device but the emptiness around it. Settling that narrowed the rule to one thing the
+  // contract must not hold: a composition instruction. The run that prompted it put "any visible swatch
+  // or smear of the product appears as a thick, glassy bead" into the shared contract, so all six images
+  // were ordered to carry a smear of the product and every frame looked the same for a reason nobody had
+  // chosen.
+  assert.match(STYLE_CONTRACT_POLICY, /true of all six images/, "The contract states what it may hold");
+  assert.match(STYLE_CONTRACT_POLICY, /describe \*\*how things render\*\*/, "materialRendering is scoped to rendering");
+  assert.match(STYLE_CONTRACT_POLICY, /no swatch, no smear/, "The composition instruction that caused the problem is named");
+
+  // The brand mark must have a PLACE in the graphic language, and the form must stay free.
+  //
+  // Round 2 proved the first half: with no place reserved for it, six images came back unbranded even
+  // though the prompt said twice that the wordmark must be visible. Gelly corrected the second half as
+  // soon as he heard it — "品牌的标志不要过于限制成放在圆形徽章中，需要随着不同风格变化" — so the policy
+  // asks for a place and explicitly refuses to fix the form. A standard treatment would be a template.
+  assert.match(STYLE_CONTRACT_POLICY, /brand wordmark belongs to this visual vocabulary/, "The graphic language must integrate the brand");
+  assert.match(STYLE_CONTRACT_POLICY, /must not assign one fixed container, path or position/, "The brand mark's concrete treatment is left to each slot");
+  assert.match(STYLE_CONTRACT_POLICY, /never make every slot repeat the same badge, band, stamp or corner mark/, "No repeated suite-wide brand device is imposed");
+  assert.equal(
+    /swatch|smear/i.test(buildDefaultSuiteStyleContract({ userStyleBrief: "x" }).materialRendering.join(" ")),
+    false,
+    "The neutral fallback contract also carries no composition instruction"
+  );
   expectErrorCode(() => buildStyleContractTask({ userStyleBrief: "   " }), "VALIDATION_ERROR");
   expectErrorCode(() => buildStyleContractTask({}), "VALIDATION_ERROR");
   assert.equal(buildStyleContractTask({ userStyleBrief: "x", referenceAnnotations: [{ fieldId: "D08.F058", value: "白底棚拍" }] }).referenceObservations.length, 1,
@@ -238,6 +269,8 @@ async function main() {
   assert.equal(ok.provenance.model, "mock-resolved", "Provenance records the resolved model from the response body");
   assert.deepEqual(ok.provenance.usage, { prompt_tokens: 10, completion_tokens: 20 }, "Provenance records token usage when the provider reports it");
   assert.match(messages[0][0].content, /suite_style_contract\.v2/, "The system prompt carries the contract instruction");
+  assert.doesNotMatch(messages[0][0].content, /coffee|espresso|mug|roast name|short rule|circular stamp|brass spoon/i,
+    "The initial style-contract request exposes structure, not the old finished coffee art direction");
 
   const enveloped = await extractSuiteStyleContract({ userStyleBrief: "豆沙色系" }, {
     config: { provider: "mock" },
@@ -260,15 +293,80 @@ async function main() {
   assert.equal(repaired.contract.fingerprint, contract.fingerprint, "A repaired contract is fully validated");
   assert.equal(repairCalls, 2, "An invalid style response must trigger exactly one repair attempt");
 
-  await assert.rejects(() => extractSuiteStyleContract({ userStyleBrief: "豆沙色系" }, {
+  // --- the repair instruction must not contradict the failure --------------------------------
+  //
+  // All three contract carriers used to end the repair preamble with "keep the wording you already
+  // chose". When the failure is example reuse, that sentence orders the repair pass to preserve the
+  // exact value the guard just rejected — which is why two of the three live runs on 2026-09-12 failed
+  // on `typography.alignment` both times. This pins the corrected text and proves the agent sends it.
+  const repairPrompts = [];
+  await extractSuiteStyleContract({ userStyleBrief: "豆沙色系" }, {
+    config: { provider: "mock" },
+    requestCompletion: async (sent) => {
+      repairPrompts.push(sent[0].content);
+      return {
+        rawContent: JSON.stringify(repairPrompts.length === 1 ? draft({ mood: ["只有一个"] }) : draft()),
+        data: {}
+      };
+    }
+  });
+  assert.equal(repairPrompts.length, 2, "A repairable failure still triggers exactly one repair pass");
+  assert.equal(repairPrompts[1].includes(REPAIR_INSTRUCTION), true,
+    "The repair pass carries the shared instruction instead of its own copy");
+  assert.equal(/keep the (wording|copy) you already/i.test(repairPrompts[1]), false,
+    "The repair pass must never order the model to preserve what was just rejected");
+  repairPrompts.forEach((prompt) => assert.doesNotMatch(prompt,
+    /coffee|espresso|mug|roast name|short rule|circular stamp|brass spoon/i,
+    "Neither style-contract attempt exposes the old finished coffee art direction"));
+
+  // --- degradation instead of a wall ---------------------------------------------------------
+  //
+  // This replaces an assertion that recorded the opposite decision ("An unparseable response must fail
+  // rather than silently default the style"). The word that mattered in it was *silently*: defaulting
+  // without telling anyone is the real failure mode. L1 now returns the neutral default contract **and
+  // reports it**, which is what this project's "constraints must never harden into a wall" rule asks
+  // for, and it is what `slotCopy` and `slotCreativePlan` already did — L1 was the one that let its
+  // failure escape and killed the whole suite. `degradeOnFailure: false` restores the old behaviour,
+  // and the assertion below pins that the switch still works.
+  const garbage = await extractSuiteStyleContract({ userStyleBrief: "豆沙色系" }, {
     config: { provider: "mock" },
     requestCompletion: async () => ({ rawContent: "not json at all", data: {} })
-  }), "An unparseable response must fail rather than silently default the style");
+  });
+  assert.equal(garbage.degraded, true, "An unparseable response degrades instead of killing the suite");
+  assert.equal(garbage.warnings.length, 1, "A degraded contract carries exactly one warning");
+  assert.equal(garbage.warnings[0].code, "SUITE_STYLE_CONTRACT_DEGRADED", "The warning names the degradation");
+  assert.match(garbage.warnings[0].message, /降级/, "The warning is readable, not a bare code");
+  assert.equal(garbage.keptBranches.length, 0, "An unparseable payload keeps nothing from the model");
+  assert.equal(assertFingerprintMatches(garbage.contract), true, "A degraded contract still validates and fingerprints");
+  assert.equal(garbage.contract.copyLanguage, "en", "A degraded contract keeps the configured language");
 
+  await assert.rejects(() => extractSuiteStyleContract({ userStyleBrief: "豆沙色系" }, {
+    config: { provider: "mock" },
+    degradeOnFailure: false,
+    requestCompletion: async () => ({ rawContent: "not json at all", data: {} })
+  }), "Degradation stays switchable, so the old behaviour is one option away");
+
+  // A contract is rarely wrong everywhere: one bad field group must not discard the rest.
+  const oneBadGroup = await extractSuiteStyleContract({ userStyleBrief: "豆沙色系" }, {
+    config: { provider: "mock" },
+    requestCompletion: async () => ({
+      rawContent: JSON.stringify(draft({ typography: { voice: "", scaleRatio: "x", alignment: "y" } })),
+      data: {}
+    })
+  });
+  assert.equal(oneBadGroup.degraded, true, "A contract that fails validation is reported as degraded");
+  assert.equal(oneBadGroup.keptBranches.includes("palette"), true, "Usable groups survive the failure");
+  assert.equal(oneBadGroup.keptBranches.includes("lighting"), true, "Lighting survives when only typography failed");
+  assert.equal(oneBadGroup.replacedBranches.includes("typography"), true, "Only the failing group is replaced");
+  assert.equal(oneBadGroup.contract.palette.roles.primary, draft().palette.roles.primary,
+    "A kept group keeps the model's own wording, not the neutral default");
+
+  // --- salvage must not re-admit what the guard rejected --------------------------------------
+  //
   assert.equal(getPromptContract("suite_style_contract").example.backgroundFamily.members.length >= 3, true,
-    "The contract example demonstrates filled descriptive values, not a blank template");
+    "The contract fallback demonstrates every required background member field");
   assert.equal(suiteStyleFingerprint(contract), contract.fingerprint, "The fingerprint function is stable and reusable");
-  console.log(JSON.stringify({ ok: true, cases: 74 }, null, 2));
+  console.log(JSON.stringify({ ok: true, cases: 109 }, null, 2));
 }
 
 main().catch((error) => {

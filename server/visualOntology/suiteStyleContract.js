@@ -1,5 +1,6 @@
 const { createHash } = require("node:crypto");
 const { createHttpError } = require("../utils/errors");
+const { findExampleReuse } = require("../agents/exampleGuard");
 
 /**
  * L1 — the suite style contract.
@@ -36,10 +37,47 @@ const SUITE_STYLE_CONTRACT_VERSION = "suite-style-contract-v2";
 /**
  * Reference vocabulary — inspiration for the model, NOT a validation set.
  *
- * These are the words the existing creative IR already uses, listed so the model can lean on phrasing
- * the image generator has seen before when it helps. Choosing something else is entirely allowed.
+ * ## Why these lists are long, and why they contain extremes
+ *
+ * They were short and uniformly safe, and that turned out to be a **structural** cause of two complaints
+ * that survived a change of brief. On 2026-09-14 the same device came back for a Halloween suite and then
+ * for an island-resort suite: `one short rule in the accent colour under the product name, and a small
+ * circular stamp at the lower right`. Both briefs had landed on the same two entries of the old list —
+ * "细线元素" and "徽章" — and the backgrounds landed on "纯色棚拍", producing white studio sweeps for a
+ * brief that asked for a beach. Gelly's standing objection ("不要设置可选项几个这种，太少了，让模型自己发挥")
+ * is not about having a list at all; it is about a list that is short and safe enough to act as a cage.
+ *
+ * So the lists are deliberately wide, and deliberately uneven: a minimal brief still needs a minimal
+ * option to reach for, and a brief that asks for bold needs something bolder than "几何色块" to reach for.
+ * The extremes are in here on purpose — 手绘涂鸦, 高饱和撞色块, 粗野主义, 水面, 海滩 — because a model
+ * choosing from a list it was told is optional still tends to choose from the list.
+ *
+ * Choosing something absent from every list is not merely allowed, it is expected: these exist to give the
+ * model phrasing the image generator has already seen, for the cases where that helps. The note injected
+ * alongside them says so, and the 76-character brief that produced the one suite Gelly approved took that
+ * route — its style values are not entries in these lists.
+ */
+/**
+ * Reference vocabulary — inspiration for the model, NOT a validation set.
+ *
+ * ⚠️ **This list was expanded to 178 entries on 2026-09-15 and rolled back the same day.** The expansion
+ * was meant to cure "the model keeps choosing the same safe option", and it did not: two different briefs
+ * went on producing the same device and the same plain backgrounds, because the real cause was elsewhere —
+ * the worked example in `promptResponseContracts` was being copied almost verbatim (`backgroundFamily`
+ * 89–100%, `density` 82%). What the expansion did do was double L1's payload (2,000 → 4,099 chars) and
+ * lengthen its rule list, and after that the copy-guard started rejecting whole layers: the model's
+ * cheapest way to satisfy a long list of demands is to reproduce an example it knows satisfies the schema.
+ *
+ * So the list is short again, and the example is the thing to fix — one variable at a time. What survives
+ * from the attempt is only the shape of the injection (compact text rather than a JSON array), which
+ * removed the per-entry quoting without changing a single word of the list itself.
+ *
+ * These are the words the existing creative IR already uses, listed so the model can lean on phrasing the
+ * image generator has seen before when it helps. Choosing something else is entirely allowed, and the
+ * note injected alongside says it is encouraged.
  */
 const REFERENCE_VOCABULARY = Object.freeze({
+  // Structural, not perceptual: these four role names are what the contract's `palette` is keyed by.
   paletteRoles: Object.freeze(["品牌主色", "品牌辅助色", "中性底色", "强调色"]),
   lightingSetup: Object.freeze(["左前柔光箱", "右上柔光箱", "顶部柔光", "侧窗光", "正面平光", "侧逆光轮廓"]),
   lightQuality: Object.freeze(["柔光", "中等硬度", "硬光", "自然窗光"]),
@@ -51,6 +89,51 @@ const REFERENCE_VOCABULARY = Object.freeze({
   density: Object.freeze(["疏朗留白多", "信息密度中等", "画面饱满"]),
   backgroundFamily: Object.freeze(["纯色棚拍", "渐变棚拍", "材质台面", "生活场景", "编辑感布景", "户外自然"])
 });
+
+/**
+ * The Chinese axis name each vocabulary field is introduced by in the compact rendering.
+ *
+ * ## Why the vocabulary is rendered as prose instead of as the list it is
+ *
+ * Measured 2026-09-15 on the L1 call: the task payload was 4581 characters and `REFERENCE_VOCABULARY`
+ * alone was 1535 of them (33.5%). Token count was never the problem — 178 entries against the previous
+ * 45 added roughly 574 tokens — but latency nearly doubled (53–60s → 103s) and L1 started truncating
+ * (`INCOMPLETE_RESPONSE`) once a brief reached the wider list. What costs that is the *shape*: an
+ * object of JSON arrays holding 178 separately quoted named strings reads as a checklist the model
+ * works through item by item, while the same 178 entries as running prose read as background.
+ *
+ * So every entry of every field is still here, in the same order. Only the envelope goes: no per-entry
+ * quotes, no brackets, no repeated field names. The lists keep their full width — the width is the
+ * whole point of them (see the long note above) — and the byte count drops because the envelope was
+ * never carrying information.
+ *
+ * The note injected alongside (`referenceVocabularyNote` in the agent) still says the same thing the
+ * old shape said: this is a reference, and **writing something absent from it is encouraged**.
+ */
+const REFERENCE_VOCABULARY_LABELS = Object.freeze({
+  paletteRoles: "调色角色",
+  lightingSetup: "布光",
+  lightQuality: "光质",
+  contrast: "反差",
+  shadow: "阴影",
+  surface: "材质表面",
+  typography: "字体",
+  graphicLanguage: "图形语言",
+  density: "密度",
+  backgroundFamily: "背景"
+});
+
+/**
+ * `REFERENCE_VOCABULARY` as one line of Chinese per axis, entries separated by `、`.
+ *
+ * Pure and total: it reads the frozen lists and returns a string, so the width assertions in
+ * `verifySuiteStyleContract.js` keep seeing the arrays they pin while the model sees this.
+ */
+function styleReferenceVocabularyText(vocabulary = REFERENCE_VOCABULARY) {
+  return Object.entries(vocabulary)
+    .map(([field, items]) => `${REFERENCE_VOCABULARY_LABELS[field] || field}：${[...items].join("、")}`)
+    .join("\n");
+}
 
 /**
  * Platform compliance floor. Injected by the compile step, never left to the model: a missing
@@ -310,6 +393,161 @@ function createSuiteStyleContract(input) {
 }
 
 /**
+ * The contract to use when L1 cannot produce one.
+ *
+ * A suite that gets no style contract has two possible outcomes: nothing is generated, or six images
+ * are generated in a neutral but valid commercial style and the caller is told so. The second one is
+ * the one that matches this project's rule that a constraint must never harden into a wall — the old
+ * pipeline died on exactly this class of failure.
+ *
+ * So this is a **complete, valid** contract rather than an empty shell: it satisfies every structural
+ * rule (four palette roles, 3–5 background members, and so on), which means downstream layers compile
+ * it exactly like a model-produced contract with no special case anywhere.
+ *
+ * What it deliberately is not is *this suite's* style. The caller must mark the result degraded: a
+ * generic style silently presented as a chosen one would be worse than a failure.
+ *
+ * Values are English and aimed at the North-American marketplace, because they go straight into the
+ * image prompt.
+ */
+function buildDefaultSuiteStyleContract(input = {}) {
+  const brief = String(input.userStyleBrief || "").trim();
+  return createSuiteStyleContract({
+    userStyleBrief: brief || "no style brief was available; using the neutral default commercial style",
+    targetMarket: input.targetMarket || DEFAULT_TARGET_MARKET,
+    copyLanguage: input.copyLanguage || DEFAULT_COPY_LANGUAGE,
+    palette: {
+      roles: {
+        primary: "the product's own dominant colour, taken from the reference image, used at full strength on the product itself",
+        secondary: "a desaturated companion tone about one step lighter than the primary, reserved for supporting panels and rules",
+        neutral: "a clean near-white, slightly warm rather than blue, filling the field behind the product",
+        accent: "one deeper tone from the same family as the primary, used only on small emphasis marks such as a rule or a badge"
+      },
+      brightness: "high-key overall: the product and the copy sit in the upper midtones against a light, open field, so the product reads as the darkest solid mass in the frame"
+    },
+    lighting: {
+      keyLight: "one large softbox high and slightly to the left of the product, feathered so the highlight runs as a long gradient instead of a blown specular spot",
+      fillLight: "a white reflector low and to the right, just enough to keep the shadow side of the product readable without flattening its form",
+      shadowStyle: "a soft directional shadow falling to the right and slightly behind the product, with a feathered edge that grounds it without weight",
+      contrast: "medium-low contrast with open shadow detail; no crushed blacks and no clipping in the highlight"
+    },
+    materialRendering: [
+      "the product's own surface finish is reproduced exactly as it appears in the reference image, including any matte, satin or gloss behaviour",
+      "matte packaging reads as a soft diffuse reflection with no mirror highlight",
+      "any transparent or translucent part shows its real density rather than a generic glass look"
+    ],
+    typography: {
+      voice: "one clean modern sans-serif throughout, medium-to-bold for the headline and regular for the supporting line",
+      scaleRatio: "the product name is the largest text; the supporting line is about half its size and any small mark about a third",
+      alignment: "left-aligned copy in a single column, sitting in the open area of the frame opposite the product's visual weight"
+    },
+    graphicLanguage: "a restrained vocabulary of fine accent-colour lines, cropped fields and quiet edge marks that each frame may reinterpret at a different scale and position",
+    backgroundFamily: {
+      description: "every backdrop is a light, close-toned studio field, differing only in how the light falls across it, so the six images read as one set",
+      members: [
+        "a seamless near-white studio sweep with only a soft grounding shadow",
+        "a very gentle warm-grey radial falloff, lightest directly behind the product",
+        "a pale surface with a faint natural grain, evenly lit with no visible edge"
+      ]
+    },
+    density: "medium: the product, a headline and one short supporting line, with real breathing room left around them",
+    mood: ["clean", "confident"],
+    negatives: [
+      "no busy pattern or heavy texture in the backdrop",
+      "no props that compete with the product for attention",
+      "no text overlapping the product",
+      "no second copy or duplicate of the product in frame"
+    ]
+  });
+}
+
+/** Top-level field groups that can be kept or replaced one at a time. */
+const SALVAGE_BRANCHES = Object.freeze([
+  "palette", "lighting", "materialRendering", "typography",
+  "graphicLanguage", "backgroundFamily", "density", "mood", "negatives"
+]);
+
+/**
+ * Keep whatever the model did produce, one field group at a time.
+ *
+ * A failed contract is rarely wrong everywhere. The live runs on 2026-09-12 failed on
+ * `typography.alignment` while the palette, the lighting and the background members were usable;
+ * discarding all of that for one bad field would throw away the suite's actual style to satisfy a
+ * validation rule about a different field.
+ *
+ * So each top-level group is re-validated on its own against the default: the groups that pass are
+ * kept from the model, the ones that fail are replaced. `kept` and `replaced` are returned so the
+ * caller can report exactly which parts are the suite's style and which are the neutral fallback.
+ *
+ * **The example-reuse guard is re-run per group, and this is not optional.** The first version of this
+ * function only re-ran the structural validation, which left a hole big enough to defeat the guard
+ * entirely: on the 2026-09-14 re-run the contract failed *because* two fields were copied from the
+ * example (`typography.alignment` at 91%, `lighting.shadowStyle` at 85%), every group then passed the
+ * structural check on its own, and the salvage kept all nine — putting the copied text straight into the
+ * prompt through the back door. A guard that only runs on the happy path is not a guard.
+ *
+ * `input.example` and `input.reusePaths` describe the guard. When no example is supplied the reuse check
+ * is skipped, which is only correct for callers that have no example to compare against.
+ *
+ * No model call, no throws — an unusable payload simply yields the default contract.
+ */
+function salvageSuiteStyleContract(input = {}) {
+  const fallback = buildDefaultSuiteStyleContract(input);
+  const raw = isPlainObject(input.raw) ? input.raw : null;
+  if (!raw) return { contract: fallback, kept: [], replaced: [...SALVAGE_BRANCHES] };
+
+  const base = {
+    userStyleBrief: fallback.userStyleBrief,
+    targetMarket: fallback.targetMarket,
+    copyLanguage: fallback.copyLanguage
+  };
+  const reusePaths = Array.isArray(input.reusePaths) ? input.reusePaths : [];
+  const kept = [];
+  const replaced = [];
+  const copied = [];
+  let current = fallback;
+
+  /** Any dotted path that lives under this group — `typography` owns `typography.alignment`. */
+  const pathsUnder = (branch) => reusePaths.filter((path) => path === branch
+    || path.startsWith(`${branch}.`)
+    || path.startsWith(`${branch}[`));
+
+  SALVAGE_BRANCHES.forEach((branch) => {
+    if (!Object.prototype.hasOwnProperty.call(raw, branch)) {
+      replaced.push(branch);
+      return;
+    }
+    const candidate = { ...base };
+    SALVAGE_BRANCHES.forEach((key) => {
+      candidate[key] = key === branch ? raw[key] : current[key];
+    });
+    try {
+      const validated = createSuiteStyleContract(candidate);
+      // Structure passed; the group may still be a copy of the example, which is the failure this whole
+      // path exists to survive — so it must be caught here, not waved through.
+      if (input.example && pathsUnder(branch).length) {
+        const hits = findExampleReuse(
+          { ...candidate, fingerprint: validated.fingerprint },
+          input.example,
+          pathsUnder(branch)
+        );
+        if (hits.length) {
+          replaced.push(branch);
+          copied.push({ branch, paths: hits.map((hit) => `${hit.path} ${hit.ratio}%`) });
+          return;
+        }
+      }
+      current = validated;
+      kept.push(branch);
+    } catch {
+      replaced.push(branch);
+    }
+  });
+
+  return { contract: current, kept, replaced, copiedFromExample: copied };
+}
+
+/**
  * Assign one background family member per slot, deterministically.
  *
  * Members are consumed in order and cycle only when a suite has more slots than members, so the same
@@ -324,17 +562,22 @@ module.exports = {
   CONTRACT_KEYS,
   DEFAULT_COPY_LANGUAGE,
   DEFAULT_TARGET_MARKET,
+  SALVAGE_BRANCHES,
   SUPPORTED_COPY_LANGUAGES,
   MAX_BACKGROUND_MEMBERS,
   MIN_BACKGROUND_MEMBERS,
   PALETTE_ROLE_KEYS,
   PLATFORM_REQUIRED_NEGATIVES,
   REFERENCE_VOCABULARY,
+  REFERENCE_VOCABULARY_LABELS,
   SUITE_STYLE_CONTRACT_VERSION,
   assertFingerprintMatches,
   assignBackgroundMembers,
+  buildDefaultSuiteStyleContract,
   createSuiteStyleContract,
   normalizeText,
+  salvageSuiteStyleContract,
+  styleReferenceVocabularyText,
   suiteStyleFingerprint,
   validateSuiteStyleContract
 };

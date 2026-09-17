@@ -14,6 +14,10 @@ const imageProcessingJobRoutes = require("./routes/imageProcessingJobs");
 const metricsRoutes = require("./routes/metrics");
 const referenceAssetRoutes = require("./routes/referenceAssets");
 const promptOptimizationRoutes = require("./routes/promptOptimizations");
+// The "新套图生成" wizard's own router. Mounted on a path of its own, not on bare `/api`, so it cannot
+// shadow any existing route; and it is mounted after `requireAuth` above, so it inherits the same auth
+// gate as everything else. Removing this line and the one below removes the module completely.
+const suiteStudioRoutes = require("./routes/suiteStudio");
 const productCardRoutes = require("./routes/productCards");
 const singlePromptDraftRoutes = require("./routes/singlePromptDrafts");
 const storedObjectRoutes = require("./routes/storedObjects");
@@ -181,6 +185,7 @@ app.use("/api/metrics", metricsRoutes);
 app.use("/api", imageProcessingJobRoutes);
 app.use("/api/reference-assets", referenceAssetRoutes);
 app.use("/api", promptOptimizationRoutes);
+app.use("/api/suite-studio", suiteStudioRoutes);
 app.use("/api", productCardRoutes);
 app.use("/api", precisionWorkflowRoutes);
 app.use("/api/revision-batches", revisionBatchRoutes);

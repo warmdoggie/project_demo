@@ -120,7 +120,7 @@ async function verifyConversationEntryUsesAnIndependentCreateThenReviseFlow() {
   assert.deepEqual(generation.body.inputAssetIds, ["asset_p1", "asset_p2"]);
     assert.deepEqual(generation.body.modelConfig, {
       size: "4:5",
-      quality: "draft",
+      quality: "high",
       model: "gemini-3-pro-image-preview-official",
       resolution: "4K"
     });
@@ -423,7 +423,7 @@ async function verifyGeneratedConversationImageOpensPreview() {
     await elements.singleConversationForm.dispatch("submit", { preventDefault() {} });
     assert.deepEqual(submittedGenerationConfig, {
       size: "9:16",
-      quality: "draft",
+      quality: "high",
       model: "gpt-image-2",
       resolution: "4K"
     }, "The composer model, ratio, and resolution selectors should control the submitted generation config");

@@ -21,6 +21,24 @@ const MIN_SIGNIFICANT_WORDS = 4;
 /** At or above this share of the example's own words, a value is treated as copied. */
 const CONTAMINATION_THRESHOLD = 0.8;
 
+/**
+ * The repair instruction must not contradict the reason for the failure.
+ *
+ * All three contract-carrying agents used to append "keep the wording you already chose" (or "keep the
+ * copy you already wrote"). When the failure IS the wording, that sentence orders the repair pass to
+ * preserve the very value that was just rejected, so this class of failure could never be repaired —
+ * which is why two of the three live runs on 2026-09-12 failed on `typography.alignment` both times.
+ *
+ * This text is correct for both failure classes without branching on the code: the repair pass is told
+ * to rewrite a value rejected for example reuse, and to fill one that was missing or out of range.
+ */
+const REPAIR_INSTRUCTION = [
+  "Repair the JSON structure and fill only what failed validation.",
+  "If a value was rejected for repeating the example's wording, you must rewrite that value from the brief in front of you; never keep it.",
+  "If a value was missing, empty, or out of range, write it from the brief.",
+  "Do not carry over any wording you cannot justify from the brief."
+].join(" ");
+
 function significantWords(value) {
   return String(value || "")
     .toLowerCase()
@@ -90,6 +108,7 @@ function assertNoExampleReuse({ output, example, paths, fail, label, threshold =
 module.exports = {
   CONTAMINATION_THRESHOLD,
   MIN_SIGNIFICANT_WORDS,
+  REPAIR_INSTRUCTION,
   assertNoExampleReuse,
   findExampleReuse,
   overlapRatio,

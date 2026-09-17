@@ -1,6 +1,7 @@
 {
   "scripts": {
     "verify:suite-studio": "node server/scripts/verifySuiteStudio.js",
+    "verify:suite-studio-v2": "node server/scripts/verifySuiteStudioV2.js",
     "start": "node server/index.js",
     "dev": "node server/index.js",
     "load:suite": "node tools/suite-load-test/run.js",
@@ -215,9 +216,11 @@
     "verify:slot-template-policy": "node server/scripts/verifySlotTemplatePolicy.js",
     "verify:slot-template-extractor": "node server/scripts/verifySlotTemplateExtractor.js",
     "verify:suite-style-contract": "node server/scripts/verifySuiteStyleContract.js",
+    "verify:product-color-profile": "node server/scripts/verifyProductColorProfile.js",
     "verify:constraint-budget": "node server/scripts/verifyConstraintBudget.js",
     "verify:suite-pipeline": "node server/scripts/verifySuitePipeline.js",
     "verify:suite-consistency-gate": "node server/scripts/verifySuiteConsistencyGate.js",
+    "verify:suite-ontology-pipeline": "node server/scripts/verifySuiteOntologyPipeline.js",
     "compare:suite-images": "node server/scripts/compareSuiteImages.js"
   },
   "engines": {

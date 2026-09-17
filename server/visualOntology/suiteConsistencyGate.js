@@ -1,6 +1,4 @@
 const { styleLines } = require("./promptSegmentCompiler");
-const { getPromptContract } = require("../agents/promptResponseContracts");
-const { findExampleReuse } = require("../agents/exampleGuard");
 const { cardSemanticFingerprint } = require("./slotRoleCards");
 
 /**
@@ -16,8 +14,9 @@ const { cardSemanticFingerprint } = require("./slotRoleCards");
  *   contract, the product identity, and the platform compliance floor; and the suite has exactly one
  *   background *family*.
  * - **must_differ** — the six slots really do differ, and differ in the ways that matter: distinct
- *   jobs, distinct rationales, distinct layout grammar, no two adjacent slots on the same backdrop,
- *   and no two slots resolving a shared variation axis to the same value.
+ *   jobs, distinct rationales, distinct layout grammar, distinct graphic treatments, no two adjacent slots on the same backdrop,
+ *   and, for legacy plans that do carry them, no two slots resolving a shared variation axis to the
+ *   same value.
  *
  * ## It reports, it never blocks
  *
@@ -166,16 +165,19 @@ function runGate(input = {}) {
   ));
 
   // A suite-level negative can contradict a slot obligation. The live run produced "不要出现任何文字排版"
-  // as a style negative while every slot reserves a text area, so this is a real contradiction rather
-  // than a hypothetical one. The detection is a keyword heuristic — it flags the conflict for a human,
-  // which is all a gate needs to do.
-  const TEXT_HINTS_ZH = ["文字", "排版", "字样", "字体", "文案", "标题", "刻字"];
-  // Word boundaries matter: a stray "text" would otherwise match "texture overlay", which is a graphic
-  // decision rather than a ban on copy.
-  const TEXT_HINTS_EN = /\b(text|typography|typeface|lettering|headline|copy)\b/i;
+  // while every slot reserves a text area, so an actual ban on copy remains worth reporting. Merely
+  // mentioning typography is not enough, though: "no timid or small-scale typography" requires stronger
+  // type and is compatible with — indeed depends on — a text slot.
+  const TEXT_NOUN_EN = "(?:text|typography|typeface|lettering|headline|copy)";
+  const textBanEn = [
+    new RegExp(`\\b(?:no|without)\\s+(?:(?:any|all|visible|readable|rendered|on[- ]image)\\s+)*${TEXT_NOUN_EN}\\b`, "i"),
+    new RegExp(`\\b(?:avoid|forbid|ban)\\s+(?:(?:any|all|visible|readable|rendered|on[- ]image)\\s+)*${TEXT_NOUN_EN}\\b`, "i"),
+    new RegExp(`\\b(?:never|do\\s+not)\\s+(?:include|use|add|show|render)\\s+(?:(?:any|all|visible|readable|rendered|on[- ]image)\\s+)*${TEXT_NOUN_EN}\\b`, "i")
+  ];
+  const textBanZh = /(?:不要|不得|禁止)(?:出现|使用|添加|包含|展示|渲染)?(?:任何|所有|全部|可见的?)?(?:文字排版|文字|排版|字样|字体|文案|标题|刻字)(?!\s*(?:过小|太小|过细|太细|过弱|太弱))/;
   const textNegatives = (contract.negatives || []).filter((item) => {
     const value = String(item);
-    return TEXT_HINTS_ZH.some((hint) => value.includes(hint)) || TEXT_HINTS_EN.test(value);
+    return textBanZh.test(value) || textBanEn.some((pattern) => pattern.test(value));
   });
   const reservedTextAreas = prompts.filter((prompt) => Object.prototype.hasOwnProperty.call(prompt, "text") && /文案区|文案位/.test(String(prompt.text)));
   checks.push(check(
@@ -186,34 +188,23 @@ function runGate(input = {}) {
       : "禁令没有和文案位义务打架"
   ));
 
-  // The last line of defence against a set that is really just the contract example with the brief's name
-  // on it. The agents reject reuse and ask for a repair, but a suite that reaches the gate still copied
-  // is worth flagging: it means the brief had no effect at all.
-  const exampleReuse = findExampleReuse(contract, getPromptContract("suite_style_contract").example, [
-    "palette.roles.primary", "palette.roles.secondary", "palette.roles.neutral", "palette.roles.accent",
-    "palette.brightness", "lighting.keyLight", "lighting.fillLight", "lighting.shadowStyle",
-    "lighting.contrast", "materialRendering", "typography.voice", "typography.scaleRatio",
-    "typography.alignment", "graphicLanguage", "backgroundFamily.description", "backgroundFamily.members",
-    "density", "negatives"
-  ]);
-  checks.push(check(
-    "style_contract_not_copied_from_example", "must_resemble", SEVERITY.CRITICAL, "suite",
-    exampleReuse.length ? "fail" : "pass",
-    exampleReuse.length
-      ? `${exampleReuse.length} 处风格取值与契约示例高度重合（${exampleReuse.map((entry) => `${entry.path} ${entry.ratio}%`).join("、")}）——这套风格是抄的示例，不是按需求生成的`
-      : "风格契约没有照抄示例"
-  ));
-
   // A suite-level negative can contradict a slot's obligation — the same class of bug as the text
   // contradiction below, and the second time it has appeared. A before/after slot needs lips or skin in
   // frame, so a suite that bans faces or hands makes that slot impossible; nothing in the schema notices,
   // because each half is individually valid.
   //
   // The subject list is deliberately short. It covers the parts a product demo plausibly needs to show.
-  const SUBJECT_TERMS = ["lips", "mouth", "nose", "skin", "face", "hand", "hands", "finger", "eye", "eyes", "cheek", "brow", "chin", "wrist", "arm", "nail", "nails", "leg", "knee", "shoulder", "hair", "head", "body"];
-  // A ban on a part bans the things that are part of it. Without this the check passed on the very case
-  // it exists for: a suite forbidding "faces" while a before/after slot needs "lips" — lips are part of a
-  // face, but the two words never overlap, so a flat term comparison saw no conflict at all.
+  // `person`, `model`, `skin` and `product_in_hand` are here because a suite slot can legitimately require
+  // a human holding the product, and a blanket "no hands" ban then makes that slot impossible.
+  const SUBJECT_TERMS = ["lips", "mouth", "nose", "skin", "face", "hand", "hands", "finger", "eye", "eyes", "cheek", "brow", "chin", "wrist", "arm", "nail", "nails", "leg", "knee", "shoulder", "hair", "head", "body", "person", "model"];
+  // A ban on a part bans the things that are part of it — and a ban on a part also removes whatever that
+  // part belongs to. Both directions are required and only the first was implemented: `blockers` listed a
+  // term plus its *parents*, so a suite requiring a "half-face" while banning "lips" matched nothing,
+  // because `lips` is a *child* of `face`, not a parent of it.
+  //
+  // Not hypothetical. On the 2026-09-14 run the contract said "no hands or lips visible" while the
+  // comparison card requires "the skin fills most of the frame — a local crop or a half-face", and this
+  // check returned pass. The generated comparison image then had to satisfy both.
   const SUBJECT_CONTAINS = {
     head: ["face", "hair", "lips", "mouth", "nose", "eye", "eyes", "cheek", "brow", "chin"],
     face: ["lips", "mouth", "nose", "eye", "eyes", "cheek", "brow", "chin"],
@@ -239,8 +230,13 @@ function runGate(input = {}) {
     const value = String(negative);
     if (!NEGATION.test(value)) return;
     requiredSubjects.forEach((term) => {
-      // A term is blocked when the negative names it, or names something it is a part of.
-      const blockers = [term, ...Object.keys(SUBJECT_CONTAINS).filter((parent) => SUBJECT_CONTAINS[parent].includes(term))];
+      // A term is blocked when the negative names it, names something it is a part of, or names one of
+      // its own parts — requiring a face and banning lips is the same contradiction.
+      const blockers = [
+        term,
+        ...Object.keys(SUBJECT_CONTAINS).filter((parent) => SUBJECT_CONTAINS[parent].includes(term)),
+        ...(SUBJECT_CONTAINS[term] || [])
+      ];
       const hit = blockers.find((name) => matchesTerm(name, value));
       if (hit && !blockedSubjects.some((row) => row.term === term && row.blockedBy === hit)) {
         blockedSubjects.push({ term, blockedBy: hit, negative: value });
@@ -323,6 +319,19 @@ function runGate(input = {}) {
     plannedLayouts.length < 2
       ? "只有不到两个图位给出了版式，本项不适用"
       : layoutCollisions.length ? `版式雷同：${layoutCollisions.map((row) => row.slots.join("=")).join("，")}` : `${plannedLayouts.length} 个图位的版式互不相同`
+  ));
+
+  const graphicEntries = plans.map((plan) => ({ slotId: plan.slotId, value: plan.expressions?.graphicTreatment }));
+  const plannedGraphics = graphicEntries.filter((entry) => entry.value);
+  const graphicCollisions = duplicationReport(graphicEntries);
+  checks.push(check(
+    "graphic_treatments_distinct", "must_differ", SEVERITY.MAJOR, "suite",
+    plannedGraphics.length < 2 ? "not_applicable" : graphicCollisions.length ? "fail" : "pass",
+    plannedGraphics.length < 2
+      ? "少于两个图位给出了图形处理，本项不适用"
+      : graphicCollisions.length
+        ? `图形装置雷同：${graphicCollisions.map((row) => row.slots.join("=")).join("；")}`
+        : `${plannedGraphics.length} 个图位各自重新解释了共享图形语言`
   ));
 
   const evidenceCollisions = duplicationReport(plans.map((plan) => ({ slotId: plan.slotId, value: cards[plan.slotId]?.evidenceForm })));

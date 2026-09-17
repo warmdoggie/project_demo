@@ -172,7 +172,7 @@ async function createRevision(versionId, input = {}, actorInput) {
         provider: normalizeString(input.provider) || "mock",
         model: normalizeString(input.model),
         size: normalizeString(input.size) || "1:1",
-        quality: normalizeString(input.quality) || "draft"
+        quality: normalizeString(input.quality) || "high"
       }
     }, actor);
 

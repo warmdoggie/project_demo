@@ -1,5 +1,5 @@
 const assert = require("node:assert/strict");
-const { getPromptContract } = require("../agents/promptResponseContracts");
+const { contractInstruction, getPromptContract } = require("../agents/promptResponseContracts");
 const { PLATFORM_REQUIRED_NEGATIVES, createSuiteStyleContract } = require("../visualOntology/suiteStyleContract");
 const { SUPPORTED_SLOT_IDS, buildSlotRoleCards, validateSlotRoleCard } = require("../visualOntology/slotRoleCards");
 const {
@@ -7,13 +7,14 @@ const {
   SLOT_CREATIVE_PLAN_VERSION,
   assembleSlotCreativePlans,
   buildSlotCreativeBriefs,
+  buildSlotCreativeTask,
   chooseCandidate,
   planSlotCreatives,
   validateSlotCreativePlan,
   validateRawSlotCreativePlans
 } = require("../visualOntology/slotCreativePlan");
 const { DEMOTION_PRIORITY, compileSlotPrompt, compileSuitePrompts, styleLines, styleLinesEn, renderImagePrompt } = require("../visualOntology/promptSegmentCompiler");
-const { CODE_LIKE_HEADLINE, assembleSlotCopy, countUnits, describeSlotCopy, validateRawSlotCopy } = require("../visualOntology/slotCopy");
+const { CODE_LIKE_HEADLINE, COPY_POLICY, assembleSlotCopy, countUnits, describeSlotCopy, generateSlotCopy, validateRawSlotCopy } = require("../visualOntology/slotCopy");
 
 const card0Job = (prompt) => prompt.segments.find((segment) => segment.id === "slot_job").lines[0].replace("任务：", "");
 const { getOntologyCatalog } = require("../visualOntology/ontologyCatalog");
@@ -61,12 +62,12 @@ function expression(seed) {
 }
 
 /** Raw model payload covering every slot, honouring the given cards. */
-function rawPlans(cards) {
+function rawPlans(cards, { legacyVariations = false } = {}) {
   return {
     plans: SUPPORTED_SLOT_IDS.map((slotId, index) => ({
       slotId,
       rationale: `frame ${index + 1} is composed around its own job`,
-      variations: cards[slotId].variationAxes.map((fieldId) => ({ fieldId, candidates: legalCandidates(fieldId) })),
+      variations: legacyVariations ? cards[slotId].variationAxes.map((fieldId) => ({ fieldId, candidates: legalCandidates(fieldId) })) : [],
       expressions: expression(slotId)
     }))
   };
@@ -88,6 +89,11 @@ async function main() {
   assert.equal(cards.hero.mustHave.length > 0 && cards.hero.mustNot.length > 0, true, "Obligations are authored and always present");
   assert.equal(new Set(SUPPORTED_SLOT_IDS.map((slotId) => cards[slotId].job)).size, 6, "Every slot has a distinct job");
   assert.equal(cards.hero.textSlot.maxWords > 0, true, "The text slot is bounded");
+  assert.equal(cards.usage_scene.mustHave.some((item) => /real person|holds or applies/i.test(item)), false,
+    "A usage slot fixes evidence of use, not the method of showing a person");
+  assert.equal([cards.comparison.job, cards.comparison.evidenceForm, ...cards.comparison.mustHave]
+    .some((item) => /same person|skin|face|body area/i.test(item)), false,
+  "A comparison slot fixes a controlled comparison, not a human subject");
 
   // A card built from measured statistics carries them, and rejects a contradictory card.
   const measured = buildSlotRoleCards({
@@ -105,24 +111,41 @@ async function main() {
   expectContractCode(() => validateSlotRoleCard({ ...measured.hero, variationAxes: ["D03.F016"] }), "SLOT_ROLE_CARD_AXIS_CONFLICT");
   expectContractCode(() => buildSlotRoleCard("not_a_slot"), "SLOT_ROLE_CARD_UNKNOWN_SLOT");
 
-  // ---- L3: briefs, nomination, deterministic diversity ---------------------------------
+  // ---- L3: briefs and six-image art direction --------------------------------------------
   const style = contract();
   const briefs = buildSlotCreativeBriefs({ cards: measured, contract: style, slotTypes: [...SUPPORTED_SLOT_IDS], slotInstanceIds: SLOT_INSTANCES });
   assert.equal(briefs.length, 6, "One brief per slot");
   assert.equal(briefs[0].backgroundMember, style.backgroundFamily.members[0], "Each slot is assigned a family member");
   assert.equal(new Set(briefs.map((brief) => brief.backgroundMember)).size, 3, "The suite cycles through the members");
   assert.equal(briefs[0].locked.length, 1, "The brief carries the measured locks so the model can plan around them");
-  assert.equal(briefs[0].variationAxes.some((axis) => axis.fieldId === "D03.F022"), true, "The brief carries the open axes");
-  assert.equal(typeof briefs[0].variationAxes[0].nameZh, "string",
-    "Each axis is published with its own definition so the model knows what it is nominating for");
-  assert.equal(briefs[0].variationAxes[0].nameZh.length > 0 && briefs[0].variationAxes[0].definition.length > 0, true,
-    "The published axis carries a human name and a definition");
-  assert.equal(briefs[0].variationAxes.length <= 6, true, "The number of open axes asked for is capped, because the answer scales with it");
-  assert.equal(briefs[0].variationAxesOmitted.length > 0, true, "Axes beyond the cap are reported rather than silently dropped");
+  assert.equal(Object.hasOwn(briefs[0], "variationAxes"), false,
+    "The live creative brief does not hand the model a closed list of visual options");
+  assert.equal(Object.hasOwn(briefs[0], "variationAxesOmitted"), false,
+    "No visual axis is silently replaced by a capped candidate list");
+  const userNegatives = ["不要真人模特", "不要圆形徽章"];
+  const directedBriefs = buildSlotCreativeBriefs({
+    cards: measured,
+    contract: style,
+    slotTypes: [...SUPPORTED_SLOT_IDS],
+    slotInstanceIds: SLOT_INSTANCES,
+    userNegatives
+  });
+  assert.deepEqual(directedBriefs[2].userNegatives, userNegatives,
+    "Every slot planner sees the user's own exclusions before choosing a visual method");
+  assert.deepEqual(buildSlotCreativeTask(directedBriefs, style).userNegatives, userNegatives,
+    "The creative model receives the user's exclusions once at suite level");
+  assert.equal(buildSlotCreativeTask(directedBriefs, style).slots.every((brief) => !Object.hasOwn(brief, "variationAxes")), true,
+    "The model plans six complete compositions instead of selecting ontology candidates");
+  const halloweenBrief = "暗黑万圣节，但保持高级美妆广告质感";
+  const themedTask = buildSlotCreativeTask(directedBriefs, { ...style, userStyleBrief: halloweenBrief });
+  assert.equal(themedTask.creativeBrief, halloweenBrief,
+    "L3 receives the user's named theme as an explicit creative brief instead of finding it only inside the style contract");
   expectContractCode(() => buildSlotCreativeBriefs({ cards, contract: style, slotTypes: ["hero"], slotInstanceIds: [] }), "SLOT_CREATIVE_INPUT_INVALID");
 
   const raw = validateRawSlotCreativePlans(rawPlans(measured));
   assert.equal(raw.plans.length, 6, "Every slot came back");
+  assert.equal(raw.plans.every((plan) => plan.variations.length === 0), true,
+    "The normal L3 contract keeps legacy variations empty and spends its attention on full compositions");
   expectContractCode(() => validateRawSlotCreativePlans({ plans: [{ slotId: "hero", rationale: "x", variations: [], expressions: { layoutGrammar: "a" } }] }),
     "SLOT_CREATIVE_SCHEMA_INVALID");
   expectContractCode(() => validateRawSlotCreativePlans({ plans: [{ slotId: "hero", rationale: "x", variations: [{ fieldId: "D03.F022", candidates: [] }], expressions: expression("x") }] }),
@@ -139,12 +162,16 @@ async function main() {
   assert.equal(chooseCandidate(["a", "b"], { used: new Set(), history: {} }).value, "a", "Ties follow the model's preference order");
 
   // A locked axis the model re-proposed is dropped, not honoured — and nothing throws.
+  const legacyBriefs = briefs.map((brief) => ({
+    ...brief,
+    variationAxes: measured[brief.slotType].variationAxes.map((fieldId) => ({ fieldId }))
+  }));
   const withLockedReproposal = {
-    plans: rawPlans(measured).plans.map((plan, index) => (index === 0
+    plans: rawPlans(measured, { legacyVariations: true }).plans.map((plan, index) => (index === 0
       ? { ...plan, variations: [{ fieldId: "D03.F016", candidates: legalCandidates("D03.F016") }, ...plan.variations] }
       : plan))
   };
-  const assembled = assembleSlotCreativePlans(validateRawSlotCreativePlans(withLockedReproposal), briefs);
+  const assembled = assembleSlotCreativePlans(validateRawSlotCreativePlans(withLockedReproposal), legacyBriefs);
   assert.equal(assembled.plans[0].variations.some((entry) => entry.fieldId === "D03.F016"), false,
     "A locked axis is never taken from the model");
   const firstVariation = assembled.plans[0].variations[0];
@@ -156,21 +183,21 @@ async function main() {
 
   // An invented axis is dropped with a warning rather than failing the run.
   const invented = {
-    plans: rawPlans(measured).plans.map((plan, index) => (index === 0
+    plans: rawPlans(measured, { legacyVariations: true }).plans.map((plan, index) => (index === 0
       ? { ...plan, variations: [{ fieldId: "D99.F999", candidates: ["x"] }, ...plan.variations] }
       : plan))
   };
-  const inventedResult = assembleSlotCreativePlans(validateRawSlotCreativePlans(invented), briefs);
+  const inventedResult = assembleSlotCreativePlans(validateRawSlotCreativePlans(invented), legacyBriefs);
   assert.equal(inventedResult.plans[0].variations.some((entry) => entry.fieldId === "D99.F999"), false, "An unknown axis is dropped");
   assert.equal(inventedResult.warnings.some((warning) => warning.code === "SLOT_CREATIVE_UNKNOWN_AXIS_DROPPED"), true, "The drop is reported");
 
   // A nomination that is not a legal value for its field is dropped rather than written into the pack.
   const illegal = {
-    plans: rawPlans(measured).plans.map((plan, index) => (index === 0
+    plans: rawPlans(measured, { legacyVariations: true }).plans.map((plan, index) => (index === 0
       ? { ...plan, variations: [{ fieldId: "D03.F022", candidates: ["产品压在右下角"] }] }
       : plan))
   };
-  const illegalResult = assembleSlotCreativePlans(validateRawSlotCreativePlans(illegal), briefs);
+  const illegalResult = assembleSlotCreativePlans(validateRawSlotCreativePlans(illegal), legacyBriefs);
   assert.equal(illegalResult.plans[0].variations.some((entry) => entry.fieldId === "D03.F022"), false,
     "An illegal axis value is never written into the plan");
   assert.equal(illegalResult.warnings.some((warning) => warning.code === "SLOT_CREATIVE_ILLEGAL_AXIS_VALUE_DROPPED"), true,
@@ -186,15 +213,64 @@ async function main() {
   assert.equal(partialResult.plans[5].backgroundMember, style.backgroundFamily.members[2], "Even a degraded plan keeps its background member");
 
   // ---- L3: the call itself degrades rather than throwing ---------------------------------
-  const called = await planSlotCreatives({ cards: measured, contract: style, slotTypes: [...SUPPORTED_SLOT_IDS], slotInstanceIds: SLOT_INSTANCES }, {
+  let productAwareCreativeTask = null;
+  const called = await planSlotCreatives({
+    cards: measured,
+    contract: style,
+    slotTypes: [...SUPPORTED_SLOT_IDS],
+    slotInstanceIds: SLOT_INSTANCES,
+    productFacts: {
+      productName: "Dual-ended lip gloss",
+      facts: [{ type: "product_colour", value: "the formula is a deep berry gloss", lockLevel: "exact" }]
+    },
+    approvedClaims: ["designed for application on the lips"]
+  }, {
     config: { provider: "mock" },
-    requestCompletion: async () => ({ rawContent: JSON.stringify(rawPlans(measured)), data: { model: "mock-resolved" } })
+    requestCompletion: async (sent) => {
+      productAwareCreativeTask = JSON.parse(sent[1].content);
+      return { rawContent: JSON.stringify(rawPlans(measured)), data: { model: "mock-resolved" } };
+    }
   });
   assert.equal(called.plans.length, 6, "A successful call yields six plans");
   assert.equal(called.degraded, false, "A successful call is not degraded");
   assert.equal(called.provenance.model, "mock-resolved", "Provenance records the resolved model");
   assert.equal(called.plans.every((plan) => EXPRESSION_KEYS.every((key) => Object.prototype.hasOwnProperty.call(plan.expressions, key))), true,
     "Every plan carries all expressive axes as free text");
+  assert.equal(productAwareCreativeTask.productContext.productName, "Dual-ended lip gloss",
+    "The creative planner receives the product identity before choosing usage and comparison evidence");
+  assert.deepEqual(productAwareCreativeTask.productContext.approvedClaims, ["designed for application on the lips"],
+    "The creative planner receives only approved product evidence for deciding what visible change is supportable");
+  assert.deepEqual(productAwareCreativeTask.productContext.facts, [
+    { type: "product_colour", value: "the formula is a deep berry gloss", lockLevel: "exact" }
+  ], "The creative planner receives confirmed product facts without a closed application-area classifier");
+
+  // A response contract may demonstrate JSON shape, but it must not hand the model a finished art
+  // direction to copy. This catches the concrete contamination that produced the repeated short rule,
+  // circular stamp and coffee props in unrelated suites. Both attempts matter: runPromptContract used to
+  // remove an example from the first request and silently put it back during repair.
+  const forbiddenWorkedExampleText = /coffee|espresso|mug|roast name|short rule|circular stamp|brass spoon/i;
+  const creativeRequestPrompts = [];
+  let creativeRequestCount = 0;
+  const schemaOnlyCreative = await planSlotCreatives({ cards: measured, contract: style, slotTypes: [...SUPPORTED_SLOT_IDS], slotInstanceIds: SLOT_INSTANCES }, {
+    config: { provider: "mock" },
+    requestCompletion: async (sent) => {
+      creativeRequestPrompts.push(sent[0].content);
+      creativeRequestCount += 1;
+      return creativeRequestCount === 1
+        ? { rawContent: "not json", data: {} }
+        : { rawContent: JSON.stringify(rawPlans(measured)), data: {} };
+    }
+  });
+  assert.equal(schemaOnlyCreative.degraded, false, "A valid repair still yields usable creative plans");
+  assert.equal(creativeRequestPrompts.length, 2, "The creative-plan contract is exercised on the initial and repair requests");
+  creativeRequestPrompts.forEach((prompt) => assert.doesNotMatch(prompt, forbiddenWorkedExampleText,
+    "Neither creative-plan request exposes a finished coffee art direction to the model"));
+  creativeRequestPrompts.forEach((prompt) => {
+    assert.doesNotMatch(prompt, /variation axis|allowedValues|nominate one to three|candidates must/i,
+      "The live L3 instruction does not turn creative direction into ontology candidate selection");
+    assert.doesNotMatch(prompt, /comparison slot is one: a before\/after pair built on skin/i,
+      "The live L3 instruction does not force a generic comparison to use skin");
+  });
 
   const failed = await planSlotCreatives({ cards: measured, contract: style, slotTypes: [...SUPPORTED_SLOT_IDS], slotInstanceIds: SLOT_INSTANCES }, {
     config: { provider: "mock" },
@@ -242,7 +318,49 @@ async function main() {
   });
   assert.equal(new Set(prompts.prompts.map((prompt) => prompt.imagePrompt)).size, 6, "No two image prompts are identical");
   assert.equal(prompts.prompts[0].imagePrompt.includes(styleLinesEn(style)[0]), true, "The image prompt reuses the contract's own wording");
+  assert.equal(prompts.prompts.every((prompt) => !prompt.imagePrompt.includes(style.graphicLanguage)), true,
+    "The generator receives the slot-specific graphic treatment instead of one suite-level device repeated six times");
+  prompts.prompts.forEach((prompt, index) => {
+    assert.equal(prompt.imagePrompt.includes(assembled.plans[index].expressions.graphicTreatment), true,
+      `${prompt.slotId} receives its own graphic treatment`);
+  });
+  const comparisonImagePrompt = prompts.prompts.find((prompt) => prompt.slotId === "comparison").imagePrompt;
+  assert.match(comparisonImagePrompt, /one clearly visible difference between the untreated and treated states/i,
+    "The generator is required to show a truthful visible delta instead of two nominally labelled but identical states");
   assert.equal(typeof renderImagePrompt, "function", "The image-prompt renderer is exported for reuse");
+
+  const userForbids = ["不要真人模特", "No coupon badges"];
+  const withUserForbids = compileSuitePrompts({
+    cards: measured,
+    plans: assembled.plans,
+    contract: style,
+    platformNegatives: [],
+    userNegatives: userForbids
+  });
+  withUserForbids.prompts.forEach((prompt) => {
+    userForbids.forEach((item) => {
+      assert.equal(prompt.imagePrompt.includes(item), true,
+        `${prompt.slotId} carries the user's forbid wording verbatim`);
+      assert.equal(prompt.pack.negativeConstraints.some((entry) => entry.sourceRef === "user:forbid" && entry.text === item), true,
+        `${prompt.slotId} keeps the user's forbid as a structured negative`);
+    });
+  });
+  const dedupedAvoidPrompt = renderImagePrompt({
+    facts: [],
+    styleEn: [],
+    card: { ...measured.hero, mustNot: ["No coupon badges"] },
+    plan: assembled.plans[0],
+    contract: { ...style, negatives: ["no coupon badges"] },
+    platformNegatives: [],
+    userNegatives: ["  No Coupon Badges  "],
+    backgroundMember: "",
+    productFactLines: [],
+    copy: null
+  });
+  assert.equal((dedupedAvoidPrompt.match(/coupon badges/gi) || []).length, 1,
+    "A prohibition repeated by multiple layers is stated once to the generator");
+  assert.equal(dedupedAvoidPrompt.includes("No Coupon Badges"), true,
+    "When a user prohibition overlaps an internal rule, its wording wins in the image prompt");
   // The locked values must not be asserted as the brand's own when their provenance is unknown. Eighteen
   // values measured from four unrelated images were carried into every hero prompt as "measured from the
   // brand's own images"; the wording now states only what is known.
@@ -284,6 +402,20 @@ async function main() {
   assert.equal(/[\u4e00-\u9fff]/.test(withFacts.prompts[0].imagePrompt), false,
     "An English registry yields an all-English image prompt");
 
+  const withChineseDimensionLabel = compileSuitePrompts({
+    cards: measured,
+    plans: assembled.plans,
+    contract: style,
+    productFacts: { facts: [{ type: "dimensions", value: "5ml 高7cm", lockLevel: "exact" }] },
+    platformNegatives: []
+  });
+  assert.equal(withChineseDimensionLabel.prompts[0].text.includes("5ml 高7cm"), true,
+    "The auditable structured prompt preserves the user's original dimension fact");
+  assert.equal(withChineseDimensionLabel.prompts[0].imagePrompt.includes("dimensions: 5ml; height 7cm"), true,
+    "The English image prompt renders Chinese dimension notation as measurement semantics, not drawable Chinese text");
+  assert.equal(/[\u4e00-\u9fff]/.test(withChineseDimensionLabel.prompts[0].imagePrompt), false,
+    "A Chinese dimension label does not leak into the image generator prompt");
+
   // ---- copy layer: the words that actually appear in the image --------------------------------
   assert.equal(countUnits("Dusty Rose, Matte Finish", "en"), 4, "Words are counted for a Latin script");
   assert.equal(countUnits("豆沙玫瑰", "zh"), 4, "Characters are counted for Chinese");
@@ -300,6 +432,23 @@ async function main() {
   const validatedCopy = validateRawSlotCopy(copyPayload);
   assert.equal(validatedCopy.slots.length, 6, "Every slot's copy is parsed");
   assert.throws(() => validateRawSlotCopy({ slots: [{ slotId: "hero", headline: "  " }] }), /headline/, "A whitespace headline is rejected as empty");
+
+  const copyRequestPrompts = [];
+  let copyRequestCount = 0;
+  const schemaOnlyCopy = await generateSlotCopy({ cards: measured, contract: style, approvedClaims: [] }, {
+    config: { provider: "mock" },
+    requestCompletion: async (sent) => {
+      copyRequestPrompts.push(sent[0].content);
+      copyRequestCount += 1;
+      return copyRequestCount === 1
+        ? { rawContent: "not json", data: {} }
+        : { rawContent: JSON.stringify(copyPayload), data: {} };
+    }
+  });
+  assert.equal(schemaOnlyCopy.degraded, false, "A valid repair still yields usable slot copy");
+  assert.equal(copyRequestPrompts.length, 2, "The copy contract is exercised on the initial and repair requests");
+  copyRequestPrompts.forEach((prompt) => assert.doesNotMatch(prompt, forbiddenWorkedExampleText,
+    "Neither copy request exposes finished coffee copy to the model"));
 
   const attached = assembleSlotCopy(validatedCopy, measured, { copyLanguage: "en" });
   assert.equal(attached.slots.hero.units, countUnits("headline for hero", "en") + countUnits("supporting line for hero", "en"), "Units sum headline and supporting");
@@ -360,8 +509,25 @@ async function main() {
   }, measured, { copyLanguage: "en" });
   assert.equal(codeHeadline.warnings.some((warning) => warning.code === "SLOT_COPY_HEADLINE_LOOKS_LIKE_CODE" && warning.slotId === "hero"), true,
     "A shade code in the main-image headline is reported");
-  assert.equal(codeHeadline.warnings.some((warning) => warning.slotId === "dimensions"), false,
+  // Scoped to the code this case is about, rather than "no warning at all": the broad version only held
+  // while unrelated warnings happened not to fire, and it failed for the wrong reason the moment one did.
+  assert.equal(codeHeadline.warnings.some((warning) => warning.code === "SLOT_COPY_HEADLINE_LOOKS_LIKE_CODE" && warning.slotId === "dimensions"), false,
     "The dimensions slot is not warned for using its own measurement");
+  // The budget is a ceiling, and the two framings that made it more than that are pinned as removed.
+  //
+  // "Respect each slot's word budget exactly" read as a cap and the copy answered with the minimum. The
+  // replacement — "the budget is the target, not a ceiling" — was worse, and Gelly rejected it the same
+  // hour: "限制到字数了是不是太复杂 …… 这不还是我最开始最不喜欢的那种吗 …… 这是我们的目的吗". An
+  // under-fill warning and a word-count target both price a design decision in words, and both were
+  // removed. These assertions exist so a later session does not helpfully add them back.
+  assert.equal(COPY_POLICY.includes("Respect each slot's word budget exactly"), false,
+    "The phrasing that made the budget read as a cap is gone");
+  assert.equal(COPY_POLICY.includes("budget is the target, not a ceiling"), false,
+    "The budget is not framed as a target to reach");
+  assert.equal(COPY_POLICY.includes("ceiling for legibility"), true,
+    "The budget is framed as a legibility ceiling, which is the only reason it still exists");
+  assert.equal(codeHeadline.warnings.some((warning) => warning.code === "SLOT_COPY_UNDER_BUDGET"), false,
+    "There is no under-fill warning — a frame that is too empty is a missing-element problem, not a word count");
 
   // State labels sit against individual parts of the frame, not in the copy block. Six of the nine real
   // before/after references carry a tag under each state, and the contract had nowhere to put them.
@@ -404,6 +570,57 @@ async function main() {
   assert.equal(withoutCopy.prompts[0].imagePrompt.includes("Set no text at all in this frame"), true,
     "Without copy the frame is explicitly wordless rather than open to invention");
 
+  // --- the brand has to be visible, not merely preserved ---------------------------------------
+  //
+  // `identityLocks` means "when this appears, reproduce it faithfully" — a preservation rule. The brand
+  // wordmark never appeared, so all six images were unbranded and there was nothing to preserve. Gelly
+  // decided on 2026-09-12 that the brand name has to be on the image ("要，图上要出品牌名 heci BEAUTY"),
+  // the decision was recorded, and nothing consumed it: no layer in this repository had a concept of
+  // "must appear". His complaint on 2026-09-14 was "现在也没有品牌 logo".
+  const brandFacts = {
+    identityLocks: ["brand_name"],
+    mustAppear: ['the brand wordmark "heci BEAUTY", spelled exactly and legible'],
+    facts: []
+  };
+  const withBrand = compileSuitePrompts({ cards: measured, plans: assembled.plans, contract: style, productFacts: brandFacts, platformNegatives: [] });
+  assert.equal(withBrand.prompts.length, 6, "Six prompts compile with a must-appear element");
+  assert.equal(
+    withBrand.prompts.every((prompt) => prompt.imagePrompt.includes('Must be visible in the frame: the brand wordmark "heci BEAUTY", spelled exactly and legible')),
+    true,
+    "Every prompt states that the brand wordmark has to be visible"
+  );
+  const withoutBrand = compileSuitePrompts({
+    cards: measured, plans: assembled.plans, contract: style,
+    productFacts: { identityLocks: ["brand_name"], facts: [] }, platformNegatives: []
+  });
+  assert.equal(withoutBrand.prompts.some((prompt) => prompt.imagePrompt.includes("Must be visible in the frame")), false,
+    "A product that declares nothing as must-appear claims nothing");
+
+  // The selling-point slot carries a count of ELEMENTS; no other slot carries any quantity.
+  //
+  // The distinction is the whole point: "at least three separate lines" says what has to be present, while
+  // "18 words" says how much space to fill. Gelly rejected the second on 2026-09-14 and it was removed.
+  assert.match(measured.core_selling_point.mustHave.join(" "), /at least three/,
+    "The enumeration obligation is quantified as a number of elements");
+  assert.equal(
+    SUPPORTED_SLOT_IDS.filter((slotId) => /at least (?:three|\d)/.test(measured[slotId].mustHave.join(" "))).join(","),
+    "core_selling_point",
+    "Only the slot whose job is enumeration carries a quantity requirement"
+  );
+
+  // --- presentation, after Gelly saw round 2 ------------------------------------------------
+  //
+  // "卖点其实不需要写这种序号1.2.3.，卖点写的有点小，但都排列出了" and "两边照片人脸都需居中，限制两边人脸
+  // 都往中间靠了显得很奇怪". Both were predictable from the wording that produced them.
+  assert.match(measured.core_selling_point.mustHave.join(" "), /unnumbered/,
+    "The selling-point lines are stated to be unnumbered");
+  assert.match(measured.core_selling_point.mustHave.join(" "), /read at thumbnail/,
+    "The selling-point lines are required to be legible, not demoted below the headline");
+  assert.match(measured.comparison.mustHave.join(" "), /centred within its own half/,
+    "Each comparison state is composed inside its own half rather than pushed to the shared centre");
+  assert.equal(COPY_POLICY.includes("no numbering and no bullets"), true,
+    "The copy policy asks for plain lines — the numbered list came from the earlier wording");
+
   // Degraded plans still compile.
   const degradedPrompts = compileSuitePrompts({ cards, plans: partialResult.plans, contract: style });
   assert.equal(degradedPrompts.prompts.length, 6, "Degraded plans still compile");
@@ -420,6 +637,12 @@ async function main() {
   });
   assert.equal(lockedPrompt.pack.compositionTargets.find((rule) => rule.code.startsWith("measured_lock")).strength, "target",
     "A measured tendency is a target, not a wall");
+  assert.equal(lockedPrompt.pack.requiredVisuals.every((rule) => rule.strength === "target"), true,
+    "Slot evidence fixes the purpose of a frame without becoming a hard compositional wall");
+  assert.equal(lockedPrompt.imagePrompt.includes("Non-negotiable:"), false,
+    "The generator receives slot evidence as direction rather than an absolute command");
+  assert.equal(lockedPrompt.imagePrompt.includes("Key elements to make clear:"), true,
+    "The generator still receives the evidence each slot must communicate");
   assert.equal(lockedPrompt.pack.identityLocks.length, 0, "Without product facts there are no identity locks");
   assert.equal(lockedPrompt.budget.protectedHardCount, 0, "An empty fact set produces no protected core");
   assert.equal(lockedPrompt.warnings.some((warning) => warning.code === "CONSTRAINT_PROTECTED_CORE_LARGE"), false, "No spurious warning");
@@ -457,8 +680,13 @@ async function main() {
   const missingPlacement = assembled.plans.map((plan) => (plan.degraded ? plan : { ...plan, expressions: { ...plan.expressions, productPlacement: "  " } }));
   expectContractCode(() => validateSlotCreativePlan(missingPlacement[0]), "SLOT_CREATIVE_PRODUCT_PLACEMENT_REQUIRED");
   assert.equal(assembled.plans.every((plan) => plan.version === SLOT_CREATIVE_PLAN_VERSION), true, "Plans carry their version");
-  assert.equal(getPromptContract("slot_creative_plans").example.plans.length >= 2, true, "The prompt contract demonstrates filled plans");
-  console.log(JSON.stringify({ ok: true, cases: 170 }, null, 2));
+  assert.deepEqual(getPromptContract("slot_creative_plans").example.plans[0].variations, [],
+    "The shared plan contract demonstrates structure without prescribing visual candidates");
+  ["suite_style_contract", "slot_creative_plans", "slot_copy"].forEach((contractName) => {
+    assert.equal(/coffee|mug|ethiopia|circular stamp|roast name/i.test(contractInstruction(contractName)), false,
+      `${contractName} default instruction contains no unrelated finished-product answer`);
+  });
+  console.log(JSON.stringify({ ok: true, cases: 185 }, null, 2));
 }
 
 main().catch((error) => {

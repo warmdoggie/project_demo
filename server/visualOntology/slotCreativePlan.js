@@ -5,9 +5,7 @@ const { runPromptContract } = require("../agents/promptContractRunner");
 const { requestStructuredChatCompletionWithConfig } = require("../agents/openaiCompatibleTemuPromptAgent");
 const { assignBackgroundMembers } = require("./suiteStyleContract");
 const { cardSemanticFingerprint } = require("./slotRoleCards");
-const { getPromptContract } = require("../agents/promptResponseContracts");
-const { assertNoExampleReuse } = require("../agents/exampleGuard");
-const { publicFieldPrompt } = require("../agents/visualAnnotationModelAdapter");
+const { REPAIR_INSTRUCTION } = require("../agents/exampleGuard");
 const { getOntologyCatalog } = require("./ontologyCatalog");
 const { validateAnnotationValuesForFields } = require("./annotationSchema");
 
@@ -24,9 +22,8 @@ const { validateAnnotationValuesForFields } = require("./annotationSchema");
  *
  * - **Locked axis** — the slot keeps one value across suites (measured, not authored). Filled by code
  *   from the card. The model is not asked, and any opinion it volunteers is dropped with a warning.
- * - **Variation axis** — the slot genuinely varies here. The model **nominates** one to three
- *   candidates and a deterministic scorer picks one, preferring a value no other slot in this suite
- *   has taken. A bad nomination loses; it never fails the run.
+ * - **Variation axis** — retained only so older plans can still be read. New plans do not choose from
+ *   this ontology menu; the model composes the whole frame in free text instead.
  * - **Expressive axis** (`layoutGrammar` / `productBase` / `props` / `graphicTreatment`) — free text.
  *   This is where creativity lives, and it is deliberately not a menu: describing the intended result
  *   in words beats selecting a token, exactly as it does for the style contract.
@@ -61,6 +58,25 @@ const MAX_PROPS = 4;
  */
 const MAX_VARIATION_AXES_PER_SLOT = 6;
 
+// This object teaches response shape only. A finished visual treatment here becomes an unintended art
+// direction: the previous coffee-mug example was copied into unrelated suites, including its short rule,
+// circular stamp and props. Placeholder values keep the structural contract without giving the model a
+// composition it can reuse.
+const SLOT_CREATIVE_PLANS_SCHEMA_EXAMPLE = Object.freeze({
+  plans: [{
+    slotId: "<one of the supplied slots[].slotType values>",
+    rationale: "<one sentence explaining how this image fulfils that slot's job>",
+    variations: [],
+    expressions: {
+      layoutGrammar: "<a concrete arrangement written for this slot and this brief>",
+      productPlacement: "<where the product is, its scale, and what it is doing>",
+      productBase: "<what supports or grounds the product; use none when appropriate>",
+      props: ["<a prop justified by this slot and brief; otherwise return an empty array>"],
+      graphicTreatment: "<the slot-specific use of the suite's graphic language>"
+    }
+  }]
+});
+
 const REQUIRED_PLAN_KEYS = Object.freeze([
   "slotId", "rationale", "variations", "expressions", "degraded", "version"
 ]);
@@ -68,17 +84,22 @@ const REQUIRED_PLAN_KEYS = Object.freeze([
 const SLOT_CREATIVE_POLICY = [
   "You plan six product images that belong to one suite and must not look like the same image six times.",
   "Each slot has a fixed job, obligations and a reading order. Honour those; they are not negotiable.",
+  "User negatives are boundaries written by the user, not visual presets. Respect their wording across every slot and invent an alternative visual method whenever a familiar method is excluded; never answer an exclusion by repeating the excluded element as a requirement.",
   "The suite style is already decided and shared. Do not restate it, and do not invent a different style.",
+  "Read creativeBrief for meaning, not merely for colour and mood. When it names a theme, occasion, place, era or cultural atmosphere, translate that idea into unmistakable visible evidence through the existing layout, setting, props and graphic-treatment decisions. Palette and mood alone do not fulfil a named theme. Choose the visual cues yourself instead of following a stock checklist, distribute them across the suite, and do not repeat every cue in every frame.",
+  "Use productContext to decide what truthful usage and comparison evidence looks like. When the product name, confirmed facts or approved claims make its normal application area clear, show the product on that area rather than substituting an easier generic arm or hand shot.",
+  "A visible result may come only from productContext.facts or productContext.approvedClaims. If they do not support a colour, finish or efficacy change, do not invent one; plan an honest application, texture or product demonstration instead.",
   "Return exactly one plan for EVERY slot listed in the task, in the same order. Never skip a slot and never stop early.",
   "Each plan's slotId must repeat the slot's slotType verbatim (for example hero or usage_scene). The slotInstanceId is not a valid slotId.",
-  "For each variation axis listed in the task, nominate one to three candidate values FOR THAT FIELD. Read the field's definition and dataType first, and when the field lists allowedValues your candidates must come from that list; a number field takes numbers. Candidates must differ from each other and from the other slots' choices.",
-  "Nominating a value that does not belong to the field is worse than nominating nothing: that axis is then left unplanned.",
+  "Plan the six frames as a set: do not reuse the same dominant composition, product staging or graphic device in two slots. Achieve variety through your own art direction, never by selecting from a closed menu.",
+  "Treat styleContract.graphicLanguage as a vocabulary to reinterpret, not a literal overlay to copy six times. Give every slot its own graphicTreatment and its own brand-wordmark integration; vary form, scale, path and placement while preserving the shared visual character.",
+  "variations is a legacy compatibility field. Return it as an empty array for every plan.",
   "For the expressive axes write your own concrete wording: the layout grammar, what the product rests on, which props appear (if any), and how graphics are layered. Describe the intended result precisely enough to draw it.",
   "Prefer specific over tidy: '产品压在右下角，标题沿左上角斜向排开' beats '非对称构图'.",
   "**The example in the contract shows structure only.** It belongs to a different product and an unrelated brief. Do not reuse its props, its layout wording, its support surface or its graphic treatment — choose what fits THIS suite's brief, and choose nothing where nothing fits. An empty props list is a valid answer; a borrowed prop is not.",
   "Give a one-sentence rationale per slot saying how that image achieves its job.",
   "**Compose the frame, do not just place the product.** A layout is an art-directed arrangement with a typographic hierarchy, a defined optical margin and at least one graphic device. Never propose 'the product centred on an empty background' and never leave the copy with nowhere to sit.",
-  "**productPlacement is mandatory for every slot and must be concrete**: where the product sits in the frame, how large it is relative to the canvas, and what it is doing. Most slots show the product because it is the thing being sold, and where a slot's subject occupies only part of the canvas the product takes its place as the anchor rather than a footnote. **Some slots are allowed to omit it** — the slot's brief says so, and the comparison slot is one: a before/after pair built on skin can stand on the skin alone. When the brief allows it to be absent, say so plainly in productPlacement (for example that it is deliberately absent) rather than inventing a placement that is not there. Writing a placement for a frame that has no product is a failure.",
+  "**productPlacement is mandatory for every slot and must be concrete**: where the product sits in the frame, how large it is relative to the canvas, and what it is doing. Most slots show the product because it is the thing being sold, and where a slot's subject occupies only part of the canvas the product takes its place as the anchor rather than a footnote. **Some slots are allowed to omit it** — the slot's brief says so, and comparison is one when its controlled evidence reads more clearly without the product. When the brief allows it to be absent, say so plainly in productPlacement (for example that it is deliberately absent) rather than inventing a placement that is not there. Writing a placement for a frame that has no product is a failure.",
   "**Use the whole canvas.** Decide what occupies each area: the product, the copy, and at least one deliberate compositional device that gives this panel its own character. 'Clean' means controlled, not bare — never leave most of the frame as plain background. When the main subject sits in one region, the remaining regions still need a purpose: a colour field, a secondary crop, a graphic device, or deliberate tension between two elements.",
   "Write the rationale and every expression in English. These words go straight into the prompt the image generator receives, and it follows English far more reliably than Chinese."
 ].join(" ");
@@ -119,6 +140,7 @@ function buildSlotCreativeBriefs(input = {}) {
   const contract = input.contract;
   const slotInstanceIds = Array.isArray(input.slotInstanceIds) ? input.slotInstanceIds : [];
   const slotTypes = Array.isArray(input.slotTypes) ? input.slotTypes : [];
+  const userNegatives = Array.isArray(input.userNegatives) ? [...input.userNegatives] : [];
   if (!contract || !slotTypes.length || slotTypes.length !== slotInstanceIds.length) {
     fail("SLOT_CREATIVE_INPUT_INVALID", "需要风格契约，且 slotTypes 与 slotInstanceIds 长度一致");
   }
@@ -135,25 +157,12 @@ function buildSlotCreativeBriefs(input = {}) {
       readingOrder: card.readingOrder,
       mustHave: card.mustHave,
       mustNot: card.mustNot,
+      userNegatives,
       textSlot: card.textSlot,
       locked: card.locked,
-      // Axes are sliced in catalogue order so the same card always offers the same subset, and each is
-      // published with its own definition. Handing over bare field ids produced nominations whose
-      // values had nothing to do with the field (a scale question answered with a layout description),
-      // because the model had no way to know what `D03.F022` means.
-      variationAxes: describeAxes(card.variationAxes.slice(0, MAX_VARIATION_AXES_PER_SLOT)),
-      variationAxesOmitted: describeAxes(card.variationAxes.slice(MAX_VARIATION_AXES_PER_SLOT)),
       backgroundMember: backgrounds[slotInstanceId],
       cardFingerprint: cardSemanticFingerprint(card)
     };
-  });
-}
-
-function describeAxes(fieldIds) {
-  const catalog = getOntologyCatalog();
-  return fieldIds.map((fieldId) => {
-    const field = catalog.fields.find((candidate) => candidate.fieldId === fieldId);
-    return field ? publicFieldPrompt(field) : { fieldId };
   });
 }
 
@@ -177,10 +186,20 @@ function isLegalAxisValue(field, value) {
   }
 }
 
-function buildSlotCreativeTask(briefs, contract) {
+function buildSlotCreativeTask(briefs, contract, input = {}) {
+  const suppliedFacts = input.productFacts && typeof input.productFacts === "object"
+    ? input.productFacts
+    : {};
   return {
     kind: "slot_creative_plans",
+    creativeBrief: text(contract?.userStyleBrief),
     styleContract: contract,
+    productContext: {
+      productName: text(suppliedFacts.productName),
+      facts: Array.isArray(suppliedFacts.facts) ? suppliedFacts.facts.map((fact) => ({ ...fact })) : [],
+      approvedClaims: [...new Set((Array.isArray(input.approvedClaims) ? input.approvedClaims : []).map(text).filter(Boolean))]
+    },
+    userNegatives: briefs[0]?.userNegatives || [],
     slotIdRule: "plan.slotId 必须逐字使用 slots[].slotType（如 hero、usage_scene），不要使用 slotInstanceId。",
     slots: briefs,
     expressionAxes: [...EXPRESSION_KEYS]
@@ -428,7 +447,7 @@ function safeProvenance(data, config) {
  */
 async function planSlotCreatives(input = {}, options = {}) {
   const briefs = buildSlotCreativeBriefs(input);
-  const task = buildSlotCreativeTask(briefs, input.contract);
+  const task = buildSlotCreativeTask(briefs, input.contract, input);
   const config = options.config || assertPromptRoleReady("layout_planner");
   const request = options.requestCompletion || ((messages) => requestStructuredChatCompletionWithConfig(messages, config));
   let raw = null;
@@ -437,33 +456,17 @@ async function planSlotCreatives(input = {}, options = {}) {
   let failure = null;
   try {
     const first = await request([
-      { role: "system", content: `${SLOT_CREATIVE_POLICY} ${contractInstruction("slot_creative_plans")}` },
+      { role: "system", content: `${SLOT_CREATIVE_POLICY} ${contractInstruction("slot_creative_plans", SLOT_CREATIVE_PLANS_SCHEMA_EXAMPLE)}` },
       { role: "user", content: JSON.stringify(task) }
     ]);
     provenance = safeProvenance(first.data, config);
     const contracted = await runPromptContract({
       contractName: "slot_creative_plans",
       rawContent: first.rawContent,
-      validate: (payload) => {
-        const raw = validateRawSlotCreativePlans(payload);
-        // Reuse is checked per slot, against the example for that same slot.
-        const reference = getPromptContract("slot_creative_plans").example;
-        raw.plans.forEach((plan) => {
-          const example = reference.plans.find((item) => item.slotId === plan.slotId);
-          if (!example) return;
-          assertNoExampleReuse({
-            output: plan,
-            example,
-            paths: ["rationale", "expressions.layoutGrammar", "expressions.productBase", "expressions.props", "expressions.graphicTreatment"],
-            fail: (code, message, details) => { throw Object.assign(new Error(message), { status: 400, code: "VALIDATION_ERROR", details: { ...details, repairable: true, contractCode: code } }); },
-            label: `创意计划 ${plan.slotId}`
-          });
-        });
-        return raw;
-      },
-      repair: async ({ rawResponse, issues, contractInstruction: instruction }) => {
+      validate: validateRawSlotCreativePlans,
+      repair: async ({ rawResponse, issues }) => {
         const repairedCall = await request([
-          { role: "system", content: `${SLOT_CREATIVE_POLICY} Repair the JSON structure only; keep your existing choices. ${instruction}` },
+          { role: "system", content: `${SLOT_CREATIVE_POLICY} ${REPAIR_INSTRUCTION} ${contractInstruction("slot_creative_plans", SLOT_CREATIVE_PLANS_SCHEMA_EXAMPLE)}` },
           { role: "user", content: JSON.stringify({ task, rawResponse, issues }) }
         ]);
         return repairedCall.rawContent;

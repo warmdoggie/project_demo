@@ -1267,7 +1267,11 @@ function showView(requestedName) {
   document.querySelector(".main").classList.toggle("canvas-mode", name === "single" || name === "singleConversation" || name === "precision");
   if (name === "singleConversation") document.querySelector(".main").scrollTop = 0;
   if (name === "suiteStudio" && !suiteStudioWorkspace) {
-    suiteStudioWorkspace = window.FrameSuiteStudio.mount({ root: views.suiteStudio.el });
+    suiteStudioWorkspace = window.FrameSuiteStudio.mount({
+      root: views.suiteStudio.el,
+      imageModelSelection,
+      ownerKey: currentUser?.id || "guest"
+    });
   }
   if (name === "history") renderHistory();
   if (name === "workspace") renderWorkspace();
@@ -3293,6 +3297,14 @@ function updateAuthUI(user) {
     historyPage = 1;
     historyHasBackendPage = false;
     historyPagination = window.HistoryPagination.normalize();
+    // 新套图工作区的草稿按用户保存在浏览器内存/IndexedDB 中。身份切换时必须销毁旧实例，
+    // 否则新用户会短暂看到上一个用户的内存态；showView 会用新的 ownerKey 重新挂载。
+    if (suiteStudioWorkspace) {
+      suiteStudioWorkspace.destroy();
+      suiteStudioWorkspace = null;
+      views.suiteStudio.el.replaceChildren();
+      if (views.suiteStudio.el.classList.contains("active")) showView("suiteStudio");
+    }
   }
   visualAnnotationWorkspace?.onCurrentUserChanged(currentUser);
   if (previousIdentityKey !== nextIdentityKey) {
@@ -3635,7 +3647,7 @@ async function createBackendGeneration(task, assets, input) {
       modelConfig: {
         ...selectedImageModelConfig("singleImageModelSelect"),
         size: input.size || "1:1",
-        quality: "draft"
+        quality: "high"
       },
       requestedCount: input.requestedCount || 1,
       imageType: input.imageType || "main",

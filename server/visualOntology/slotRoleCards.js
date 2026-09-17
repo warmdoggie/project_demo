@@ -64,7 +64,33 @@ const SLOT_SEMANTICS = Object.freeze({
     job: "Make the claim believable rather than merely stated",
     evidenceForm: "Proof evidence: a visible trace of the texture or ingredient behind the claim",
     readingOrder: Object.freeze(["product detail", "the visible trace behind the claim", "the claim itself"]),
-    mustHave: Object.freeze(["the product itself is visible and identifiable in frame", "the detail supporting the claim is sharp", "the product is still recognisable"]),
+    // Quantified on 2026-09-14, and the quantification is the whole story of that afternoon.
+    //
+    // The unquantified version — "a short enumerated set of short lines" — was read as a soft suggestion
+    // and answered with one merged line. What actually made the copy enumerate was a *word count* treated
+    // as a target, and Gelly rejected that outright: "限制到字数了是不是太复杂 …… 这是我们的目的吗". He was
+    // right — eighteen words is an arbitrary volume with nothing to do with the frame's content.
+    //
+    // "At least three separate lines" is a different kind of number. It says what has to be present rather
+    // than how much space to fill, and it is confined to the one slot whose job *is* enumeration. The
+    // distinction is the point: a count of elements is a content obligation, a count of words is not.
+    // Presentation fixed on 2026-09-14 after Gelly saw round 2: "卖点其实不需要写这种序号1.2.3.，卖点写的
+    // 有点小，但都排列出了". The enumeration itself worked — that was the point of this obligation — but
+    // two things about how it landed were wrong, and both came from the wording here.
+    //
+    // "each on its own line" was read as "a numbered list": the copy data has no digits in it at all
+    // (["Non-sticky glaze", "Dual-ended applicators", "Portable slim tube"]) and the generated image came
+    // back numbered 1. 2. 3. — the model turned a line-break instruction into an ordered list.
+    //
+    // "a clear step down" lived in the suite's typography and made the selling points small, which defeats
+    // the slot: these lines are the information the frame exists to carry.
+    mustHave: Object.freeze([
+      "the product itself is visible and identifiable in frame",
+      "the detail supporting the claim is sharp",
+      "the product is still recognisable",
+      "the selling points appear as at least three separate lines, each unnumbered — no 1. 2. 3., no bullets",
+      "those lines are set large enough to read at thumbnail size; they are the information this frame carries, so they are not the smallest type in it"
+    ]),
     mustNot: Object.freeze(["a claim the image cannot support", "a second product"]),
     textSlot: Object.freeze({ zone: "the open area diagonally opposite the detail", maxWords: 18, levels: 3 })
   }),
@@ -78,8 +104,14 @@ const SLOT_SEMANTICS = Object.freeze({
     job: "Let viewers picture themselves using it, so the product belongs to a moment",
     evidenceForm: "Context evidence: environmental cues the product plausibly shares",
     readingOrder: Object.freeze(["the atmosphere of the scene", "where the product sits in it", "a hint of use"]),
-    mustHave: Object.freeze(["the product itself is visible and identifiable in frame", "the product plausibly belongs in the scene", "the occasion is identifiable"]),
-    mustNot: Object.freeze(["an environment off-key with the product", "a close-up of a face"]),
+    mustHave: Object.freeze([
+      "the product itself is visible and identifiable in frame",
+      "visible evidence of how or where the product is used, expressed through a fitting interaction, trace, prop or environmental cue",
+      "the product reads at its true real-world scale relative to its surroundings",
+      "the product plausibly belongs in the scene",
+      "the occasion is identifiable"
+    ]),
+    mustNot: Object.freeze(["an environment off-key with the product", "a scene with no evidence of use", "surroundings out of proportion with the product"]),
     textSlot: Object.freeze({ zone: "an open area of the scene", maxWords: 12, levels: 3 })
   }),
   product_detail: Object.freeze({
@@ -103,18 +135,26 @@ const SLOT_SEMANTICS = Object.freeze({
     }),
     productRequired: false,
     expectedLabelCount: 2,
-    job: "Put the same person's skin side by side treated and untreated, so the change is the whole picture",
-    evidenceForm: "Skin evidence: the same face or body area, the untreated and treated states held to identical framing and light",
+    job: "Make one meaningful difference immediately understandable through two controlled states of the same subject",
+    evidenceForm: "Comparison evidence: two states of the same relevant subject held to equivalent framing, light and scale",
     readingOrder: Object.freeze(["the untreated state", "the treated state", "the label beneath each state"]),
     mustHave: Object.freeze([
       // Two states, and only two. Gelly's call: three-state comparisons exist in the references (one of
       // the nine) but are out of scope for now.
       "exactly two states of the same subject, untreated and treated",
-      "the two states are the same person, same framing, same light, same distance",
+      "the two states use the same subject, framing, light, distance and scale",
+      "one clearly visible difference between the untreated and treated states, grounded in the product name, confirmed product facts or approved claims; when no outcome is supported, compare the product's honest physical presence, application or texture instead of inventing colour, efficacy or another result",
       // Derived from nine real before/after images Gelly supplied: the skin crop IS the frame, taking
       // 60–80% of it. The first attempt here shrank the states into two small panels and left the rest of
       // the canvas empty — the opposite of every reference.
-      "the skin fills most of the frame — a local crop or a half-face, not a small panel",
+      "the compared subject fills most of the frame rather than being reduced to small panels",
+      // Added after round 2. Gelly: "两边照片人脸都需居中，限制两边人脸都往中间靠了显得很奇怪".
+      //
+      // The generated layout said "the face is split vertically down the centre, the untreated state on
+      // the left and the treated state on the right" — which reads as *one* face bisected by the centre
+      // line, so both faces were pushed toward the middle and the result looked wrong. What this slot
+      // needs is two independent framings, each composed inside its own half.
+      "each state's subject is centred within its own half, not pushed toward the shared centre line",
       "each state carries its own short label set directly beneath it"
     ]),
     // Two failure modes, both seen in practice: a pair that is not a controlled comparison, and a pair
@@ -274,6 +314,30 @@ function buildSlotRoleCards(templatesBySlot = {}) {
   ));
 }
 
+/**
+ * What each slot has to show, in the form L1 needs to read it.
+ *
+ * L1 writes the suite's `negatives`, and those apply to all six images. Until 2026-09-14 L1 was never
+ * told what the six images are, so it could not help colliding with them: it wrote "no hands or lips
+ * visible" while the before/after slot requires a half-face and the usage slot now requires a person
+ * holding the product. That is not a mistake L1 can avoid by trying harder — it is a mistake it had no
+ * information to avoid.
+ *
+ * So the obligations travel with the task. `mustHave` is the part that matters here: a negative must
+ * never forbid one of these. `job` is included so the bans can be reasoned about rather than pattern
+ * matched against a list.
+ */
+function slotObligationSummary() {
+  return SUPPORTED_SLOT_IDS.map((slotId) => {
+    const semantics = SLOT_SEMANTICS[slotId];
+    return Object.freeze({
+      slotId,
+      job: semantics.job,
+      mustHave: Object.freeze([...semantics.mustHave])
+    });
+  });
+}
+
 module.exports = {
   CARD_KEYS,
   EXPRESSION_AXES,
@@ -283,5 +347,6 @@ module.exports = {
   buildSlotRoleCard,
   buildSlotRoleCards,
   cardSemanticFingerprint,
+  slotObligationSummary,
   validateSlotRoleCard
 };

@@ -3,8 +3,7 @@ const { assertPromptRoleReady } = require("../config/promptModelRoles");
 const { contractInstruction } = require("../agents/promptResponseContracts");
 const { runPromptContract } = require("../agents/promptContractRunner");
 const { requestStructuredChatCompletionWithConfig } = require("../agents/openaiCompatibleTemuPromptAgent");
-const { getPromptContract } = require("../agents/promptResponseContracts");
-const { assertNoExampleReuse } = require("../agents/exampleGuard");
+const { REPAIR_INSTRUCTION } = require("../agents/exampleGuard");
 
 /**
  * Copy layer — the words that actually appear inside each image.
@@ -27,6 +26,18 @@ const { assertNoExampleReuse } = require("../agents/exampleGuard");
 
 const SLOT_COPY_VERSION = "slot-copy-v1";
 
+// Shape-only on purpose. A completed copy example gives the model product claims and wording to borrow;
+// placeholders describe the response contract without becoming content for an unrelated suite.
+const SLOT_COPY_SCHEMA_EXAMPLE = Object.freeze({
+  slots: [{
+    slotId: "<one of the supplied slots[].slotId values>",
+    headline: "<slot-specific headline written only from this product's facts and approved claims>",
+    supporting: ["<optional supporting fact; return an empty array when none is justified>"],
+    badge: "<optional short badge or an empty string>",
+    labels: ["<state label required by this slot, otherwise return an empty array>"]
+  }]
+});
+
 const COPY_POLICY = [
   "You write the copy that appears inside the images of one product suite for the North American market. Every word is English.",
   "**Write copy for THIS product and THIS brief.** The example in the contract belongs to a different product and an unrelated brief; its wording is not a suggestion and reusing it is a failure.",
@@ -34,7 +45,32 @@ const COPY_POLICY = [
   "**You may assert a benefit only if it appears in approvedClaims.** If approvedClaims is empty, write descriptive copy alone — shade, texture, finish, format, occasion — and assert no benefit, no efficacy, no certification.",
   "Headline is the largest type: short, specific, and worth reading at thumbnail size. Supporting is a smaller line that adds a fact rather than repeating the headline. Badge is an optional two-word tag such as NEW, BESTSELLER or a format marker; omit it when nothing deserves one.",
   "**The headline has to read as a headline, not as a label.** A shade code, SKU, article number or bare measurement is a label: it never takes the largest type except in the slot whose own brief says the measurement is the point. Each slot's brief in the task states what its headline is for — follow that slot's brief, not a single rule applied to all six.",
-  "Respect each slot's word budget exactly. Count words, not characters.",
+  // The budget is a technical ceiling, not a quota, and the wording now says so.
+  //
+  // This line has been through two wrong versions. It first read "Respect each slot's word budget
+  // exactly", which the copy writer took as a cap and answered with the minimum. It then read "the
+  // budget is the target, not a ceiling", which was Gelly's objection on 2026-09-14: "限制到字数了是不是
+  // 太复杂 …… 这不还是我最开始最不喜欢的那种吗". He is right, and the second version was the worse one —
+  // it turned a design task into arithmetic and priced filling a frame in words.
+  //
+  // A ceiling survives because it has a technical reason: every word here is rendered *inside the image*,
+  // and text that is not readable at thumbnail size is wasted canvas. The floor is gone because it has
+  // none — six dense words can carry more than fourteen padded ones, and "文字少" was never about volume.
+  // What a frame has to carry is stated by the slot's obligations, not by a number.
+  "Each slot states a word budget, and it is a **ceiling for legibility**, not a target to reach. Whatever the slot's obligations require, say it in as few words as it takes; a shorter line that carries the fact beats a longer one that fills space. Never pad toward the number, and never drop a required element to stay under it.",
+  // "so a reader can count them" was read as "number them": round 2 came back with the selling points as
+  // "1. Dual-ended design / 2. Portable slim tube / 3. High-shine glaze finish" although nothing in the copy
+  // data contained a digit. Gelly: "卖点其实不需要写这种序号1.2.3.". Say what is wanted, not what is not.
+  "Where a slot's obligations ask for several things — a set of selling points, two state labels — give each one its own plain line so a reader can count them, with no numbering and no bullets. Do not compress a set into a single merged line.",
+  // The brand wordmark has to be on the image — Gelly's decision — but it is an identity mark with a fixed
+  // place, not a message, and this layer must not write it as a copy line.
+  //
+  // It did, the first time `productFacts.mustAppear` reached here: hero came back as
+  // `supporting line "Two finishes, one slim tube / heci BEAUTY"`, while the compiler separately stated
+  // "Must be visible in the frame: the brand wordmark ...". The wordmark then appeared three times in one
+  // prompt — once as an instruction, once as a product fact, once as copy — and a model told three times is
+  // free to render it twice. Placement belongs to the frame, not to the copy block.
+  "**Do not write the brand name or wordmark as copy.** It is placed as a mark by the system and is named separately in the image prompt. Your lines are the message, not the identity.",
   "Concrete beats clever. 'Dusty Rose, Matte Finish' beats 'Discover Your Perfect Pout'."
 ].join(" ");
 
@@ -148,6 +184,11 @@ function assembleSlotCopy(raw, cards, options = {}) {
         message: `${slotId} 文案 ${units} 词超出上限 ${budget} 词，已原样保留并标记，需人工删减`
       });
     }
+    // There is deliberately no under-fill warning. One was added on 2026-09-14 and removed the same hour:
+    // it priced a design decision in words, and its only effect on the copy writer would have been to
+    // encourage padding toward a number that was itself hand-authored and unmeasured. Gelly's objection
+    // was the right one — "限制到字数了是不是太复杂 …… 这是我们的目的吗". A frame that is too empty is a
+    // missing-element problem, and the slot's `mustHave` is where that is stated.
     // The card can state how many labels it expects. A before/after needs exactly two, and a missing one
     // is the difference between a labelled comparison and an unlabelled pair of pictures.
     const expectedLabels = card.expectedLabelCount;
@@ -210,6 +251,12 @@ async function generateSlotCopy(input = {}, options = {}) {
       job: card.job,
       evidenceForm: card.evidenceForm,
       readingOrder: card.readingOrder,
+      // `mustHave` was missing here, and that is why the selling-point image listed no selling points:
+      // the obligation "the suite's selling points appear as a short enumerated set of short lines" was
+      // added to the card, propagated into L1's typography and L3's layout — and never reached the one
+      // layer that actually writes the words. The obligation has to travel with the job description.
+      mustHave: card.mustHave,
+      expectedLabelCount: card.expectedLabelCount,
       textSlot: card.textSlot,
       copyBrief: card.copyBrief
     }))
@@ -221,31 +268,16 @@ async function generateSlotCopy(input = {}, options = {}) {
   let failure = null;
   try {
     const first = await request([
-      { role: "system", content: `${COPY_POLICY} ${contractInstruction("slot_copy")}` },
+      { role: "system", content: `${COPY_POLICY} ${contractInstruction("slot_copy", SLOT_COPY_SCHEMA_EXAMPLE)}` },
       { role: "user", content: JSON.stringify(task) }
     ]);
     const contracted = await runPromptContract({
       contractName: "slot_copy",
       rawContent: first.rawContent,
-      validate: (payload) => {
-        const parsed = validateRawSlotCopy(payload);
-        const reference = getPromptContract("slot_copy").example;
-        parsed.slots.forEach((entry) => {
-          const example = reference.slots.find((item) => item.slotId === entry.slotId);
-          if (!example) return;
-          assertNoExampleReuse({
-            output: entry,
-            example,
-            paths: ["headline", "supporting", "badge"],
-            fail,
-            label: `文案 ${entry.slotId}`
-          });
-        });
-        return parsed;
-      },
-      repair: async ({ rawResponse, issues, contractInstruction: instruction }) => {
+      validate: validateRawSlotCopy,
+      repair: async ({ rawResponse, issues }) => {
         const repaired = await request([
-          { role: "system", content: `${COPY_POLICY} Repair the structure and fix only what failed; keep the copy you already wrote. ${instruction}` },
+          { role: "system", content: `${COPY_POLICY} ${REPAIR_INSTRUCTION} ${contractInstruction("slot_copy", SLOT_COPY_SCHEMA_EXAMPLE)}` },
           { role: "user", content: JSON.stringify({ task, rawResponse, issues }) }
         ]);
         return repaired.rawContent;
