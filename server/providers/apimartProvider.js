@@ -48,9 +48,9 @@ function isGptImageModel(model) {
 }
 
 function buildGptImageFields(input, imageSizeParameter) {
-  const size = imageSizeParameter === "aspect_ratio"
-    ? { aspect_ratio: normalizeAspectRatio(input.modelConfig?.size) }
-    : { size: normalizeImageSize(input.modelConfig?.size) };
+  // APIMart ignores resolution when size is an exact pixel value. GPT Image
+  // models therefore always need the aspect-ratio form of the size field.
+  const size = { size: normalizeAspectRatio(input.modelConfig?.size) };
   return { ...size, resolution: normalizedResolution(input.modelConfig?.resolution).toLowerCase() };
 }
 

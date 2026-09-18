@@ -1410,7 +1410,7 @@ async function main() {
       requestedCount: 1
     });
     expect(apimartRequest.body.model === "gpt-image-2", "APIMart should pass the configured image model through unchanged");
-    expect(apimartRequest.body.size === "1536x1024", "APIMart should use the configured size parameter");
+    expect(apimartRequest.body.size === "16:9", "APIMart GPT Image should preserve the ratio so resolution remains effective");
     expect(apimartRequest.body.aspect_ratio === undefined, "APIMart should not send an unconfigured aspect_ratio parameter");
 
     for (const [model, resolution] of [
