@@ -124,7 +124,7 @@ async function main() {
   try {
     const page = await browser.newPage();
     await page.setViewportSize({ width: 1280, height: 720 });
-    await page.setContent('<main class="main" style="height:240px;overflow:auto"><div style="height:120px"></div><section id="fixture"></section></main>');
+    await page.setContent('<div class="app-shell dock-layout"><main class="main" style="height:240px;overflow:auto"><div style="height:120px"></div><section class="view suite-studio-view active" id="fixture"></section></main></div>');
     await page.addStyleTag({ path: path.join(projectRoot, "styles.css") });
     await page.addScriptTag({ path: path.join(projectRoot, "uploadFileCollection.js") });
     await page.addScriptTag({ path: path.join(projectRoot, "suiteStudio.js") });
@@ -132,26 +132,46 @@ async function main() {
     await page.evaluate(() => window.FrameSuiteStudio.mount({
       root: document.querySelector("#fixture"), taskId: "browser-task"
     }));
+    await page.waitForTimeout(300);
 
     assert.equal(await page.locator(".suite-studio-task-rail").evaluate((element) => getComputedStyle(element).position), "fixed");
-    assert.equal(Math.round(await page.locator(".suite-studio-task-rail").evaluate((element) => element.getBoundingClientRect().left)), 10,
-      "The floating task rail should align with the viewport edge like other modules");
+    assert.equal(Math.round(await page.locator(".suite-studio-task-rail").evaluate((element) => element.getBoundingClientRect().left)), 0,
+      "The suite task rail must align with the viewport edge, not the centered view");
     assert.equal(await page.locator(".suite-studio-shell").evaluate((element) => getComputedStyle(element).borderTopWidth), "0px");
     assert.equal(await page.locator(".suite-studio-main").evaluate((element) => getComputedStyle(element).borderTopWidth), "1px",
       "The suite workspace should be an independent rounded surface like the existing task modules");
     assert.notEqual(await page.locator(".suite-studio-main").evaluate((element) => getComputedStyle(element).borderTopLeftRadius), "0px");
-    assert.equal(Math.round(await page.locator(".suite-studio-task-rail").evaluate((element) => element.getBoundingClientRect().width)), 46);
+    assert.equal(Math.round(await page.locator(".suite-studio-task-rail").evaluate((element) => element.getBoundingClientRect().width)), 68);
     assert.equal(await page.locator(".suite-studio-task-peek").isVisible(), true);
-    const mainMarginBeforeHover = await page.locator(".main").evaluate((element) => getComputedStyle(element).marginLeft);
+    const collapsedGeometry = await page.locator(".suite-studio-task-rail").evaluate((rail) => {
+      const main = document.querySelector(".suite-studio-main");
+      return { railRight: rail.getBoundingClientRect().right, mainLeft: main.getBoundingClientRect().left, mainTop: main.getBoundingClientRect().top };
+    });
+    assert.equal(Math.round(collapsedGeometry.mainLeft - collapsedGeometry.railRight), 24,
+      "The main workspace must start 24px after the collapsed rail");
     await page.locator(".suite-studio-task-rail").hover();
     await page.waitForTimeout(300);
-    assert.equal(Math.round(await page.locator(".suite-studio-task-rail").evaluate((element) => element.getBoundingClientRect().width)), 244);
-    assert.equal(await page.locator(".main").evaluate((element) => getComputedStyle(element).marginLeft), mainMarginBeforeHover,
-      "Expanding the floating task rail must not reflow the main workspace");
+    assert.equal(Math.round(await page.locator(".suite-studio-task-rail").evaluate((element) => element.getBoundingClientRect().width)), 220);
+    const expandedGeometry = await page.locator(".suite-studio-task-rail").evaluate((rail) => {
+      const main = document.querySelector(".suite-studio-main");
+      return { railLeft: rail.getBoundingClientRect().left, railRight: rail.getBoundingClientRect().right, mainLeft: main.getBoundingClientRect().left, mainTop: main.getBoundingClientRect().top };
+    });
+    assert.equal(Math.round(expandedGeometry.railLeft), 0, "The expanded rail must keep its viewport-left edge");
+    assert.equal(Math.round(expandedGeometry.mainLeft - expandedGeometry.railRight), 24,
+      "The main workspace must start 24px after the expanded rail");
+    assert.equal(Math.round(expandedGeometry.mainTop), Math.round(collapsedGeometry.mainTop),
+      "Expanding the rail must not move the workspace vertically");
     assert.equal(await page.getByRole("button", { name: "＋ 新建套图" }).isVisible(), true);
     await page.mouse.move(700, 10);
     await page.waitForTimeout(300);
-    assert.equal(Math.round(await page.locator(".suite-studio-task-rail").evaluate((element) => element.getBoundingClientRect().width)), 46);
+    assert.equal(Math.round(await page.locator(".suite-studio-task-rail").evaluate((element) => element.getBoundingClientRect().width)), 68);
+    const collapsedAgain = await page.locator(".suite-studio-task-rail").evaluate((rail) => {
+      const main = document.querySelector(".suite-studio-main");
+      return { railLeft: rail.getBoundingClientRect().left, railRight: rail.getBoundingClientRect().right, mainLeft: main.getBoundingClientRect().left };
+    });
+    assert.equal(Math.round(collapsedAgain.railLeft), 0, "The collapsed rail must keep its viewport-left edge");
+    assert.equal(Math.round(collapsedAgain.mainLeft - collapsedAgain.railRight), 24,
+      "The main workspace must follow the collapsed rail");
 
     await page.setViewportSize({ width: 640, height: 720 });
     assert.equal(await page.locator(".suite-studio-task-rail").evaluate((element) => getComputedStyle(element).position), "fixed",

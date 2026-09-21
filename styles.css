@@ -7745,12 +7745,30 @@ html[data-theme="day"] #promptOutput {
 }
 
 /* Standalone suite task rail: match the floating task sidebars used by other modules. */
+body[data-view="suiteStudio"] .app-shell {
+  padding-left: 0 !important;
+}
+
 body[data-view="suiteStudio"] .main {
-  margin-left: 72px !important;
+  margin-left: 68px !important;
+  padding-left: 24px !important;
   border: 0 !important;
   border-radius: 0 !important;
   background: transparent !important;
   box-shadow: none !important;
+  transition: margin-left .22s var(--ease);
+}
+
+body[data-view="suiteStudio"] .suite-studio-view.active {
+  max-width: none;
+  margin: 0;
+  transform: none;
+  animation: none;
+}
+
+body[data-view="suiteStudio"]:has(.suite-studio-task-rail:hover) .main,
+body[data-view="suiteStudio"]:has(.suite-studio-task-rail:focus-within) .main {
+  margin-left: 220px !important;
 }
 
 body[data-view="suiteStudio"] .suite-studio-shell {
@@ -7768,9 +7786,9 @@ body[data-view="suiteStudio"] .suite-studio-task-rail {
   top: 18px;
   right: auto;
   bottom: 18px;
-  left: 10px;
+  left: 0;
   z-index: 35;
-  width: 46px;
+  width: 68px;
   display: flex;
   padding: 0;
   border: 1px solid transparent;
@@ -7782,7 +7800,7 @@ body[data-view="suiteStudio"] .suite-studio-task-rail {
 }
 
 body[data-view="suiteStudio"] .suite-studio-task-rail:is(:hover, :focus-within) {
-  width: 244px;
+  width: 220px;
   padding: 16px 14px;
   border-color: rgba(255, 255, 255, .76);
   border-radius: 20px;
@@ -7821,8 +7839,8 @@ body[data-view="suiteStudio"] .suite-studio-main {
     top: 18px;
     right: auto;
     bottom: 18px;
-    left: 10px;
-    width: 46px;
+    left: 0;
+    width: 68px;
     min-height: 0;
     padding: 0;
     border: 1px solid transparent;
@@ -7833,7 +7851,7 @@ body[data-view="suiteStudio"] .suite-studio-main {
   }
 
   body[data-view="suiteStudio"] .suite-studio-task-rail:is(:hover, :focus-within) {
-    width: 244px;
+    width: 220px;
     padding: 16px 14px;
     border-color: rgba(255, 255, 255, .76);
     border-radius: 20px;
