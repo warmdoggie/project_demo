@@ -51,6 +51,7 @@ async function createRevisionBatch(input = {}, actorInput) {
   const precisionOperations = [];
   const precisionModelConfig = { provider: "apimart", model: clean(process.env.APIMART_IMAGE_MODEL) };
   for (const original of versions) {
+    const originalJob = db.generationJobs.find((candidate) => candidate.id === original.jobId);
     const precisionOperationId = isPrecision ? createId("precision_operation") : undefined;
     const assetRoles = isPrecision ? {
       sourceImageId: original.assetId,
@@ -113,7 +114,7 @@ async function createRevisionBatch(input = {}, actorInput) {
         ].filter(Boolean).join(" "),
         assistScopes: targetScopes
       },
-      modelConfig: isPrecision ? precisionModelConfig : input.modelConfig,
+      modelConfig: isPrecision ? precisionModelConfig : (input.modelConfig || originalJob?.modelConfig),
       createdBy: actor.id
     }, actor);
     const request = {

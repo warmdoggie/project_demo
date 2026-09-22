@@ -154,9 +154,40 @@ expect(
 const singleConversationShellRule = css.match(/\.single-conversation-shell\s*\{([^}]*)\}/)?.[1] || "";
 expect(
   /grid-template-columns:\s*minmax\(0,\s*1fr\)/.test(singleConversationShellRule) &&
-    /min-height:\s*0/.test(singleConversationShellRule),
+    /min-height:\s*0/.test(singleConversationShellRule) &&
+    /border:\s*0/.test(singleConversationShellRule) &&
+    /border-radius:\s*0/.test(singleConversationShellRule) &&
+    /background:\s*transparent/.test(singleConversationShellRule) &&
+    /box-shadow:\s*none/.test(singleConversationShellRule),
   "Conversational single-image content should use the full width and fit its viewport row"
 );
+expect(
+  /background:\s*transparent/.test(singleConversationMainRule),
+  "Conversational single-image main area must not render a second full-page surface"
+);
+const suiteWorkflowRule = css.match(/\.suite-studio-workflow\s*\{([^}]*)\}/)?.[1] || "";
+expect(
+  /width:\s*min\(1660px,\s*100%\)/.test(suiteWorkflowRule),
+  "The suite workflow should give every stage card the expanded canvas"
+);
+const suiteDeliveryCardRule = css.match(/\.suite-studio-stage-card\.is-delivery\s*\{([^}]*)\}/)?.[1] || "";
+expect(
+  /width:\s*min\(1660px,\s*100%\)/.test(suiteDeliveryCardRule),
+  "The suite delivery card should expand with its workflow canvas"
+);
+const suiteStageCardRule = css.match(/\.suite-studio-stage-card\s*\{([^}]*)\}/)?.[1] || "";
+expect(
+  /width:\s*min\(1660px,\s*100%\)/.test(suiteStageCardRule),
+  "The default suite stage card should use the expanded canvas too"
+);
+const suiteBasicInfoRule = css.match(/\.suite-studio-stage-card\.is-basic-info\s*\{([^}]*)\}/)?.[1] || "";
+expect(
+  /width:\s*min\(1660px,\s*100%\)/.test(suiteBasicInfoRule) && /min-height:\s*680px/.test(suiteBasicInfoRule),
+  "The suite basic information card should use the expanded canvas and height"
+);
+const suiteMainRule = css.match(/body\[data-view="suiteStudio"\]\s+\.suite-studio-main\s*\{([^}]*)\}/)?.[1] || "";
+expect(/padding:\s*30px 32px 80px/.test(suiteMainRule), "The suite workflow should use the larger horizontal canvas");
+expect(!/suite-studio-stepper|suite-studio-step/.test(css), "The old suite progress stepper should be removed");
 const singleConversationThreadRule = css.match(/\.single-conversation-thread\s*\{([^}]*)\}/)?.[1] || "";
 expect(/overflow-y:\s*auto/.test(singleConversationThreadRule) && /min-height:\s*0/.test(singleConversationThreadRule),
   "Conversational messages should own the vertical scrollbar");

@@ -90,9 +90,37 @@ function installFetchStub(generateConfig) {
     return {
       job: {
         id: jobId, status: "succeeded", progress: 100, requestedCount: 1, terminalCount: 1,
-        succeededCount: 1, failedCount: 0, slots: [{ id: `${jobId}-slot`, status: "succeeded", assetId }]
+        succeededCount: 1, failedCount: 0, slots: [{ id: `${jobId}-slot`, status: "succeeded", versionId: `version_${jobId}`, assetId }]
       },
+      versions: [{ id: `version_${jobId}`, assetId }],
       assets: [{ id: assetId, url: assetUrl(assetId), thumbnailUrl: assetUrl(assetId) }]
+    };
+  };
+  const succeededDetailWithVersionOnlyInVersions = (jobId) => {
+    const detail = succeededDetail(jobId);
+    return {
+      ...detail,
+      job: {
+        ...detail.job,
+        slots: detail.job.slots.map((slot) => {
+          const { versionId, ...withoutVersionId } = slot;
+          return withoutVersionId;
+        })
+      }
+    };
+  };
+  const succeededDetailWithoutVersion = (jobId) => {
+    const detail = succeededDetail(jobId);
+    return {
+      ...detail,
+      versions: [],
+      job: {
+        ...detail.job,
+        slots: detail.job.slots.map((slot) => {
+          const { versionId, ...withoutVersionId } = slot;
+          return withoutVersionId;
+        })
+      }
     };
   };
   const runningDetail = (jobId) => ({
@@ -102,6 +130,17 @@ function installFetchStub(generateConfig) {
     },
     assets: []
   });
+  const revisionDetail = (jobId) => {
+    const assetId = `asset_revision_${jobId}`;
+    return {
+      job: {
+        id: jobId, status: "succeeded", progress: 100, requestedCount: 1, terminalCount: 1,
+        succeededCount: 1, failedCount: 0,
+        slots: [{ id: `${jobId}-slot`, status: "succeeded", versionId: `version_revision_${jobId}`, assetId }]
+      },
+      assets: [{ id: assetId, url: assetUrl(assetId), thumbnailUrl: assetUrl(assetId) }]
+    };
+  };
   const failedDetail = (jobId) => ({
     job: {
       id: jobId, status: "failed", progress: 100, requestedCount: 1, terminalCount: 1,
@@ -111,8 +150,14 @@ function installFetchStub(generateConfig) {
     assets: []
   });
   function jobDetail(jobId, index) {
+    if (jobId.startsWith("revision_")) return revisionDetail(jobId);
     const scenario = generateConfig.jobScenario;
     if (scenario === "complete") return index === 0 ? runningDetail(jobId) : succeededDetail(jobId);
+    if (scenario === "version_only_in_versions") return succeededDetailWithVersionOnlyInVersions(jobId);
+    if (scenario === "asset_without_version") return succeededDetailWithoutVersion(jobId);
+    if (scenario === "recover_version_on_second_poll") return index === 0
+      ? succeededDetailWithoutVersion(jobId)
+      : succeededDetail(jobId);
     if (scenario === "missing_asset") {
       if (index === 0) return runningDetail(jobId);
       return jobId === "job_3" ? { ...succeededDetail(jobId), assets: [] } : succeededDetail(jobId);
@@ -167,6 +212,15 @@ function installFetchStub(generateConfig) {
       const index = window.__jobCalls[jobId] || 0;
       window.__jobCalls[jobId] = index + 1;
       payload = { success: true, data: jobDetail(jobId, index) };
+    } else if (record.url === "/api/revision-batches") {
+      status = 202;
+      payload = {
+        success: true,
+        data: {
+          items: [{ originalVersionId: "version_job_1", jobId: "revision_job_1" }],
+          jobs: [{ id: "revision_job_1" }]
+        }
+      };
     } else if (record.url === "/api/suite-studio/generate") {
       if (window.__generateConfig.throw) throw new TypeError("Failed to fetch");
       status = window.__generateConfig.status;
@@ -263,7 +317,8 @@ function submissionCalls(page) {
   return page.evaluate(() => window.__calls.filter((call) => !call.url.startsWith("/api/generation-jobs/")).length);
 }
 
-async function buildBasicInfo(page, { references = true } = {}) {
+async function buildBasicInfo(page, { references = true, claims = [], forbid = "" } = {}) {
+  await page.locator("[data-suite-brief]").fill(BRIEF);
   await page.locator('[data-suite-identity="productName"]').fill("丝绒雾面唇釉");
   await page.locator('[data-suite-identity="brand"]').fill("YOUR BRAND");
   await page.locator('[data-suite-identity="volume"]').fill("3.5g");
@@ -273,11 +328,17 @@ async function buildBasicInfo(page, { references = true } = {}) {
     await page.setInputFiles('[data-suite-image-input="reference"]',
       [{ name: "reference.png", mimeType: "image/png", buffer: PNG_1X1 }]);
   }
+  for (let index = await page.locator("[data-suite-claim]").count(); index < claims.length; index += 1) {
+    await page.locator("[data-suite-claim-add]").click();
+  }
+  for (const [index, claim] of claims.entries()) {
+    await page.locator("[data-suite-claim]").nth(index).fill(claim);
+  }
+  if (forbid) await page.locator("[data-suite-forbid]").fill(forbid);
   await page.getByRole("button", { name: /保存并进入下一步/ }).click();
 }
 
 async function fillPlanning(page) {
-  await page.locator("[data-suite-brief]").fill(BRIEF);
   // 没有提炼回填了，所以卖点是从零条开始一条条加的：这里保证「正好两条、就是这两条」。
   const rows = await page.locator("[data-suite-claim]").count();
   for (let index = rows; index < CLAIMS.length; index += 1) {
@@ -293,7 +354,6 @@ async function fillPlanning(page) {
 async function driveToDelivery(page, options) {
   await page.getByRole("button", { name: "选择单色号模式" }).click();
   await buildBasicInfo(page, options);
-  await fillPlanning(page);
 }
 
 async function main() {
@@ -376,12 +436,13 @@ async function main() {
   };
   const body = studio.buildSuiteGeneratePayload(valid);
   deep(Object.keys(body),
-    ["taskId", "productName", "brand", "brief", "claims", "forbid", "productAssetIds", "referenceAssetIds", "modelConfig"],
+    ["taskId", "productName", "brand", "brief", "supplement", "claims", "forbid", "productAssetIds", "referenceAssetIds", "modelConfig"],
     "the generate body uses exactly the agreed field names");
   eq(body.taskId, "task_1", "taskId is trimmed");
   eq(body.productName, "丝绒雾面唇釉");
   eq(body.brand, "YOUR BRAND");
   eq(body.brief, BRIEF.trim(), "the brief is trimmed before it is sent");
+  eq(body.supplement, SUPPLEMENT, "the supplementary request is trimmed before it is sent");
   deep(body.claims, CLAIMS, "claims are trimmed and blank entries dropped");
   eq("preserve" in body, false, "product preservation is internal and is not a user request field");
   deep(body.forbid, ["真人模特", "促销角标"], "forbid is split one entry per line");
@@ -501,7 +562,7 @@ async function main() {
   state.selectMode("task-v2-b", "multi");
   deep(state.readPlanning("task-v2-b"), { brief: "", claims: [], forbid: "" }, "planning never leaks across tasks");
   eq(state.readDelivery("task-v2-b").brand, "", "identity never leaks across tasks");
-  eq(state.readTask("task-v2-b").totalSteps, 4, "multi mode still has four steps");
+  eq(state.readTask("task-v2-b").totalSteps, 3, "multi mode keeps the colour placeholder and delivery steps");
 
   // The legacy step machine must stay untouched: the planning gate lives in the wizard UI and the
   // generate request, never inside nextStep (verifySuiteStudio.js depends on that).
@@ -510,10 +571,10 @@ async function main() {
   const ready = state.readTask("task-v2");
   ok(state.isBasicInfoReady(ready), "basic info can be completed");
   state.nextStep("task-v2");
-  eq(state.readTask("task-v2").currentStep, 2, "the wizard advances to planning");
+  eq(state.readTask("task-v2").currentStep, 2, "the wizard advances to delivery");
   state.setBrief("task-v2", "");
   state.nextStep("task-v2");
-  eq(state.readTask("task-v2").currentStep, 3, "nextStep is not gated by planning, preserving the frozen 126-case contract");
+  eq(state.readTask("task-v2").currentStep, 2, "the delivery step clamps at the end of the shortened flow");
 
   // ---- browser: planning step, delivery step, request assembly, error handling ---------------
   const persistenceServer = http.createServer((_request, response) => {
@@ -524,14 +585,78 @@ async function main() {
   persistenceTestOrigin = `http://127.0.0.1:${persistenceServer.address().port}`;
   const browser = await chromium.launch({ executablePath: await findBrowser(), headless: true });
   try {
+    const taskRail = await setupPage(browser);
+    await taskRail.locator(".suite-studio-task-rail").hover();
+    eq(await taskRail.locator("[data-suite-task-toggle]").count(), 1,
+      "the task rail exposes an independent task-list collapse control");
+    await taskRail.locator(".suite-studio-task-rail").hover();
+    await taskRail.locator("[data-suite-new-task]").click();
+    await taskRail.locator(".suite-studio-task-rail").hover();
+    await taskRail.locator("[data-suite-new-task]").click();
+    eq(await taskRail.locator("[data-suite-task]").count(), 3,
+      "an expanded task rail shows every task");
+    const compactTaskStyles = await taskRail.evaluate(() => {
+      const row = document.querySelector("[data-suite-task]")?.closest(".generation-task-entry");
+      const toggle = document.querySelector("[data-suite-task-toggle]");
+      const heading = document.querySelector(".suite-studio-task-rail .context-task-heading");
+      const headingTitle = heading?.querySelector("strong");
+      return {
+        rowHeight: row?.getBoundingClientRect().height || 0,
+        toggleFontSize: getComputedStyle(toggle).fontSize,
+        headingDisplay: getComputedStyle(heading).display,
+        headingFontSize: getComputedStyle(headingTitle).fontSize
+      };
+    });
+    ok(compactTaskStyles.rowHeight <= 60, "expanded task cards stay compact instead of stretching vertically");
+    eq(compactTaskStyles.toggleFontSize, "12px", "the fold control matches the shared task-sidebar font size");
+    eq(compactTaskStyles.headingDisplay, "flex", "the suite heading keeps its task count beside the title");
+    eq(compactTaskStyles.headingFontSize, "17px", "the suite heading matches the shared task-sidebar title size");
+    eq(await taskRail.locator("[data-suite-task-list]").evaluate((element) => getComputedStyle(element).overflowY), "auto",
+      "the task list owns its vertical scrolling");
+    await taskRail.locator(".suite-studio-task-rail").hover();
+    await taskRail.locator("[data-suite-task-toggle]").click();
+    eq(await taskRail.locator("[data-suite-task-toggle]").getAttribute("aria-expanded"), "false",
+      "the task-list control reports its collapsed state");
+    await taskRail.locator(".suite-studio-task-rail").hover();
+    eq(await taskRail.locator("[data-suite-task-toggle]").innerText(), "查看全部 3 个任务",
+      "the collapsed task rail offers a view-all action with the total count");
+    eq(await taskRail.locator("[data-suite-task]").count(), 1,
+      "a collapsed task rail keeps only the newest task visible");
+    ok(await taskRail.locator("[data-suite-task]").evaluate((element) => (
+      element.closest(".generation-task-entry").getBoundingClientRect().height <= 60
+    )), "the single newest task remains compact after folding");
+    ok((await taskRail.locator("[data-suite-task]").innerText()).includes("套图 1"),
+      "the collapsed task rail keeps the newest task, which is stored first");
+    await taskRail.locator(".suite-studio-task-rail").hover();
+    await taskRail.locator("[data-suite-task-toggle]").click();
+    eq(await taskRail.locator("[data-suite-task-toggle]").getAttribute("aria-expanded"), "true",
+      "the task-list control reports its expanded state");
+    await taskRail.locator(".suite-studio-task-rail").hover();
+    eq(await taskRail.locator("[data-suite-task-toggle]").innerText(), "收起，仅显示最近任务",
+      "the expanded task rail offers the matching collapse action");
+    eq(await taskRail.locator("[data-suite-task]").count(), 3,
+      "expanding the task rail restores every task");
+    await taskRail.close();
+
     const page = await setupPage(browser, {}, { persistWorkspace: true });
     await page.getByRole("button", { name: "选择单色号模式" }).click();
-    eq(await page.locator("[data-suite-brief]").count(), 0, "planning stays out of the first step");
-    eq(await page.locator("[data-suite-claims]").count(), 0, "claims stay out of the first step");
+    eq(await page.locator("[data-suite-brief]").count(), 1, "the style brief belongs to the first step");
+    eq(await page.locator("[data-suite-claims]").count(), 1, "claims move into the first step");
 
     // ---- 第一步：基础资料先收齐产品身份，补充提示词不再作为独立字段 -----------------------------
     // 产品身份在第一步填写；图片上传区域仍保持独立，便于用户先把事实和素材收齐。
-    eq(await page.locator("[data-suite-prompt]").count(), 0, "基础资料 no longer carries the meaningless 补充提示词 field");
+    eq(await page.locator("[data-suite-prompt]").count(), 0, "基础资料 has no separate supplementary prompt field");
+    eq(await page.locator("[data-suite-brief]").count(), 1, "基础资料 carries the style brief field");
+    eq(await page.locator("[data-suite-basic-identity-row]").count(), 1, "基础资料 has a dense identity row");
+    eq(await page.locator("[data-suite-basic-media-row]").count(), 1, "基础资料 has a side-by-side media row");
+    eq(await page.locator("[data-suite-basic-supplement]").count(), 1, "基础资料 has a full-width supplement row");
+    eq(await page.locator("[data-suite-basic-planning-fields]").count(), 1, "基础资料 keeps the planning fields in a dedicated column");
+    eq(await page.locator("[data-suite-basic-planning-fields] [data-suite-claims]").count(), 1);
+    eq(await page.locator("[data-suite-basic-planning-fields] [data-suite-forbid]").count(), 1);
+    const basicIdentityBox = await page.locator('[data-suite-basic-column="identity"]').boundingBox();
+    const basicPlanningBox = await page.locator("[data-suite-basic-planning-fields]").boundingBox();
+    ok(basicPlanningBox.x > basicIdentityBox.x + 8,
+      "the planning fields must render in the right column of basic info");
     eq(await page.locator('[data-suite-identity="productName"]').count(), 1, "基础资料 carries 产品名称");
     eq(await page.locator('[data-suite-identity="brand"]').count(), 1, "基础资料 carries 品牌");
     eq(await page.locator('[data-suite-identity="volume"]').count(), 1, "基础资料 carries 规格 / 容量");
@@ -540,8 +665,8 @@ async function main() {
     eq(await page.locator("[data-suite-parse-button]").count(), 0, "解析按钮已经移除");
     eq(await page.locator("[data-suite-parsed]").count(), 0, "没有任何回显字段");
     eq(await page.locator("[data-suite-parse-stale]").count(), 0, "也没有 stale 提示");
-    ok(!/补充提示词|解析/.test(await page.locator('[data-suite-basic-column="identity"]').innerText()),
-      "第一步不再出现无效的补充提示词或解析入口");
+    ok(!/解析/.test(await page.locator('[data-suite-basic-column="identity"]').innerText()),
+      "第一步不出现解析入口");
 
     await page.setInputFiles('[data-suite-image-input="product"]',
       [{ name: "product.png", mimeType: "image/png", buffer: PNG_1X1 }]);
@@ -550,47 +675,22 @@ async function main() {
     await page.locator('[data-suite-identity="productName"]').fill("丝绒雾面唇釉");
     await page.locator('[data-suite-identity="brand"]').fill("YOUR BRAND");
     await page.locator('[data-suite-identity="volume"]').fill("3.5g");
+    await page.locator("[data-suite-brief]").fill(BRIEF);
+    const firstNext = page.getByRole("button", { name: /保存并进入下一步/ });
+    await page.locator("[data-suite-brief]").fill("");
+    eq(await firstNext.isDisabled(), true, "an empty brief blocks leaving the first step");
+    await page.locator("[data-suite-brief]").fill("太短");
+    eq(await firstNext.isDisabled(), true, "a short brief still blocks leaving the first step");
+    ok(/必填/.test(await page.locator("[data-suite-brief-hint]").innerText()), "the first-step brief hint says it is required");
+    await page.locator("[data-suite-brief]").fill(BRIEF);
+    eq(await firstNext.isDisabled(), false, "a complete brief unlocks leaving the first step");
+    eq(await page.locator("[data-suite-brief-count]").innerText(), `${BRIEF.length} / 1000`, "the first-step brief counter tracks length");
     // 基础信息输入本身不发网络请求，只有进入生成阶段才提交。
     eq(await submissionCalls(page), 0, "typing alone sends nothing");
     eq(await page.evaluate(() => window.__calls.length), 0, "and no request at all is made while the user types");
 
-    await page.getByRole("button", { name: /保存并进入下一步/ }).click();
-
-    eq(await page.locator("[data-suite-step]").count(), 3, "single mode keeps three steps");
-    eq(await page.locator('[data-suite-step="2"]').getAttribute("aria-current"), "step", "step two is 视觉策划");
-    eq(await page.locator("[data-suite-brief]").count(), 1, "视觉策划 renders the style brief");
-    eq(await page.locator("[data-suite-claims]").count(), 1);
-    eq(await page.locator("[data-suite-preserve]").count(), 0, "保持 is absent because product identity is preserved internally");
-    eq(await page.locator("[data-suite-forbid]").count(), 1);
-    eq(await page.locator('[data-suite-planning-column="brief"] [data-suite-brief]').count(), 1,
-      "the brief owns the left column, like 基础资料 keeps media on the left");
-    eq(await page.locator('[data-suite-planning-column="notes"] [data-suite-claims]').count(), 1,
-      "claims live in the right column");
-    ok(await page.locator(".suite-studio-brief").boundingBox().then((box) => box.height >= 280),
-      "the brief gets a roomy multi-line area");
-    const planningIntro = await page.locator(".suite-studio-stage-card").innerText();
-    ok(/风格/.test(planningIntro), "the planning step explains itself in designer language");
-    ok(!/视觉策划区域/.test(planningIntro), "the placeholder copy is gone from the planning step");
-
-    // 回到多字段之后，这里每个字段都从空白开始：没有再「替你读一遍」，用户写什么就是什么。
-    eq(await page.locator("[data-suite-brief]").inputValue(), "", "风格简报 从空白开始");
-    eq(await page.locator("[data-suite-claim]").count(), 0, "卖点 从零条开始");
-    eq(await page.locator("[data-suite-forbid]").inputValue(), "", "禁止 从空白开始");
-    // 补充提示词留在第一步，没有被带进视觉策划（它是第一步的字段，不是第二个风格简报）。
-    eq(await page.locator("[data-suite-prompt]").count(), 0, "补充提示词 不属于视觉策划步");
-
-    const planningNext = page.getByRole("button", { name: /保存并进入下一步/ });
-    await page.locator("[data-suite-brief]").fill("");
-    eq(await planningNext.isDisabled(), true, "an empty brief blocks advancing");
-    await page.locator("[data-suite-brief]").fill("太短");
-    eq(await planningNext.isDisabled(), true, "a brief shorter than eight characters still blocks");
-    ok(/必填/.test(await page.locator("[data-suite-brief-hint]").innerText()), "the brief hint says it is required");
-    await page.locator("[data-suite-brief]").fill(BRIEF);
-    eq(await planningNext.isDisabled(), false, "a full brief unlocks the next step");
-    eq(await page.locator("[data-suite-brief-count]").innerText(), `${BRIEF.length} / 1000`, "the brief counter tracks length");
-    ok(/已填写/.test(await page.locator("[data-suite-brief-hint]").innerText()), "the hint flips to ready");
-
     // 卖点在这个步里自己填：从零条起，能加、能改、能删，顺序就是用户输入的顺序。
+    const planningNext = page.getByRole("button", { name: /保存并进入下一步/ });
     eq(await page.locator(".suite-studio-claim-add").count(), 1, "卖点提供「添加一条」");
     for (let index = 0; index < CLAIMS.length; index += 1) {
       await page.locator(".suite-studio-claim-add").click();
@@ -619,14 +719,13 @@ async function main() {
       "卖点最终就是用户填的那两条");
 
     ok(await page.locator("[data-suite-forbid]").isEditable(), "禁止 is a free-form multi-line field");
-    ok(await page.locator("[data-suite-brief]").evaluate((element) => element.tagName === "TEXTAREA"),
-      "the brief is a textarea, not a dropdown");
-
     await page.locator("[data-suite-forbid]").fill(FORBID);
     eq(await page.locator('[data-suite-line-count="forbid"]').innerText(), "2 条");
+    eq(await page.locator("[data-suite-basic-planning-fields] [data-suite-generate]").count(), 1,
+      "the model selector and generate action sit below 禁止 in basic info");
     await planningNext.click();
 
-    eq(await page.locator('[data-suite-step="3"]').getAttribute("aria-current"), "step", "step three is 生成与交付");
+    eq(await page.locator("[data-suite-step]").count(), 0, "the old progress stepper is removed");
     eq(await page.locator("[data-suite-next]").count(), 0, "the delivery step uses the generate button, not a plain advance button");
     eq(await page.locator("[data-suite-generate]").count(), 1, "the generate button exists");
     eq(await page.locator('[data-suite-identity="productName"]').count(), 0, "产品名称不会在交付阶段重复填写");
@@ -657,9 +756,8 @@ async function main() {
       });
       await window.__suite.ready;
     });
-    const remountedSummary = await page.locator('[data-suite-delivery-column="summary"]').innerText();
-    ok(/丝绒雾面唇釉/.test(remountedSummary), "a remounted suite restores its product name");
-    ok(/YOUR BRAND/.test(remountedSummary), "a remounted suite restores its brand");
+    eq(await page.locator('[data-suite-delivery-column="summary"]').count(), 0,
+      "the delivery page no longer renders the removed usage summary card");
     eq(await page.evaluate(() => window.__suite.readTask("v2-task").productImages.length), 1,
       "a remounted suite restores the uploaded product File from persistent storage");
     eq(await page.locator("[data-suite-image-model]").inputValue(), "gpt-image-2.5-flare",
@@ -687,9 +785,8 @@ async function main() {
       });
       await window.__suite.ready;
     });
-    const realIdbSummary = await realIdb.locator('[data-suite-delivery-column="summary"]').innerText();
-    ok(/丝绒雾面唇釉/.test(realIdbSummary), "real IndexedDB restores the current user's product name");
-    ok(/YOUR BRAND/.test(realIdbSummary), "real IndexedDB restores the current user's brand");
+    eq(await realIdb.locator('[data-suite-delivery-column="summary"]').count(), 0,
+      "real IndexedDB does not recreate the removed usage summary card");
     eq(await realIdb.locator("[data-suite-image-model]").inputValue(), "gpt-image-2.5-flare",
       "real IndexedDB restores the current user's selected image model");
     eq(await realIdb.evaluate(() => window.__suite.readTask("v2-task").productImages.length), 1,
@@ -722,8 +819,8 @@ async function main() {
       });
       await window.__suite.ready;
     });
-    ok(/丝绒雾面唇釉/.test(await realIdb.locator('[data-suite-delivery-column="summary"]').innerText()),
-      "returning to the first owner restores only that owner's suite workspace");
+    eq(await realIdb.locator('[data-suite-delivery-column="summary"]').count(), 0,
+      "returning to the first owner keeps the removed usage summary card absent");
     await realIdb.close();
 
     // 生成中 state + duplicate-click guard.
@@ -815,6 +912,12 @@ async function main() {
     ok(/排队中|生成中|正在提交|正在生成|正在保存|正在核验|已完成|失败|需人工确认|已取消|网络波动，正在重试/.test(
       await page.locator('[data-suite-result-slot="comparison"]').innerText()),
     "each slot shows a plain-language state");
+    eq(await page.locator("[data-suite-result-left]").count(), 1, "the generated thumbnails occupy the left result panel");
+    eq(await page.locator("[data-suite-result-preview]").count(), 1, "the right result panel is reserved for the later preview");
+    eq(await page.locator("[data-suite-slot-progress]").count(), 6, "each generated thumbnail has its own progress bar");
+    const resultGridColumns = await page.locator("[data-suite-result-jobs]").evaluate((element) =>
+      getComputedStyle(element).gridTemplateColumns.split(" ").filter(Boolean).length);
+    eq(resultGridColumns, 3, "the six generated thumbnails use a three-column grid");
     ok(/通过/.test(await page.locator("[data-suite-gate]").innerText()), "a passing gate is reported in plain language");
     ok(/卖点图文案被压缩/.test(await page.locator("[data-suite-warnings]").innerText()), "warnings are shown as readable text");
     eq(await page.locator("[data-suite-generate-status]").innerText().then((text) => /提交/.test(text)), true,
@@ -827,9 +930,8 @@ async function main() {
       "The object style summary is readable and never becomes [object Object]");
     eq(await page.locator("[data-suite-generate]").isDisabled(), false, "the button is usable again after success");
     eq(await page.locator("[data-suite-generate] > span").count(), 1, "the button restores its arrow after success");
-    // 交付前的清单只展示真正会进入生成链路的字段。
-    const deliverySummary = await page.locator('[data-suite-delivery-column="summary"]').innerText();
-    ok(!/补充提示词/.test(deliverySummary), "交付摘要不再列出无效的补充提示词");
+    eq(await page.locator('[data-suite-delivery-column="summary"]').count(), 0,
+      "the removed usage summary card stays absent before generation");
 
     // ---- 阶段二：逐图位真实进度轮询 ------------------------------------------------------------
     // The response carries six job ids; the wizard must query them in parallel, right away.
@@ -845,7 +947,7 @@ async function main() {
     const settled = await setupPage(browser, { status: 200, body: SUCCESS_BODY, jobScenario: "complete" },
       { pollIntervalMs: 25 });
     await stubAssetImages(settled);
-    await driveToDelivery(settled);
+    await driveToDelivery(settled, { claims: CLAIMS, forbid: FORBID });
     await settled.locator("[data-suite-generate]").click();
     await settled.waitForFunction(() => document.querySelector("[data-suite-overall-percent]")?.textContent === "100%");
     eq(await settled.locator("[data-suite-overall-percent]").innerText(), "100%",
@@ -864,6 +966,29 @@ async function main() {
     ok(/^https?:\/\//.test(heroImageSrc), "相对地址补上了 API base，交给 <img> 的是绝对地址");
     eq(await settled.locator('[data-suite-result-slot="hero"] .suite-studio-slot-name').innerText(), "首屏主视觉",
       "每一格都还带着中文槽位名");
+    eq(await settled.locator("[data-suite-revision-preview]").count(), 1, "the independent suite revision panel is present");
+    await settled.locator('[data-suite-result-slot="hero"]').click();
+    eq(await settled.locator("[data-suite-revision-image]").count(), 1, "clicking a thumbnail shows it in the 1:1 preview");
+    ok(/^https?:\/\//.test(await settled.locator("[data-suite-revision-image]").getAttribute("src")),
+      "the selected thumbnail is copied into the independent preview");
+    eq(await settled.locator("[data-suite-revision-prompt]").isDisabled(), false,
+      "selecting a generated image enables the independent revision prompt");
+    eq(await settled.locator("[data-suite-revision-submit]").isDisabled(), true,
+      "the independent revision cannot submit without an instruction");
+    await settled.locator("[data-suite-revision-prompt]").fill("背景更浅，产品放大 10%");
+    eq(await settled.locator("[data-suite-revision-submit]").isDisabled(), false,
+      "an instruction enables the independent revision submit action");
+    await settled.locator("[data-suite-revision-submit]").click();
+    await settled.waitForFunction(() => /新版本已生成/.test(document.querySelector("[data-suite-revision-status]")?.textContent || ""));
+    const revisionCall = await settled.evaluate(() => window.__calls.find((call) => call.url === "/api/revision-batches"));
+    deep(revisionCall.json.versionIds, ["version_job_1"], "the independent revision targets the selected first-generation version");
+    ok(revisionCall.json.instruction.includes("背景更浅，产品放大 10%"), "the independent revision includes the new user instruction");
+    ok(revisionCall.json.instruction.includes("丝绒雾面唇釉"), "the independent revision carries the original product context");
+    ok(revisionCall.json.instruction.includes(BRIEF), "the independent revision carries the original style brief");
+    ok(revisionCall.json.instruction.includes(CLAIMS.join("；")), "the independent revision carries the original selling points");
+    ok(revisionCall.json.instruction.includes("真人模特；促销角标"), "the independent revision carries the original forbidden items");
+    ok(/asset_revision_revision_job_1$/.test(await settled.locator("[data-suite-revision-image]").getAttribute("src")),
+      "the revised image replaces only the selected preview");
     // 图确实加载出来了：占位不该露面。
     await settled.waitForFunction(() => {
       const image = document.querySelector('[data-suite-result-slot="hero"] [data-suite-slot-image]');
@@ -879,6 +1004,62 @@ async function main() {
     await settled.waitForTimeout(250);
     eq(await generationJobCalls(settled), settledCalls, "polling stops once all six jobs are terminal");
     await settled.close();
+
+    // The real generation detail also exposes versions[]. A legacy-compatible response may omit
+    // versionId from the slot while keeping the version relationship in that collection.
+    const versionOnlyInVersions = await setupPage(browser, {
+      status: 200, body: SUCCESS_BODY, jobScenario: "version_only_in_versions"
+    }, { pollIntervalMs: 25 });
+    await stubAssetImages(versionOnlyInVersions);
+    await driveToDelivery(versionOnlyInVersions);
+    await versionOnlyInVersions.locator("[data-suite-generate]").click();
+    await versionOnlyInVersions.waitForFunction(() => document.querySelector("[data-suite-overall-percent]")?.textContent === "100%");
+    await versionOnlyInVersions.locator('[data-suite-result-slot="hero"]').click();
+    eq(await versionOnlyInVersions.locator("[data-suite-revision-image]").count(), 1,
+      "version-only-in-versions response still renders the selected preview");
+    eq(await versionOnlyInVersions.locator("[data-suite-revision-prompt]").isDisabled(), false,
+      "version-only-in-versions response still enables revision input");
+    await versionOnlyInVersions.close();
+
+    const assetWithoutVersion = await setupPage(browser, {
+      status: 200, body: SUCCESS_BODY, jobScenario: "asset_without_version"
+    }, { pollIntervalMs: 25 });
+    await stubAssetImages(assetWithoutVersion);
+    await driveToDelivery(assetWithoutVersion);
+    await assetWithoutVersion.locator("[data-suite-generate]").click();
+    await assetWithoutVersion.waitForFunction(() => document.querySelector("[data-suite-overall-percent]")?.textContent === "100%");
+    await assetWithoutVersion.locator('[data-suite-result-slot="hero"]').click();
+    eq(await assetWithoutVersion.locator("[data-suite-revision-image]").count(), 1,
+      "a saved completed preview without a version ID remains visible");
+    eq(await assetWithoutVersion.locator("[data-suite-revision-prompt]").isDisabled(), false,
+      "a saved completed preview without a version ID still accepts typing");
+    eq(await assetWithoutVersion.locator("[data-suite-revision-submit]").isDisabled(), true,
+      "revision submission stays disabled until the version ID is recovered");
+    await assetWithoutVersion.close();
+
+    const recoveredVersion = await setupPage(browser, {
+      status: 200, body: SUCCESS_BODY, jobScenario: "recover_version_on_second_poll"
+    }, { pollIntervalMs: 25 });
+    await stubAssetImages(recoveredVersion);
+    await driveToDelivery(recoveredVersion);
+    await recoveredVersion.locator("[data-suite-generate]").click();
+    await recoveredVersion.waitForFunction(() => document.querySelector("[data-suite-overall-percent]")?.textContent === "100%");
+    const callsBeforeTaskSwitch = await generationJobCalls(recoveredVersion);
+    await recoveredVersion.locator(".suite-studio-task-rail").hover();
+    await recoveredVersion.locator("[data-suite-new-task]").click();
+    await recoveredVersion.evaluate(() => {
+      const oldTask = [...document.querySelectorAll("[data-suite-task]")]
+        .find((element) => !element.hasAttribute("aria-current"));
+      oldTask?.click();
+    });
+    await recoveredVersion.waitForFunction((count) => (
+      window.__calls.filter((call) => call.url.startsWith("/api/generation-jobs/")).length > count
+    ), callsBeforeTaskSwitch);
+    await recoveredVersion.locator('[data-suite-result-slot="hero"]').click();
+    await recoveredVersion.locator("[data-suite-revision-prompt]").fill("恢复后可继续修改");
+    eq(await recoveredVersion.locator("[data-suite-revision-submit]").isDisabled(), false,
+      "returning to a saved result hydrates its missing version ID");
+    await recoveredVersion.close();
 
     // 图加载不出来时不能留一块空白：必须有一句看得见的话。
     const broken = await setupPage(browser, { status: 200, body: SUCCESS_BODY, jobScenario: "complete" },
@@ -992,7 +1173,7 @@ async function main() {
         activeTaskId: "saved-running-task",
         tasks: [{
           id: "saved-running-task",
-          task: { id: "saved-running-task", mode: "single", currentStep: 3, totalSteps: 3, productImages: [], referenceImages: [], prompt: "补充要求" },
+          task: { id: "saved-running-task", mode: "single", currentStep: 2, totalSteps: 2, productImages: [], referenceImages: [], prompt: "补充要求" },
           planning: { brief: "大胆的暗黑万圣节美妆视觉", claims: [], forbid: "" },
           delivery: { productName: "双头唇釉", brand: "YOYCY BEAUTY", volume: "" },
           generation: { status: "running", stage: "生成中", serverTaskId: "server-task-after-refresh" },
@@ -1110,8 +1291,7 @@ async function main() {
     const multi = await setupPage(browser);
     await multi.getByRole("button", { name: "选择多色号模式" }).click();
     await buildBasicInfo(multi);
-    eq(await multi.locator("[data-suite-step]").count(), 4, "multi mode keeps four steps");
-    eq(await multi.locator('[data-suite-step="2"]').getAttribute("aria-current"), "step");
+    eq(await multi.locator("[data-suite-step]").count(), 0, "multi mode removes the old progress stepper");
     eq(await multi.locator("[data-suite-color-placeholder]").count(), 1, "色号编排 renders its own placeholder");
     const colorText = await multi.locator("[data-suite-color-placeholder]").innerText();
     ok(/多色号/.test(colorText), "the placeholder explains it belongs to the multi-colour flow");
@@ -1122,11 +1302,8 @@ async function main() {
     eq(await multi.locator("[data-suite-next]").isDisabled(), false, " 色号编排 does not block the wizard");
 
     await multi.getByRole("button", { name: /保存并进入下一步/ }).click();
-    eq(await multi.locator('[data-suite-step="3"]').getAttribute("aria-current"), "step", "planning is step three in multi mode");
-    eq(await multi.locator("[data-suite-brief]").count(), 1);
-    await multi.locator("[data-suite-brief]").fill(BRIEF);
-    await multi.getByRole("button", { name: /保存并进入下一步/ }).click();
-    eq(await multi.locator('[data-suite-step="4"]').getAttribute("aria-current"), "step", "generation is step four in multi mode");
+    eq(await multi.locator("[data-suite-step]").count(), 0);
+    eq(await multi.locator("[data-suite-step]").count(), 0, "generation keeps the stepper removed");
     eq(await multi.locator("[data-suite-generate]").count(), 1);
     eq(await multi.locator("[data-suite-next]").count(), 0, "the last step never shows a plain advance button");
     await multi.close();
@@ -1143,12 +1320,11 @@ async function main() {
       [{ name: "product.png", mimeType: "image/png", buffer: PNG_1X1 }]);
     await integration.locator('[data-suite-identity="productName"]').fill("丝绒雾面唇釉");
     await integration.locator('[data-suite-identity="brand"]').fill("YOUR BRAND");
+    await integration.locator("[data-suite-brief]").fill(BRIEF);
     // 输入侧不再有任何模型调用，所以「后端不可达」在这里只影响生成那一步。
     await integration.getByRole("button", { name: /保存并进入下一步/ }).click();
-    eq(await integration.locator("[data-suite-brief]").count(), 1, "视觉策划 renders inside the real app shell");
+    eq(await integration.locator("[data-suite-brief]").count(), 0, "视觉策划 does not duplicate the brief");
     eq(await integration.locator("[data-suite-prompt]").count(), 0, "补充提示词不会出现在套图流程中");
-    await integration.locator("[data-suite-brief]").fill(BRIEF);
-    await integration.getByRole("button", { name: /保存并进入下一步/ }).click();
     eq(await integration.locator("[data-suite-generate]").count(), 1, "生成与交付 renders inside the real app shell");
     eq(await integration.locator("[data-suite-identity]").count(), 0, "identity fields are not duplicated in delivery");
     await integration.locator("[data-suite-generate]").click();
@@ -1158,7 +1334,7 @@ async function main() {
     ok(!/undefined|\[object Object\]|NaN/.test(integrationError), `the error copy must be human, got "${integrationError}"`);
     eq(await integration.locator("[data-suite-generate]").isDisabled(), false,
       "the wizard stays usable after a failed request in the real shell");
-    eq(await integration.locator("[data-suite-step]").count(), 3, "the wizard is still intact after a failure");
+    eq(await integration.locator("[data-suite-step]").count(), 0, "the wizard is still intact after a failure");
     await integration.close();
   } finally {
     await browser.close();

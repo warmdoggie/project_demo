@@ -265,7 +265,7 @@ async function verifyHttpSecurity() {
   process.env.OSS_PUBLIC_ENDPOINT = "https://oss-cn-heyuan.aliyuncs.com";
   process.env.OSS_PREFIX = "frame/";
   process.env.OSS_SIGNED_URL_TTL_SECONDS = "300";
-  process.env.UPLOAD_MAX_SIZE = "10485760";
+  process.env.UPLOAD_MAX_SIZE = "31457280";
   process.env.UPLOAD_MAX_FILES = "8";
   process.env.UPLOAD_MAX_PIXELS = "40000000";
   process.env.SESSION_TTL_MS = "28800000";

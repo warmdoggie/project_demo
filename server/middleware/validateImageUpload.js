@@ -18,7 +18,7 @@ function validationError(message) {
 async function validateImageFile(file, limits = {}) {
   if (!Buffer.isBuffer(file?.buffer)) throw validationError("Image bytes are required");
 
-  const maxSize = Number(limits.maxSize ?? limits.fileSize ?? process.env.UPLOAD_MAX_SIZE ?? 10 * 1024 * 1024);
+  const maxSize = Number(limits.maxSize ?? limits.fileSize ?? process.env.UPLOAD_MAX_SIZE ?? 30 * 1024 * 1024);
   const maxPixels = Number(limits.maxPixels ?? process.env.UPLOAD_MAX_PIXELS ?? 40000000);
   if (file.buffer.length > maxSize) throw validationError("Image exceeds the maximum upload size");
 

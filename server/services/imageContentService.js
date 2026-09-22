@@ -6,7 +6,7 @@ const { createObjectStorage } = require("../storage/objectStorage");
 const { createHttpError } = require("../utils/errors");
 
 const SUPPORTED_IMAGE_TYPES = new Set(["image/png", "image/jpeg", "image/webp", "image/gif"]);
-const DEFAULT_MAX_BYTES = 10 * 1024 * 1024;
+const DEFAULT_MAX_BYTES = 30 * 1024 * 1024;
 const MAX_DATA_URL_PREFIX_LENGTH = 64;
 
 function normalizedMimeType(value) {

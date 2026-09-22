@@ -199,7 +199,7 @@ function verifyProductionEnvironment() {
   assert.equal(environment.DATABASE_URL, "postgresql://frame:<set-on-ecs>@postgres:5432/frame", "Application DATABASE_URL must match the Postgres user, password placeholder, host, and database");
   assert.equal(environment.POSTGRES_PASSWORD.includes("password"), false, "Production environment example must not contain a plaintext Postgres password");
   assert.equal(environment.APIMART_DOWNLOAD_IMAGES, "true", "Production runtime configuration must download APIMart images into managed storage");
-  assert.equal(environment.UPLOAD_MAX_TOTAL_SIZE, "26214400", "Production uploads must cap aggregate request bytes");
+  assert.equal(environment.UPLOAD_MAX_TOTAL_SIZE, "31457280", "Production uploads must cap aggregate request bytes");
   assert.equal(environment.UPLOAD_MAX_TOTAL_PIXELS, "40000000", "Production uploads must cap aggregate decoded pixels");
   assert.equal(environment.UPLOAD_MAX_TOTAL_PAGES, "100", "Production uploads must cap aggregate decoded pages");
   for (const key of ["AI_PROVIDER", "PROMPT_AGENT_PROVIDER", "FIDELITY_PROVIDER", "PRECISION_FIDELITY_PROVIDER"]) {

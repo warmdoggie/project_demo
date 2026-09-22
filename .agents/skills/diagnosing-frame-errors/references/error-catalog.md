@@ -140,6 +140,20 @@ Search by the visible message first, then by module, workflow, status code, or s
 - Confirmed: `2026-09-03`
 - Supersedes: None
 
+## `Image model tos:gpt-image-2 is not available from apimart` during suite second edit
+
+- Module: `server/services/revisionBatchService.js`, `suiteStudio.js`, `server/scripts/verifyRevisionBatches.js`
+- Trigger: Select a suite image generated with the TOS model, enter a second-edit instruction, and submit it.
+- Error signature: The second-edit status shows `二次修改失败: Image model tos:gpt-image-2 is not available from apimart`.
+- Misleading wrapper: The UI presents this as a generic second-edit failure even though the selected image and prompt are valid.
+- Root cause: The revision batch created a new generation job without inheriting the source version's original `modelConfig`, so generation fell back to the APIMart provider while retaining an incompatible TOS model identifier.
+- Fix: Resolve the source version's original generation job and inherit its provider/model configuration for non-precision revisions when the caller does not provide an explicit override.
+- Regression test: `server/scripts/verifyRevisionBatches.js` mutates an original generated job to `tos:gpt-image-2` and requires the created suite revision job to retain both `provider: "tos"` and `model: "tos:gpt-image-2"`; the assertion failed before the repair and passed afterward.
+- Verification: `npm.cmd run verify:revision-batches`; `npm.cmd run verify:suite-studio-v2`; `npm.cmd run verify:suite-studio`; `npm.cmd run verify:ui-v2`; `npm.cmd run verify:single-conversation`; `git diff --check`
+- Evidence: Working-tree RED/GREEN reproduction on `2026-09-22`.
+- Confirmed: `2026-09-22`
+- Supersedes: None
+
 ## `onUpdate is not a function` after conversational single-image submission
 
 - Module: `singleConversationWorkspace.js`, `app.js`, `generationLifecycle.js`, `server/scripts/verifySingleConversationContext.js`, `server/scripts/verifyUiV2.js`

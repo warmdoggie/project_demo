@@ -214,7 +214,7 @@ async function removeRequestFiles(files) {
 async function validateUploadedImageBytes(req, res, next) {
   const files = req.files || [];
   try {
-    const totalSizeLimit = positiveLimit("UPLOAD_MAX_TOTAL_SIZE", 25 * 1024 * 1024);
+    const totalSizeLimit = positiveLimit("UPLOAD_MAX_TOTAL_SIZE", 30 * 1024 * 1024);
     const totalPixelLimit = positiveLimit("UPLOAD_MAX_TOTAL_PIXELS", 40_000_000);
     const totalPageLimit = positiveLimit("UPLOAD_MAX_TOTAL_PAGES", 100);
     const totalSize = files.reduce((sum, file) => sum + Number(file.size || 0), 0);
@@ -275,7 +275,7 @@ const uploadProductImages = multer({
   storage: multer.memoryStorage(),
   fileFilter,
   limits: {
-    fileSize: Number(process.env.UPLOAD_MAX_SIZE || 10 * 1024 * 1024),
+    fileSize: Number(process.env.UPLOAD_MAX_SIZE || 30 * 1024 * 1024),
     files: Number(process.env.UPLOAD_MAX_FILES || 8)
   }
 });
@@ -283,7 +283,7 @@ const uploadProductImages = multer({
 const uploadImages = multer({
   storage: multer.memoryStorage(),
   limits: {
-    fileSize: Number(process.env.UPLOAD_MAX_SIZE || 10 * 1024 * 1024),
+    fileSize: Number(process.env.UPLOAD_MAX_SIZE || 30 * 1024 * 1024),
     files: Number(process.env.UPLOAD_MAX_FILES || 8)
   }
 });

@@ -251,7 +251,8 @@ function validateRuntimeConfig(env = process.env) {
     for (const [key, fallback, maximum] of [
       ["GENERATION_GLOBAL_CONCURRENCY", 12, 12],
       ["GENERATION_TASK_CONCURRENCY", 6, 6],
-      ["UPLOAD_MAX_SIZE", 10485760, 10485760],
+      ["UPLOAD_MAX_SIZE", 31457280, 31457280],
+      ["APIMART_MAX_REFERENCE_IMAGE_BYTES", 31457280, 31457280],
       ["UPLOAD_MAX_FILES", 8, 8],
       ["UPLOAD_MAX_PIXELS", 40000000, 40000000],
       ["OSS_SIGNED_URL_TTL_SECONDS", 300, 300]

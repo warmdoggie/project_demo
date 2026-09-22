@@ -935,7 +935,7 @@ function referenceAssetPriority(asset) {
 
 async function assetToReferenceImageUrl(asset, config) {
   if (!isSupportedImageAsset(asset)) return null;
-  const maxBytes = Number(config.maxReferenceImageBytes) || 10 * 1024 * 1024;
+  const maxBytes = Number(config.maxReferenceImageBytes) || 30 * 1024 * 1024;
   return assetToDataUrl(asset, { maxBytes });
 }
 

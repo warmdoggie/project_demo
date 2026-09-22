@@ -17,7 +17,7 @@ function pipelineError(status, code, message) {
 }
 
 function assertPipelineSupported(version) {
-  if (!["legacy_v5", "identity_creative_v1"].includes(version)) {
+  if (!["legacy_v5", "identity_creative_v1", "multishade_v1"].includes(version)) {
     throw pipelineError(400, "UNSUPPORTED_PIPELINE", `Unsupported prompt pipeline: ${version}`);
   }
   return version;
@@ -84,6 +84,8 @@ registerPromptPipeline({
     return require("./promptOptimizationService").startIdentityItemGeneration(context);
   }
 });
+
+registerPromptPipeline(require("../multishade/multishadePipeline").multishadePipeline);
 
 module.exports = {
   assertPipelineCreationEnabled,

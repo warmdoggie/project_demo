@@ -89,10 +89,16 @@ async function validationCases() {
     () => validateImageFile(imageFile({ buffer: Buffer.from("%PDF-1.7\n1 0 obj\n"), size: 17 })),
     "an image MIME declaration must not make unknown bytes valid"
   );
-  const oversized = Buffer.concat([ONE_PIXEL_PNG, Buffer.alloc(10 * 1024 * 1024)]);
+  const oversized = Buffer.concat([ONE_PIXEL_PNG, Buffer.alloc(30 * 1024 * 1024)]);
   await expectValidationError(
     () => validateImageFile(imageFile({ buffer: oversized, size: oversized.length })),
-    "uploads larger than 10 MiB must be rejected"
+    "uploads larger than 30 MiB must be rejected"
+  );
+  const acceptedAtNewLimit = Buffer.concat([ONE_PIXEL_PNG, Buffer.alloc(20 * 1024 * 1024)]);
+  assert.equal(
+    (await validateImageFile(imageFile({ buffer: acceptedAtNewLimit, size: acceptedAtNewLimit.length }))).extension,
+    "png",
+    "uploads within the 30 MiB limit must be accepted"
   );
   const tooManyPixels = pngWithDimensions(10000, 5000);
   await expectValidationError(

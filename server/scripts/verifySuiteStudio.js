@@ -56,10 +56,10 @@ async function main() {
   state.selectMode("task-a", "single");
   state.selectMode("task-b", "multi");
   assert.deepEqual(state.readTask("task-a"), {
-    id: "task-a", mode: "single", currentStep: 1, totalSteps: 3, productImages: [], referenceImages: [], prompt: ""
+    id: "task-a", mode: "single", currentStep: 1, totalSteps: 2, productImages: [], referenceImages: [], prompt: ""
   });
   assert.deepEqual(state.readTask("task-b"), {
-    id: "task-b", mode: "multi", currentStep: 1, totalSteps: 4, productImages: [], referenceImages: [], prompt: ""
+    id: "task-b", mode: "multi", currentStep: 1, totalSteps: 3, productImages: [], referenceImages: [], prompt: ""
   });
   assert.throws(() => state.selectMode("task-a", "multi"), /已锁定/);
 
@@ -118,7 +118,7 @@ async function main() {
   state.nextStep("task-a");
   state.nextStep("task-a");
   state.nextStep("task-a");
-  assert.equal(state.readTask("task-a").currentStep, 3);
+  assert.equal(state.readTask("task-a").currentStep, 2);
 
   const browser = await chromium.launch({ executablePath: await findBrowser(), headless: true });
   try {
@@ -138,9 +138,24 @@ async function main() {
     assert.equal(Math.round(await page.locator(".suite-studio-task-rail").evaluate((element) => element.getBoundingClientRect().left)), 0,
       "The suite task rail must align with the viewport edge, not the centered view");
     assert.equal(await page.locator(".suite-studio-shell").evaluate((element) => getComputedStyle(element).borderTopWidth), "0px");
-    assert.equal(await page.locator(".suite-studio-main").evaluate((element) => getComputedStyle(element).borderTopWidth), "1px",
-      "The suite workspace should be an independent rounded surface like the existing task modules");
-    assert.notEqual(await page.locator(".suite-studio-main").evaluate((element) => getComputedStyle(element).borderTopLeftRadius), "0px");
+    assert.equal(await page.locator(".suite-studio-main").evaluate((element) => getComputedStyle(element).borderTopWidth), "0px",
+      "The suite workspace must not render the large outer border");
+    assert.equal(await page.locator(".suite-studio-main").evaluate((element) => getComputedStyle(element).outlineStyle), "none",
+      "The suite workspace must not render an outline");
+    assert.equal(await page.locator(".suite-studio-main").evaluate((element) => getComputedStyle(element).backgroundImage), "none",
+      "The suite workspace must not render a separate rounded background surface");
+    assert.equal(await page.locator(".suite-studio-main").evaluate((element) => getComputedStyle(element).borderTopLeftRadius), "0px",
+      "The suite workspace must not clip the page background into a rounded frame");
+    assert.equal(await page.locator(".suite-studio-main").evaluate((element) => getComputedStyle(element).boxShadow), "none",
+      "The suite workspace must not render an outer-frame shadow");
+    assert.equal(await page.locator("main.main").evaluate((element) => getComputedStyle(element).borderTopWidth), "0px",
+      "The suite page glass surface edge must not change the layout geometry");
+    assert.notEqual(await page.locator("main.main").evaluate((element) => getComputedStyle(element).borderTopLeftRadius), "0px",
+      "The suite page glass surface should have rounded corners");
+    assert.doesNotMatch(await page.locator("main.main").evaluate((element) => getComputedStyle(element).boxShadow), /^none$/,
+      "The suite page glass surface should expose a subtle outer edge and shadow");
+    assert.notEqual(await page.locator("main.main").evaluate((element) => getComputedStyle(element, "::before").backdropFilter), "none",
+      "The suite page glass surface should blur the background behind it");
     assert.equal(Math.round(await page.locator(".suite-studio-task-rail").evaluate((element) => element.getBoundingClientRect().width)), 68);
     assert.equal(await page.locator(".suite-studio-task-peek").isVisible(), true);
     const collapsedGeometry = await page.locator(".suite-studio-task-rail").evaluate((rail) => {
@@ -182,8 +197,8 @@ async function main() {
     assert.equal(await page.getByRole("button", { name: "返回上一步" }).count(), 0,
       "Mode selection has no previous step, so the rollback control must stay hidden");
     await page.getByRole("button", { name: "选择单色号模式" }).click();
-    assert.equal(await page.locator("[data-suite-step]").count(), 3);
-    assert.equal(await page.locator("[data-suite-step].is-current").count(), 1);
+    assert.equal(await page.locator("[data-suite-step]").count(), 0);
+    assert.equal(await page.locator(".suite-studio-stepper").count(), 0);
     assert.equal(await page.locator("[data-suite-mode-picker]").count(), 0);
     assert.match(await page.locator("[data-suite-mode-lock]").innerText(), /模式已锁定/);
     assert.equal(await page.locator(".main").evaluate((element) => element.scrollTop), 0);
@@ -208,25 +223,32 @@ async function main() {
     assert.equal(await page.locator('[data-suite-image-count="reference"]').innerText(), "已添加 0 / 4 张");
     assert.match(await page.locator('[data-suite-image-field="product"] h3').innerText(), /产品图[\s\S]*必填/);
     assert.match(await page.locator('[data-suite-image-field="reference"] h3').innerText(), /参考图[\s\S]*选填/);
-    assert.equal(await page.locator(".suite-studio-badge.is-required").count(), 3,
-      "产品名称、品牌 and 产品图 are required");
-    assert.equal(await page.locator("[data-suite-prompt]").count(), 0, "基础资料 no longer carries the supplementary prompt field");
+    assert.equal(await page.locator(".suite-studio-badge.is-required").count(), 4,
+      "产品名称、品牌、产品图 and 风格简报 are required");
+    assert.equal(await page.locator("[data-suite-prompt]").count(), 0, "基础资料 no longer has a separate supplementary prompt field");
+    assert.equal(await page.locator("[data-suite-brief]").count(), 1, "基础资料 carries the style brief field");
+    assert.equal(await page.locator("[data-suite-basic-identity-row]").count(), 1,
+      "基础资料 keeps the three identity fields in one dense row");
+    assert.equal(await page.locator("[data-suite-basic-media-row]").count(), 1,
+      "基础资料 keeps the two image windows in one media row");
+    assert.equal(await page.locator("[data-suite-basic-supplement]").count(), 1,
+      "基础资料 exposes one full-width supplementary input");
     assert.equal(await page.locator('[data-suite-basic-column="identity"] [data-suite-identity]').count(), 3,
       "基础资料 carries all three product identity fields");
     assert.equal(await nextButton.isDisabled(), true, "基础资料 is incomplete while empty");
 
     const productEmptyBox = await page.locator('[data-suite-image-zone="product"]').boundingBox();
-    assert.ok(productEmptyBox.height <= 115,
-      `The 产品图 window must stay compact, got ${productEmptyBox.height}px`);
-    // 产品身份和素材并排呈现，而不是把基础信息推迟到交付阶段。
+    assert.ok(productEmptyBox.height <= 140,
+      `The 产品图 window must stay compact in the left-half layout, got ${productEmptyBox.height}px`);
+    // 产品身份先压成一行，两个图片窗口并排呈现，底部再保留整行补充要求。
     assert.equal(await page.locator('[data-suite-basic-column="media"] [data-suite-image-zone]').count(), 2,
       "both paste windows belong to the media column");
     assert.equal(await page.locator('[data-suite-basic-column="identity"] [data-suite-identity]').count(), 3,
       "the identity column owns product name, brand and volume");
     const referenceEmptyBox = await page.locator('[data-suite-image-zone="reference"]').boundingBox();
-    assert.ok(referenceEmptyBox.y >= productEmptyBox.y + productEmptyBox.height - 1,
-      "参考图必须排在产品图下方");
-    assert.ok(Math.abs(referenceEmptyBox.x - productEmptyBox.x) < 1, "两个图片窗口必须左对齐");
+    assert.ok(Math.abs(referenceEmptyBox.y - productEmptyBox.y) < 1,
+      "参考图必须和产品图处在同一行");
+    assert.ok(referenceEmptyBox.x > productEmptyBox.x, "参考图必须排在产品图右侧");
     const cardBox = await page.locator(".suite-studio-stage-card").boundingBox();
     assert.ok(cardBox.width >= 900, `宽屏下基础资料卡片必须用上横向空间, got ${cardBox.width}px`);
 
@@ -310,7 +332,9 @@ async function main() {
 
     await page.locator('[data-suite-identity="productName"]').fill("产品 A");
     await page.locator('[data-suite-identity="brand"]').fill("品牌 A");
-    assert.equal(await nextButton.isDisabled(), false, "产品图 + 产品身份 satisfies 基础资料");
+    assert.equal(await nextButton.isDisabled(), true, "产品图 + 产品身份 still needs a style brief");
+    await page.locator("[data-suite-brief]").fill("高级简洁的产品视觉，突出包装质感和材质细节。");
+    assert.equal(await nextButton.isDisabled(), false, "产品图 + 产品身份 + 风格简报 satisfies 基础资料");
 
     const thumbBox = await page.locator('[data-suite-image-thumb="product"]').first().boundingBox();
     assert.ok(thumbBox.width <= 72, `The 产品图 thumbnails must stay small, got ${thumbBox.width}px`);
@@ -321,29 +345,28 @@ async function main() {
     assert.equal(await page.locator('[data-suite-image-count="product"]').innerText(), "已添加 3 / 8 张");
 
     await nextButton.click();
-    assert.equal(await page.locator('[data-suite-step="2"]').getAttribute("aria-current"), "step");
-    assert.equal(await page.locator('[data-suite-step="1"] > span').evaluate((element) => getComputedStyle(element).backgroundColor), "rgba(0, 0, 0, 0)");
+    assert.equal(await page.locator("[data-suite-step]").count(), 0);
+    assert.equal(await page.locator("[data-suite-generate]").count(), 1);
 
     assert.equal(await backButton.isDisabled(), false, "Rollback must be available from the second step onward");
     await backButton.click();
-    assert.equal(await page.locator('[data-suite-step="1"]').getAttribute("aria-current"), "step",
-      "Clicking the rollback control must return the workflow to the previous step");
+    assert.equal(await page.locator("[data-suite-generate]").count(), 1,
+      "Clicking the rollback control must return to basic info with its generate action");
     assert.equal(await backButton.isDisabled(), true);
     assert.equal(await page.locator('[data-suite-image-thumb="product"]').count(), 3, "产品图 must survive a step rollback");
     assert.equal(await page.locator('[data-suite-image-thumb="reference"]').count(), 1, "参考图 must survive a step rollback");
     assert.equal(await page.locator('[data-suite-image-zone="product"]').evaluate((element) => element.classList.contains("is-focused")), false,
       "重新渲染后不应残留聚焦态");
     await page.getByRole("button", { name: /保存并进入下一步/ }).click();
-    assert.equal(await page.locator('[data-suite-step="2"]').getAttribute("aria-current"), "step");
+    assert.equal(await page.locator("[data-suite-generate]").count(), 1);
 
     await page.locator(".suite-studio-task-rail").hover();
     await page.getByRole("button", { name: "＋ 新建套图" }).click();
     await page.getByRole("button", { name: "选择多色号模式" }).click();
-    assert.equal(await page.locator("[data-suite-step]").count(), 4);
+    assert.equal(await page.locator("[data-suite-step]").count(), 0);
     await page.locator(".suite-studio-task-rail").hover();
     await page.locator("[data-suite-task]").nth(1).click();
-    assert.equal(await page.locator("[data-suite-step]").count(), 3);
-    assert.equal(await page.locator('[data-suite-step="2"]').getAttribute("aria-current"), "step");
+    assert.equal(await page.locator("[data-suite-step]").count(), 0);
 
     const integrationPage = await browser.newPage();
     const indexUrl = pathToFileURL(path.join(projectRoot, "index.html"));
@@ -365,24 +388,33 @@ async function main() {
     assert.equal(await integrationPage.locator('[data-suite-image-count="product"]').innerText(), "已添加 0 / 8 张");
     assert.equal(await integrationPage.locator('[data-suite-image-count="reference"]').innerText(), "已添加 0 / 4 张");
     assert.equal(await integrationPage.locator("[data-suite-prompt]").count(), 0);
+    assert.equal(await integrationPage.locator("[data-suite-brief]").count(), 1);
     assert.equal(await integrationPage.getByRole("button", { name: /保存并进入下一步/ }).isDisabled(), true);
 
-    // 真实 1440 视口下：卡片用满横向空间，产品身份与素材并排。
+    // 真实 1440 视口下：卡片用满横向空间，基础资料左栏与规划字段右栏并排。
     const wideCard = await integrationPage.locator(".suite-studio-stage-card").boundingBox();
     assert.ok(wideCard.width >= 900, `基础资料卡片必须用上横向空间, got ${wideCard.width}px`);
+    const basicLayout = await integrationPage.locator("[data-suite-basic-layout]").boundingBox();
+    assert.ok(basicLayout.width >= wideCard.width * 0.9,
+      `基础资料左右两栏必须用上卡片横向空间, got ${basicLayout.width}px of ${wideCard.width}px`);
     const columns = await integrationPage.evaluate(() => {
       const rect = (selector) => document.querySelector(selector).getBoundingClientRect();
       const media = rect('[data-suite-image-zone="product"]');
       const reference = rect('[data-suite-image-zone="reference"]');
       const identity = rect('[data-suite-basic-column="identity"]');
+      const planning = rect('[data-suite-basic-planning-fields]');
       return {
         mediaRight: media.right, mediaTop: media.top, mediaBottom: media.bottom,
-        referenceTop: reference.top, referenceBottom: reference.bottom,
-        identityLeft: identity.left, identityTop: identity.top, identityRight: identity.right
+        referenceTop: reference.top, referenceBottom: reference.bottom, referenceRight: reference.right,
+        identityLeft: identity.left, identityTop: identity.top, identityBottom: identity.bottom, identityRight: identity.right,
+        planningLeft: planning.left, planningTop: planning.top, planningRight: planning.right
       };
     });
-    assert.ok(columns.identityRight <= columns.mediaRight, "产品身份与素材都在基础资料卡片内");
-    assert.ok(columns.referenceTop >= columns.mediaBottom - 1, "参考图必须排在产品图下方");
+    assert.ok(columns.planningLeft > columns.identityRight,
+      "基础资料的卖点与禁止字段必须位于产品信息右侧");
+    assert.ok(columns.identityTop < columns.mediaTop, "产品身份行必须位于素材行上方");
+    assert.ok(columns.identityRight <= columns.referenceRight + 1, "基础资料字段必须停留在左侧布局内");
+    assert.ok(Math.abs(columns.referenceTop - columns.mediaTop) < 1, "参考图必须与产品图处在同一行");
 
     // `body[data-view="suiteStudio"] { overflow: hidden }` needs a bounded height chain, otherwise
     // the module grows the page past the viewport and the wheel ends up with nothing to scroll.

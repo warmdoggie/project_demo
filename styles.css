@@ -7753,10 +7753,28 @@ body[data-view="suiteStudio"] .main {
   margin-left: 68px !important;
   padding-left: 24px !important;
   border: 0 !important;
-  border-radius: 0 !important;
-  background: transparent !important;
-  box-shadow: none !important;
+  border-radius: 22px !important;
+  background: rgba(248, 250, 255, .72) !important;
+  box-shadow: 0 0 0 1px rgba(187, 198, 221, .72), 0 22px 70px rgba(55, 70, 105, .12) !important;
+  position: relative;
   transition: margin-left .22s var(--ease);
+}
+
+body[data-view="suiteStudio"] .main::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  border-radius: inherit;
+  background: rgba(248, 250, 255, .22);
+  backdrop-filter: blur(18px) saturate(1.15);
+  -webkit-backdrop-filter: blur(18px) saturate(1.15);
+  pointer-events: none;
+}
+
+body[data-view="suiteStudio"] .main > * {
+  position: relative;
+  z-index: 1;
 }
 
 body[data-view="suiteStudio"] .suite-studio-view.active {
@@ -7812,10 +7830,12 @@ body[data-view="suiteStudio"] .suite-studio-task-rail:is(:hover, :focus-within) 
 body[data-view="suiteStudio"] .suite-studio-main {
   min-height: calc(100vh - 36px);
   margin: 18px 18px 18px 0;
-  border: 1px solid rgba(255, 255, 255, .76);
-  border-radius: 26px;
-  box-shadow: 0 24px 70px rgba(48, 65, 93, .1), inset 0 1px rgba(255, 255, 255, .72);
-  padding-top: 54px;
+  border: 0;
+  outline: none;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+  padding: 30px 32px 80px;
 }
 
 @media (max-width: 900px) {
@@ -8000,12 +8020,20 @@ body[data-view="suiteStudio"] .topbar {
 }
 
 .suite-studio-task-rail header {
-  display: grid;
-  gap: 4px;
-  padding: 0 8px 8px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 4px 4px 14px;
+  border-bottom: 1px solid rgba(130, 145, 174, .2);
 }
 
-.suite-studio-task-rail header > span,
+.suite-studio-task-rail header > span {
+  display: grid;
+  gap: 4px;
+}
+
+.suite-studio-task-rail header > span > small,
 .suite-studio-kicker,
 .suite-studio-stage-card > span {
   color: #8a97aa;
@@ -8016,70 +8044,74 @@ body[data-view="suiteStudio"] .topbar {
 
 .suite-studio-task-rail header strong {
   color: #172033;
-  font-size: 21px;
+  font-size: 17px;
 }
 
 .suite-studio-task-rail header small {
   color: #8a94a6;
-  font-size: 11px;
-  line-height: 1.5;
+  font-size: 10px;
+  line-height: 1.2;
 }
 
 .suite-studio-new-task {
-  min-height: 42px;
-  border: 1px dashed rgba(80, 104, 150, .28);
-  border-radius: 12px;
-  color: #53617a;
-  background: rgba(255, 255, 255, .48);
-  font-weight: 700;
+  height: 36px;
+  min-height: 36px;
+  padding: 0 10px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  color: var(--text);
+  background: var(--surface-soft);
+  font-size: 12px;
+  font-weight: 500;
+  text-align: left;
   cursor: pointer;
+}
+
+.suite-studio-task-toggle {
+  min-height: 36px;
+  padding: 0 10px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  color: var(--text);
+  background: var(--surface-soft);
+  font-size: 12px;
+  font-weight: 400;
+  text-align: left;
+  cursor: pointer;
+}
+
+.suite-studio-task-toggle:hover {
+  border-color: rgba(82, 110, 200, .4);
+  color: #33499c;
+  background: rgba(255, 255, 255, .78);
 }
 
 .suite-studio-task-list {
   display: grid;
   gap: 8px;
+  min-height: 0;
+  flex: 1 1 auto;
+  align-content: start;
+  grid-auto-rows: max-content;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  scrollbar-color: rgba(115, 132, 167, .48) transparent;
 }
 
-.suite-studio-task {
-  display: grid;
-  grid-template-columns: 6px minmax(0, 1fr);
-  gap: 10px;
-  align-items: center;
-  width: 100%;
-  padding: 13px 12px;
-  border: 1px solid transparent;
-  border-radius: 13px;
-  color: #657087;
-  text-align: left;
+.suite-studio-task-list::-webkit-scrollbar {
+  width: 7px;
+}
+
+.suite-studio-task-list::-webkit-scrollbar-track {
   background: transparent;
-  cursor: pointer;
 }
 
-.suite-studio-task > i {
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
-  background: #b6bfce;
-}
-
-.suite-studio-task > span {
-  display: grid;
-  gap: 3px;
-}
-
-.suite-studio-task strong { color: inherit; font-size: 13px; }
-.suite-studio-task small { color: #98a1b1; font-size: 10px; }
-
-.suite-studio-task.is-active {
-  color: #304b9c;
-  border-color: rgba(88, 116, 199, .18);
-  background: rgba(255, 255, 255, .7);
-  box-shadow: 0 8px 22px rgba(72, 91, 129, .08);
-}
-
-.suite-studio-task.is-active > i {
-  background: #607bd3;
-  box-shadow: 0 0 0 4px rgba(96, 123, 211, .12);
+.suite-studio-task-list::-webkit-scrollbar-thumb {
+  border: 2px solid transparent;
+  border-radius: 999px;
+  background: rgba(115, 132, 167, .48);
+  background-clip: padding-box;
 }
 
 .suite-studio-main {
@@ -8252,7 +8284,7 @@ body[data-view="suiteStudio"] .topbar {
 
 .suite-studio-workflow {
   align-self: start;
-  width: min(1120px, 100%);
+  width: min(1660px, 100%);
 }
 
 .suite-studio-mode-lock {
@@ -8260,7 +8292,7 @@ body[data-view="suiteStudio"] .topbar {
   justify-content: center;
   gap: 10px;
   align-items: center;
-  margin-bottom: 24px;
+  margin-bottom: 16px;
   color: #7d889a;
   font-size: 11px;
 }
@@ -8275,59 +8307,8 @@ body[data-view="suiteStudio"] .topbar {
 
 .suite-studio-mode-lock b::before { content: "◆"; margin-right: 6px; color: #8e9bb0; font-size: 8px; }
 
-.suite-studio-stepper {
-  display: flex;
-  justify-content: center;
-  width: min(720px, 100%);
-  margin: 0 auto 42px;
-}
-
-.suite-studio-step {
-  position: relative;
-  display: grid;
-  justify-items: center;
-  gap: 9px;
-  flex: 1;
-  color: #a0a9b7;
-}
-
-.suite-studio-step:not(:last-child)::after {
-  content: "";
-  position: absolute;
-  top: 15px;
-  left: calc(50% + 22px);
-  width: calc(100% - 44px);
-  height: 1px;
-  background: #d7dce5;
-}
-
-.suite-studio-step > span {
-  z-index: 1;
-  display: grid;
-  place-items: center;
-  width: 31px;
-  height: 31px;
-  border: 1px solid #c8d0dc;
-  border-radius: 50%;
-  background: transparent;
-  font-size: 11px;
-  font-weight: 800;
-}
-
-.suite-studio-step small { font-size: 11px; font-weight: 700; }
-
-.suite-studio-step.is-current { color: #334eaa; }
-.suite-studio-step.is-current > span {
-  color: white;
-  border-color: #526ec8;
-  background: #526ec8;
-  box-shadow: 0 0 0 6px rgba(82, 110, 200, .12);
-}
-
-.suite-studio-step.is-complete > span { color: #6079ca; border-color: #aebde9; background: transparent; }
-
 .suite-studio-stage-card {
-  width: min(690px, 100%);
+  width: min(1660px, 100%);
   margin: 0 auto;
   padding: 36px;
   border: 1px solid rgba(148, 163, 184, .17);
@@ -8366,7 +8347,10 @@ body[data-view="suiteStudio"] .topbar {
 
 /* Step 01 · 基础资料：产品图 + 参考图两个粘贴窗口，加一个必填的补充提示词输入框。
    图片两栏靠左、提示词靠右，把宽屏上原本空着的横向空间用起来。 */
-.suite-studio-stage-card.is-basic-info { width: min(1120px, 100%); }
+.suite-studio-stage-card.is-basic-info {
+  width: min(1660px, 100%);
+  min-height: 680px;
+}
 
 .suite-studio-basic-grid {
   display: grid;
@@ -8374,6 +8358,47 @@ body[data-view="suiteStudio"] .topbar {
   gap: 28px;
   align-items: start;
   margin-top: 26px;
+}
+
+.suite-studio-stage-card.is-basic-info .suite-studio-basic-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 28px;
+  margin-top: 24px;
+  width: 100%;
+  max-width: none;
+}
+
+.suite-studio-basic-identity-row {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 18px;
+}
+
+.suite-studio-basic-media-row {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 22px;
+  margin-top: 20px;
+}
+
+.suite-studio-basic-identity-row > .suite-studio-field,
+.suite-studio-basic-media-row > .suite-studio-field {
+  margin-top: 0;
+}
+
+.suite-studio-stage-card.is-basic-info .suite-studio-basic-supplement {
+  margin-top: 20px;
+}
+
+.suite-studio-basic-supplement .suite-studio-prompt { min-height: 170px; }
+
+.suite-studio-basic-planning-fields {
+  margin-top: 0;
+}
+
+.suite-studio-basic-planning-fields > .suite-studio-field + .suite-studio-field {
+  margin-top: 20px;
 }
 
 .suite-studio-basic-column > .suite-studio-field:first-child { margin-top: 0; }
@@ -8673,17 +8698,18 @@ body[data-view="suiteStudio"] .topbar {
   .suite-studio-task-peek { display: none; }
   .suite-studio-task-rail header small { display: none; }
   .suite-studio-task-list { display: flex; overflow-x: auto; }
-  .suite-studio-task { min-width: 175px; }
   .suite-studio-main { padding: 42px 22px 96px; overflow: visible; }
   .suite-studio-mode-grid { grid-template-columns: 1fr; }
   .suite-studio-basic-grid { grid-template-columns: minmax(0, 1fr); gap: 0; }
+  .suite-studio-stage-card.is-basic-info .suite-studio-basic-grid { width: 100%; max-width: none; }
+  .suite-studio-basic-planning-fields { margin-top: 20px; }
+  .suite-studio-basic-identity-row,
+  .suite-studio-basic-media-row { grid-template-columns: minmax(0, 1fr); }
 }
 
 @media (max-width: 560px) {
   .suite-studio-shell { border-radius: 18px; }
   .suite-studio-mode-card, .suite-studio-stage-card { padding: 24px; }
-  .suite-studio-step small { font-size: 9px; }
-  .suite-studio-step:not(:last-child)::after { left: calc(50% + 18px); width: calc(100% - 36px); }
 }
 
 .reference-library-button {
@@ -12681,10 +12707,10 @@ body[data-view="singleConversation"] .main { height: calc(100vh - 36px); overflo
   grid-template-columns: minmax(0, 1fr);
   min-height: 0;
   overflow: hidden;
-  border: 1px solid rgba(187, 198, 221, .72);
-  border-radius: 22px;
-  background: rgba(248, 250, 255, .72);
-  box-shadow: 0 22px 70px rgba(55, 70, 105, .12);
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
 }
 .single-conversation-setup {
   padding: 22px;
@@ -12696,7 +12722,7 @@ body[data-view="singleConversation"] .main { height: calc(100vh - 36px); overflo
 .single-conversation-pinned header b { color: #6579bc; font: 700 11px/1 Consolas, monospace; letter-spacing: .13em; }
 .single-conversation-setup header h2 { margin: 7px 0 5px; font-size: 20px; }
 .single-conversation-setup header p { margin: 0 0 20px; color: var(--muted); font-size: 12px; line-height: 1.6; }
-.single-conversation-main { display: grid; grid-template-rows: minmax(0, 1fr) auto; min-width: 0; min-height: 0; background: rgba(255, 255, 255, .46); }
+.single-conversation-main { display: grid; grid-template-rows: minmax(0, 1fr) auto; min-width: 0; min-height: 0; background: transparent; }
 .single-conversation-pinned { padding: 17px 20px; border-bottom: 1px solid rgba(187, 198, 221, .62); }
 .single-conversation-pinned header { display: flex; align-items: center; justify-content: space-between; gap: 14px; margin-bottom: 12px; }
 .single-conversation-pinned header div { display: flex; align-items: baseline; gap: 10px; }
@@ -13405,11 +13431,9 @@ body[data-view="skuImage"] .context-task-sidebar [data-generation-task-group="sk
 }
 
 /* ----------------------------------------------------------------------------------------------
-   新套图生成 · 视觉策划 / 生成与交付（追加规则，不改动上面的既有样式）
-   视觉策划用和「基础资料」相同的两列语义：关键字段在左，附加信息在右。
------------------------------------------------------------------------------------------------ */
-.suite-studio-stage-card.is-planning,
-.suite-studio-stage-card.is-delivery { width: min(1120px, 100%); }
+   新套图生成 · 基础资料 / 生成与交付（追加规则，不改动上面的既有样式）
+------------------------------------------------------------------------------------------------ */
+.suite-studio-stage-card.is-delivery { width: min(1660px, 100%); }
 
 /* 风格简报是全流程最关键的一个字段，给它最大的书写面积。 */
 .suite-studio-brief { min-height: 300px; }
@@ -13479,29 +13503,6 @@ body[data-view="skuImage"] .context-task-sidebar [data-generation-task-group="sk
 
 .suite-studio-claim-add:hover { border-color: #7d92d6; color: #3d55ad; background: white; }
 
-.suite-studio-summary-list {
-  display: grid;
-  gap: 8px;
-  margin: 12px 0 0;
-  padding: 0;
-  list-style: none;
-}
-
-.suite-studio-summary-list li {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  padding: 10px 14px;
-  border: 1px solid rgba(148, 163, 184, .2);
-  border-radius: 11px;
-  color: #7b8698;
-  background: rgba(247, 249, 252, .8);
-  font-size: 12.5px;
-}
-
-.suite-studio-summary-list b { color: #33405a; font-size: 13px; font-variant-numeric: tabular-nums; }
-
 .suite-studio-placeholder.is-not-ready {
   border-style: dashed;
   border-color: #d9c6a3;
@@ -13560,6 +13561,7 @@ body[data-view="skuImage"] .context-task-sidebar [data-generation-task-group="sk
 
 .suite-studio-slot-list {
   display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 8px;
   margin: 0;
   padding: 0;
@@ -13568,9 +13570,9 @@ body[data-view="skuImage"] .context-task-sidebar [data-generation-task-group="sk
 
 .suite-studio-slot-row {
   display: grid;
-  grid-template-columns: minmax(96px, 1fr) minmax(0, 2fr) auto auto;
-  align-items: center;
-  gap: 10px;
+  grid-template-columns: minmax(0, 1fr);
+  align-items: stretch;
+  gap: 8px;
   padding: 10px 13px;
   border: 1px solid rgba(148, 163, 184, .2);
   border-radius: 12px;
@@ -13694,16 +13696,92 @@ body[data-view="skuImage"] .context-task-sidebar [data-generation-task-group="sk
 .suite-studio-slot-state.is-failed { color: #a63a32; background: rgba(252, 236, 234, .92); }
 .suite-studio-slot-row.is-failed { border-color: rgba(212, 87, 78, .35); background: rgba(253, 244, 243, .9); }
 
-.suite-studio-slot-progress { display: inline-flex; align-items: center; gap: 7px; }
+.suite-studio-slot-progress { display: flex; align-items: center; gap: 7px; width: 100%; }
 .suite-studio-slot-bar {
   display: inline-block;
-  width: 54px;
+  flex: 1;
+  width: auto;
   height: 6px;
   border-radius: 999px;
   background: rgba(148, 163, 184, .24);
   overflow: hidden;
 }
 .suite-studio-slot-bar > i { display: block; height: 100%; border-radius: 999px; background: #6d8bf0; transition: width .3s ease; }
+
+.suite-studio-result-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(280px, .9fr);
+  gap: 24px;
+}
+
+.suite-studio-result-left { min-width: 0; }
+
+.suite-studio-result-preview {
+  min-height: 430px;
+  border: 1px solid rgba(148, 163, 184, .18);
+  border-radius: 16px;
+  background: rgba(247, 249, 252, .46);
+}
+
+.suite-studio-revision-panel {
+  display: grid;
+  gap: 12px;
+}
+
+.suite-studio-revision-preview-frame {
+  display: grid;
+  place-items: center;
+  aspect-ratio: 1;
+  overflow: hidden;
+  border: 1px solid rgba(148, 163, 184, .24);
+  border-radius: 14px;
+  background: rgba(240, 243, 249, .82);
+}
+
+.suite-studio-revision-preview-frame img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.suite-studio-revision-preview-empty {
+  padding: 24px;
+  color: #98a1b1;
+  font-size: 12px;
+  line-height: 1.7;
+  text-align: center;
+}
+
+.suite-studio-revision-meta {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  color: #26314a;
+  font-size: 13px;
+}
+
+.suite-studio-revision-meta span { color: #98a1b1; font-size: 11px; }
+
+.suite-studio-revision-input { display: grid; gap: 7px; color: #55617a; font-size: 12px; font-weight: 700; }
+.suite-studio-revision-input textarea { min-height: 112px; resize: vertical; }
+
+.suite-studio-revision-submit {
+  min-height: 42px;
+  border: 0;
+  border-radius: 11px;
+  color: #fff;
+  background: linear-gradient(135deg, #6d8bf0, #526ec8);
+  box-shadow: 0 10px 20px rgba(82, 110, 200, .2);
+  font: inherit;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.suite-studio-revision-submit:disabled { cursor: not-allowed; opacity: .5; }
+.suite-studio-revision-status { min-height: 20px; margin: 0; color: #6f7c91; font-size: 12px; line-height: 1.6; }
+.suite-studio-revision-status.is-error { color: #a63a32; }
 .suite-studio-slot-progress > em {
   min-width: 30px;
   color: #7b8698;
@@ -13851,15 +13929,16 @@ body[data-view="skuImage"] .context-task-sidebar [data-generation-task-group="sk
    三种状态各有一格，永远不留空白；图加载不出来时加 is-broken，把占位文案露出来。
    只追加：下面这几条 grid-template-columns 覆盖了上面原来的 4 列布局，因为最前面多了一格图。 */
 .suite-studio-slot-row {
-  grid-template-columns: 76px minmax(96px, 1fr) minmax(0, 2fr) auto auto;
-  align-items: start;
+  grid-template-columns: minmax(0, 1fr);
+  align-items: stretch;
 }
 
 .suite-studio-slot-figure {
   position: relative;
   display: block;
-  width: 76px;
-  min-height: 56px;
+  width: 100%;
+  min-height: 0;
+  aspect-ratio: 4 / 3;
   margin: 0;
   overflow: hidden;
   border: 1px solid rgba(148, 163, 184, .28);
@@ -13870,8 +13949,7 @@ body[data-view="skuImage"] .context-task-sidebar [data-generation-task-group="sk
 .suite-studio-slot-figure img {
   display: block;
   width: 100%;
-  height: auto;
-  max-height: 96px;
+  height: 100%;
   object-fit: cover;
 }
 
@@ -13903,7 +13981,10 @@ body[data-view="skuImage"] .context-task-sidebar [data-generation-task-group="sk
 .suite-studio-slot-figure.is-pending .suite-studio-slot-placeholder { color: #98a1b1; }
 
 @media (max-width: 900px) {
-  .suite-studio-slot-row { grid-template-columns: 64px minmax(0, 1fr) auto auto; }
-  .suite-studio-slot-figure { width: 64px; }
-  .suite-studio-slot-headline, .suite-studio-slot-error { grid-column: 2 / -1; }
+  .suite-studio-result-layout { grid-template-columns: minmax(0, 1fr); }
+  .suite-studio-result-preview { min-height: 180px; }
+  .suite-studio-slot-list { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .suite-studio-slot-row { grid-template-columns: minmax(0, 1fr); }
+  .suite-studio-slot-figure { width: 100%; }
+  .suite-studio-slot-headline, .suite-studio-slot-error { grid-column: auto; }
 }

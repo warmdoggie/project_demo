@@ -6,11 +6,11 @@
   if (root) root.FrameSuiteStudio = api;
 }(typeof window !== "undefined" ? window : globalThis, (uploadFiles) => {
   const MODE_STEPS = Object.freeze({
-    single: ["基础资料", "视觉策划", "生成与交付"],
-    multi: ["基础资料", "色号编排", "视觉策划", "生成与交付"]
+    single: ["基础资料", "生成与交付"],
+    multi: ["基础资料", "色号编排", "生成与交付"]
   });
 
-  // 旧草稿可能仍带有 prompt 字段，因此暂时保留它的状态兼容接口；新界面不再展示或提交该字段。
+  // 旧草稿可能仍带有 prompt 字段，因此保留状态兼容接口；基础资料页将它作为补充要求提交。
   const PROMPT_LIMIT = 1000;
 
   // Step · 视觉策划 is the highest-leverage step: the thickness of the style brief decides
@@ -274,6 +274,7 @@
     const brand = String(input.brand ?? "").trim();
     const volume = String(input.volume ?? "").trim();
     const brief = String(input.brief ?? "").trim();
+    const supplement = String(input.supplement ?? "").trim();
     const claims = parseLineList(input.claims);
     const forbid = parseLineList(input.forbid);
     const productAssetIds = parseLineList(input.productAssetIds);
@@ -293,6 +294,7 @@
       productName,
       brand,
       brief,
+      ...(supplement ? { supplement } : {}),
       claims,
       forbid,
       productAssetIds,
@@ -302,6 +304,30 @@
     if (slotIds.length) payload.slotIds = slotIds;
     if (modelProvider && model) payload.modelConfig = { provider: modelProvider, model };
     return payload;
+  }
+
+  function buildSuiteRevisionInstruction(input = {}) {
+    const userPrompt = String(input.userPrompt ?? "").trim();
+    if (!userPrompt) throw new Error("请输入具体的二次修改要求。");
+    const productName = String(input.productName ?? "").trim();
+    const brand = String(input.brand ?? "").trim();
+    const volume = String(input.volume ?? "").trim();
+    const brief = String(input.brief ?? "").trim();
+    const claims = parseLineList(input.claims);
+    const forbid = parseLineList(input.forbid);
+    const context = [
+      productName ? `产品名称：${productName}` : "",
+      brand ? `品牌：${brand}` : "",
+      volume ? `规格 / 容量：${volume}` : "",
+      brief ? `原始风格简报：${brief}` : "",
+      claims.length ? `原始卖点：${claims.join("；")}` : "",
+      forbid.length ? `原始禁止项：${forbid.join("；")}` : ""
+    ].filter(Boolean);
+    return [
+      `本次二次修改要求：${userPrompt}`,
+      context.length ? `请继续遵守以下基础资料：\n${context.join("\n")}` : "",
+      "以当前选中的第一次生成图为唯一修改基准；未明确要求修改的产品、构图、文字、光影和画面细节保持不变。"
+    ].filter(Boolean).join("\n\n");
   }
 
   function createSuiteStudioPersistence({ indexedDB, databaseName = "frame-suite-studio" } = {}) {
@@ -537,7 +563,7 @@
       if (!task?.mode) return "请先选择套图模式";
       if (!tasks.has(task.id)) return null;
       if (planRecord(task.id).brief.trim().length < BRIEF_MIN_CHARS) {
-        return `请先在“视觉策划”里填写风格简报（至少 ${BRIEF_MIN_CHARS} 字）`;
+        return `请先在“基础资料”里填写风格简报（至少 ${BRIEF_MIN_CHARS} 字）`;
       }
       return null;
     }
@@ -632,7 +658,7 @@
   }
 
   function planningStepIndex(task) {
-    return task?.mode === "multi" ? 3 : 2;
+    return -1;
   }
 
   function isColorStep(task) {
@@ -640,7 +666,7 @@
   }
 
   function isPlanningStep(task) {
-    return Boolean(task?.mode) && task.currentStep === planningStepIndex(task);
+    return false;
   }
 
   function isDeliveryStep(task) {
@@ -649,10 +675,9 @@
 
   function stageIntroCopy(task) {
     if (task.currentStep === 1) {
-      return "先把产品图放进来（图片不需要分类），有参考图也可以一起放；再在右边写上补充提示词——你写的原话会一起交给模型。";
+      return "先把产品信息、图片和需求一次填写完整；卖点、禁止项与风格简报会一起交给模型。";
     }
     if (isColorStep(task)) return "这一步只属于多色号流程，当前版本还没有接入编排能力。";
-    if (isPlanningStep(task)) return "这一步决定成片质量。把风格方向、强度、场景与道具要求写清楚，再补上卖点和取舍。";
     if (isDeliveryStep(task)) return "确认产品信息后点「生成套图」，六个图位会一起排队生成。";
     return `正在推进“${MODE_STEPS[task.mode][task.currentStep - 1]}”，当前任务状态不会影响其他套图。`;
   }
@@ -684,12 +709,35 @@
     const pollRuns = new Map();
     const compileClocks = new Map();
     const generationControllers = new Map();
+    const suiteRevisionStates = new Map();
+    const suiteRevisionControllers = new Map();
     let activeTaskId = taskId;
     let activeImageField = IMAGE_FIELD_KEYS[0];
+    let taskRailCollapsed = false;
     // The paste window behaves like an input: clicking inside focuses it, and Ctrl+V lands there.
     let focusedImageField = null;
     let taskSequence = 0;
     let dragDepth = 0;
+
+    function readSuiteRevisionState(taskIdToRead = activeTaskId) {
+      if (!suiteRevisionStates.has(taskIdToRead)) {
+        suiteRevisionStates.set(taskIdToRead, {
+          selectedSlotId: "",
+          prompt: "",
+          status: "idle",
+          message: "",
+          result: null,
+          runId: ""
+        });
+      }
+      return suiteRevisionStates.get(taskIdToRead);
+    }
+
+    function setSuiteRevisionState(taskIdToWrite, patch) {
+      const next = { ...readSuiteRevisionState(taskIdToWrite), ...patch };
+      suiteRevisionStates.set(taskIdToWrite, next);
+      return next;
+    }
 
     function workspaceSnapshot() {
       return {
@@ -774,6 +822,7 @@
     function addTask(id = `suite-${Date.now()}-${++taskSequence}`) {
       // Switching away from a task stops its polling; it resumes only if the user comes back.
       pauseSuitePoll(activeTaskId);
+      suiteRevisionControllers.get(activeTaskId)?.abort();
       state.createTask(id);
       taskIds.unshift(id);
       activeTaskId = id;
@@ -842,6 +891,7 @@
         slotId,
         label: slotLabel(slotId),
         jobId: String(job?.jobId || "").trim(),
+        versionId: String(job?.versionId || "").trim(),
         submitted,
         status,
         slotStatus: status,
@@ -881,13 +931,25 @@
       return assets.length === 1 ? assets[0] : null;
     }
 
-    function mergeJobDetail(entry, job, assets) {
+    function versionForSlot(slot, versions) {
+      if (!Array.isArray(versions)) return null;
+      const slotId = String(slot?.id || "").trim();
+      const assetId = String(slot?.assetId || "").trim();
+      return versions.find((version) => (
+        (slotId && String(version?.slotId || "").trim() === slotId)
+        || (assetId && String(version?.assetId || "").trim() === assetId)
+      )) || null;
+    }
+
+    function mergeJobDetail(entry, job, assets, versions) {
       const slot = Array.isArray(job?.slots) ? job.slots[0] : null;
       const status = String(job?.status || "").trim() || entry.status;
       const slotStatus = String(slot?.status || "").trim() || status;
       const asset = assetForSlot(slot, assets);
+      const version = versionForSlot(slot, versions);
       return {
         ...entry,
+        versionId: String(slot?.versionId || version?.id || entry.versionId || "").trim(),
         status,
         slotStatus,
         progress: Math.min(100, Math.max(0, Number(job?.progress) || 0)),
@@ -913,7 +975,7 @@
     // 重建就等于重新下载一次——图会闪，请求也会重复。所以先把渲染真正用到的东西压成一个签名，签名没变就不重画。
     function pollSignature(entries) {
       return JSON.stringify(entries.map((entry) => [
-        entry.slotId, entry.jobId, entry.status, entry.slotStatus,
+        entry.slotId, entry.jobId, entry.versionId, entry.status, entry.slotStatus,
         entry.progress, entry.finished, entry.failed, entry.stalled, entry.errorMessage, entry.imageUrl
       ]));
     }
@@ -954,7 +1016,9 @@
         return;
       }
       const entries = readPollEntries(taskIdToPoll) || [];
-      const pending = entries.filter((entry) => entry.submitted && !entry.done);
+      const pending = entries.filter((entry) => (
+        entry.submitted && (!entry.done || (entry.finished && !entry.versionId))
+      ));
       // 六个图位全部进入终态（或没有可查的任务）后必须停止，不再无限轮询。
       if (!pending.length) {
         clearSuitePollTimer(taskIdToPoll);
@@ -968,7 +1032,7 @@
       const next = (readPollEntries(taskIdToPoll) || []).map((entry) => {
         const found = byJobId.get(entry.jobId);
         if (!found) return entry;
-        if (found.detail) return refreshEntryDone(mergeJobDetail(entry, found.detail, found.assets));
+        if (found.detail) return refreshEntryDone(mergeJobDetail(entry, found.detail, found.assets, found.versions));
         const errorCount = entry.errorCount + 1;
         return refreshEntryDone({
           ...entry,
@@ -990,7 +1054,12 @@
     async function fetchSuiteJob(jobId) {
       try {
         const data = await request(`/api/generation-jobs/${encodeURIComponent(jobId)}`);
-        return { jobId, detail: data?.job || null, assets: Array.isArray(data?.assets) ? data.assets : [] };
+        return {
+          jobId,
+          detail: data?.job || null,
+          versions: Array.isArray(data?.versions) ? data.versions : [],
+          assets: Array.isArray(data?.assets) ? data.assets : []
+        };
       } catch {
         return { jobId, detail: null, assets: [] };
       }
@@ -1011,7 +1080,10 @@
     function resumeSuitePoll(taskIdToResume) {
       const entries = readPollEntries(taskIdToResume);
       if (!entries || pollRuns.has(taskIdToResume)) return;
-      if (entries.every((entry) => entry.done)) return;
+      const needsVersionHydration = entries.some((entry) => (
+        entry.submitted && entry.done && entry.finished && !entry.versionId
+      ));
+      if (entries.every((entry) => entry.done) && !needsVersionHydration) return;
       pollRuns.set(taskIdToResume, { timer: null });
       void runSuitePoll(taskIdToResume);
     }
@@ -1034,18 +1106,23 @@
     }
 
     function renderTaskRail() {
+      const visibleTaskIds = taskRailCollapsed ? taskIds.slice(0, 1) : taskIds;
       return `<aside class="suite-studio-task-rail" aria-label="新套图任务">
         <button type="button" class="suite-studio-task-peek" aria-label="展开套图任务侧栏"><span>›</span></button>
-        <header><span>SUITE TASKS</span><strong>套图任务</strong><small>任务之间完全隔离，可并行推进</small></header>
-        <button type="button" class="suite-studio-new-task" data-suite-new-task>＋ 新建套图</button>
-        <div class="suite-studio-task-list">${taskIds.map((id) => {
+        <header class="context-task-heading">
+          <span><small>SUITE TASKS</small><strong>套图任务</strong></span>
+          <b class="generation-task-count">${taskIds.length}</b>
+        </header>
+        <button type="button" class="suite-studio-new-task generation-task-new" data-suite-new-task>＋ 新建套图</button>
+        <div id="suite-task-list" class="suite-studio-task-list generation-task-list" data-suite-task-list>${visibleTaskIds.map((id) => {
           const task = state.readTask(id);
           const active = id === activeTaskId;
           const status = task.mode
             ? `${task.mode === "single" ? "单色号" : "多色号"} · 第 ${task.currentStep}/${task.totalSteps} 步${task.currentStep === 1 && !state.isBasicInfoReady(task) ? " · 待补基础资料" : ""}`
             : "待选择模式";
-          return `<button type="button" class="suite-studio-task${active ? " is-active" : ""}" data-suite-task="${id}"${active ? ' aria-current="true"' : ""}><i></i><span><strong>${taskTitle(id)}</strong><small>${status}</small></span></button>`;
+          return `<article class="generation-task-entry${active ? " is-active" : ""}"><button type="button" class="generation-task-entry-copy" data-suite-task="${id}"${active ? ' aria-current="true"' : ""}><strong>${taskTitle(id)}</strong><small>${status}</small></button></article>`;
         }).join("")}</div>
+        <button type="button" class="suite-studio-task-toggle generation-task-all" data-suite-task-toggle aria-expanded="${String(!taskRailCollapsed)}" aria-controls="suite-task-list">${taskRailCollapsed ? `查看全部 ${taskIds.length} 个任务` : "收起，仅显示最近任务"}</button>
       </aside>`;
     }
 
@@ -1057,14 +1134,14 @@
         <div class="suite-studio-mode-grid">
           <article class="suite-studio-mode-card">
             <span class="suite-studio-mode-index">01</span><div class="suite-studio-mode-icon" aria-hidden="true">◉</div>
-            <h3>单色号模式</h3><p>围绕一个色号完成一整套视觉内容，共 3 个步骤。</p>
-            <ol><li>基础资料</li><li>视觉策划</li><li>生成与交付</li></ol>
+            <h3>单色号模式</h3><p>围绕一个色号完成一整套视觉内容，共 2 个步骤。</p>
+            <ol><li>基础资料</li><li>生成与交付</li></ol>
             <button type="button" data-suite-mode="single" aria-label="选择单色号模式">选择单色号模式 <span>→</span></button>
           </article>
           <article class="suite-studio-mode-card is-multi">
             <span class="suite-studio-mode-index">02</span><div class="suite-studio-mode-icon" aria-hidden="true"><i></i><i></i><i></i></div>
-            <h3>多色号模式</h3><p>先统一规划多个色号，再进入套图策划，共 4 个步骤。</p>
-            <ol><li>基础资料</li><li>色号编排</li><li>视觉策划</li><li>生成与交付</li></ol>
+            <h3>多色号模式</h3><p>先统一规划多个色号，再进入套图生成，共 3 个步骤。</p>
+            <ol><li>基础资料</li><li>色号编排</li><li>生成与交付</li></ol>
             <button type="button" data-suite-mode="multi" aria-label="选择多色号模式">选择多色号模式 <span>→</span></button>
           </article>
         </div>
@@ -1120,14 +1197,42 @@
         </div>`;
     }
 
+    function renderSupplementField(task) {
+      const storedPlan = state.readPlanning(activeTaskId);
+      const legacyPrompt = String(task?.prompt || "").trim();
+      const value = storedPlan.brief || legacyPrompt;
+      if (!storedPlan.brief && legacyPrompt) state.setBrief(activeTaskId, legacyPrompt);
+      const plan = { ...storedPlan, brief: value };
+      const ready = plan.brief.trim().length >= BRIEF_MIN_CHARS;
+      return `<div class="suite-studio-field suite-studio-basic-supplement" data-suite-basic-supplement>
+          <div class="suite-studio-field-head">
+            <h3>风格简报 <b class="suite-studio-badge is-required">必填</b></h3>
+            <span class="suite-studio-field-count" data-suite-brief-count>${value.length} / ${BRIEF_LIMIT}</span>
+          </div>
+          <textarea class="suite-studio-prompt suite-studio-brief" data-suite-brief aria-label="风格简报" rows="${BRIEF_ROWS}" maxlength="${BRIEF_LIMIT}" placeholder="填写风格方向，也可以补充模特、场景、构图、材质、色彩和其他需求。">${escapeHtml(value)}</textarea>
+          <div class="suite-studio-field-foot">
+            <p class="suite-studio-field-hint${ready ? " is-ready" : " is-warn"}" data-suite-brief-hint>${briefHintCopy(plan)}</p>
+          </div>
+        </div>`;
+    }
+
     function renderBasicInfo(task) {
       const delivery = state.readDelivery(activeTaskId);
-      return `<div class="suite-studio-basic-grid">
-          <div class="suite-studio-basic-column" data-suite-basic-column="identity">
-            ${DELIVERY_FIELDS.map((key) => renderIdentityField(delivery, key)).join("")}
+      const plan = state.readPlanning(activeTaskId);
+      return `<div class="suite-studio-basic-grid" data-suite-basic-layout>
+          <div class="suite-studio-basic-column suite-studio-basic-main-fields" data-suite-basic-column="main">
+            <div class="suite-studio-basic-identity-row" data-suite-basic-column="identity" data-suite-basic-identity-row>
+              ${DELIVERY_FIELDS.map((key) => renderIdentityField(delivery, key)).join("")}
+            </div>
+            <div class="suite-studio-basic-media-row" data-suite-basic-column="media" data-suite-basic-media-row>
+              ${IMAGE_FIELD_KEYS.map((field) => renderImageField(task, field)).join("")}
+            </div>
+            ${renderSupplementField(task)}
           </div>
-          <div class="suite-studio-basic-column" data-suite-basic-column="media">
-            ${IMAGE_FIELD_KEYS.map((field) => renderImageField(task, field)).join("")}
+          <div class="suite-studio-basic-planning-fields" data-suite-basic-planning-fields>
+            ${renderClaimsField(plan)}
+            ${renderLineField(plan, "forbid")}
+            ${renderGenerateBar(readGeneration())}
           </div>
         </div>`;
     }
@@ -1138,20 +1243,6 @@
       return plan.brief.trim().length >= BRIEF_MIN_CHARS
         ? "已填写，可以进入下一步。"
         : `必填。写清风格方向与强度（例如「要大胆、丰富，不要保守」），并点名具体元素：场景要不要真人、要不要道具。至少 ${BRIEF_MIN_CHARS} 字。`;
-    }
-
-    function renderBriefField(plan) {
-      const ready = plan.brief.trim().length >= BRIEF_MIN_CHARS;
-      return `<div class="suite-studio-field">
-          <div class="suite-studio-field-head">
-            <h3>风格简报 <b class="suite-studio-badge is-required">必填</b></h3>
-            <span class="suite-studio-field-count" data-suite-brief-count>${plan.brief.length} / ${BRIEF_LIMIT}</span>
-          </div>
-          <textarea class="suite-studio-prompt suite-studio-brief" data-suite-brief aria-label="风格简报" rows="${BRIEF_ROWS}" maxlength="${BRIEF_LIMIT}" placeholder="${escapeHtml(BRIEF_PLACEHOLDER)}">${escapeHtml(plan.brief)}</textarea>
-          <div class="suite-studio-field-foot">
-            <p class="suite-studio-field-hint${ready ? " is-ready" : " is-warn"}" data-suite-brief-hint>${briefHintCopy(plan)}</p>
-          </div>
-        </div>`;
     }
 
     function renderClaimRow(value, index) {
@@ -1206,9 +1297,6 @@
     function renderPlanning() {
       const plan = state.readPlanning(activeTaskId);
       return `<div class="suite-studio-basic-grid">
-          <div class="suite-studio-basic-column" data-suite-planning-column="brief">
-            ${renderBriefField(plan)}
-          </div>
           <div class="suite-studio-basic-column" data-suite-planning-column="notes">
             ${renderClaimsField(plan)}
             ${renderLineField(plan, "forbid")}
@@ -1242,31 +1330,6 @@
             <span class="suite-studio-field-count" data-suite-identity-count="${key}">${value.length} / ${IDENTITY_LIMIT}</span>
           </div>
           <input type="text" class="suite-studio-text-input" data-suite-identity="${key}" maxlength="${IDENTITY_LIMIT}" value="${escapeHtml(value)}" placeholder="${escapeHtml(meta.placeholder)}" aria-label="${meta.label}">
-        </div>`;
-    }
-
-    function renderDeliverySummary(task, delivery) {
-      const plan = state.readPlanning(activeTaskId);
-      const rows = [
-        ["品牌", delivery.brand || "未填写"],
-        ["规格 / 容量", delivery.volume || "未填写"],
-        ["产品图", `${task.productImages.length} 张`],
-        ["参考图", `${task.referenceImages.length} 张`],
-        ["风格简报", `${plan.brief.trim().length} 字`],
-        ["卖点", `${parseLineList(plan.claims).length} 条`],
-        ["禁止", `${parseLineList(plan.forbid).length} 条`]
-      ];
-      return `<div class="suite-studio-field">
-          <div class="suite-studio-field-head">
-            <h3>这次会用到什么</h3>
-            <span class="suite-studio-field-count">${escapeHtml(delivery.productName || "产品名称待填")}</span>
-          </div>
-          <ul class="suite-studio-summary-list">
-            ${rows.map(([label, value]) => `<li><span>${label}</span><b>${escapeHtml(value)}</b></li>`).join("")}
-          </ul>
-          <div class="suite-studio-field-foot">
-            <p class="suite-studio-field-hint">风格简报与卖点越具体，六个图位的差异越清楚。</p>
-          </div>
         </div>`;
     }
 
@@ -1327,15 +1390,61 @@
       const promptPanel = imagePrompt
         ? `<details class="suite-studio-slot-prompt"><summary>查看 Prompt</summary><textarea rows="8" readonly aria-label="${escapeHtml(entry.label)}实际执行 Prompt">${escapeHtml(imagePrompt)}</textarea></details>`
         : "";
-      return `<li class="suite-studio-slot-row${entry.failed ? " is-failed" : ""}" data-suite-result-slot="${escapeHtml(entry.slotId)}" data-suite-slot-job="${escapeHtml(entry.jobId)}" data-suite-slot-state="${escapeHtml(entry.status)}">
-            ${renderSlotImage(entry)}
+      return `<li class="suite-studio-slot-row${entry.failed ? " is-failed" : ""}" data-suite-result-slot="${escapeHtml(entry.slotId)}" data-suite-slot-job="${escapeHtml(entry.jobId)}" data-suite-slot-version="${escapeHtml(entry.versionId || "")}" data-suite-slot-state="${escapeHtml(entry.status)}">
             <span class="suite-studio-slot-name">${escapeHtml(entry.label)}</span>
-            <span class="suite-studio-slot-headline">${escapeHtml(headline)}</span>
+            ${renderSlotImage(entry)}
+            <span class="suite-studio-slot-progress" data-suite-slot-progress="${progress}" aria-label="${escapeHtml(entry.label)}进度 ${progress}%"><span class="suite-studio-slot-bar"><i style="width:${progress}%"></i></span><em>${progress}%</em></span>
             <span class="suite-studio-slot-state${stateClass}">${stateLabel}</span>
-            <span class="suite-studio-slot-progress" data-suite-slot-progress="${progress}"><span class="suite-studio-slot-bar"><i style="width:${progress}%"></i></span><em>${progress}%</em></span>
+            <span class="suite-studio-slot-headline">${escapeHtml(headline)}</span>
             ${promptPanel}
             ${errorLine}
           </li>`;
+    }
+
+    function suiteRevisionEntries(gen) {
+      return gen.poll?.entries?.length ? gen.poll.entries : initialPollEntries(gen.result || {});
+    }
+
+    function suiteRevisionDisplayEntry(entry, revision) {
+      if (!entry || revision.selectedSlotId !== entry.slotId || !revision.result) return entry;
+      return {
+        ...entry,
+        ...revision.result,
+        slotId: entry.slotId,
+        label: entry.label
+      };
+    }
+
+    function renderSuiteRevisionPanel(gen) {
+      const revision = readSuiteRevisionState();
+      const selected = suiteRevisionEntries(gen).find((entry) => entry.slotId === revision.selectedSlotId);
+      const entry = suiteRevisionDisplayEntry(selected, revision);
+      const imageUrl = resolveAssetUrl(entry?.imageUrl);
+      const canEdit = Boolean(entry?.finished && imageUrl);
+      const submitting = revision.status === "running";
+      const promptDisabled = !canEdit || submitting;
+      const submitDisabled = promptDisabled || !entry?.versionId || !revision.prompt.trim();
+      const preview = imageUrl
+        ? `<img data-suite-revision-image src="${escapeHtml(imageUrl)}" alt="${escapeHtml(`${entry.label}预览图`)}">`
+        : `<span class="suite-studio-revision-preview-empty">${selected ? "这张图还没有生成完成" : "点击左侧缩略图查看 1:1 预览"}</span>`;
+      return `<div class="suite-studio-revision-panel" data-suite-revision-preview>
+          <div class="suite-studio-revision-preview-frame">${preview}</div>
+          <div class="suite-studio-revision-meta">
+            <strong>${escapeHtml(entry?.label || "未选择图位")}</strong>
+            <span>${canEdit ? "可进行二次修改" : "生成完成后可进行二次修改"}</span>
+          </div>
+          <label class="suite-studio-revision-input">
+            <span>提示词</span>
+            <textarea data-suite-revision-prompt rows="5" maxlength="1000"${promptDisabled ? " disabled" : ""} placeholder="描述你想修改的内容，例如：背景更浅，产品放大 10%。">${escapeHtml(revision.prompt)}</textarea>
+          </label>
+          <button type="button" class="suite-studio-revision-submit" data-suite-revision-submit${submitDisabled ? " disabled" : ""}>${submitting ? "正在生成新版本…" : "二次修改"}</button>
+          <p class="suite-studio-revision-status${revision.status === "error" ? " is-error" : ""}" data-suite-revision-status role="status" aria-live="polite">${escapeHtml(revision.message)}</p>
+        </div>`;
+    }
+
+    function syncSuiteRevisionPanel() {
+      const preview = root.querySelector("[data-suite-result-preview]");
+      if (preview) preview.innerHTML = renderSuiteRevisionPanel(readGeneration());
     }
 
     function renderProgressPanel(gen) {
@@ -1348,26 +1457,36 @@
       const finished = suiteFinishedCount(entries);
       const failed = suiteFailedCount(entries);
       const progress = suiteOverallProgress(entries);
+      const revision = readSuiteRevisionState();
       const rows = entries.length
         ? entries.map((entry) => {
           const prompt = promptBySlot.get(entry.slotId) || {};
-          return renderSlotRow(entry, String(prompt.headline || "").trim(), String(prompt.imagePrompt || "").trim());
+          return renderSlotRow(
+            suiteRevisionDisplayEntry(entry, revision),
+            String(prompt.headline || "").trim(),
+            String(prompt.imagePrompt || "").trim()
+          );
         }).join("")
         : `<li class="suite-studio-slot-row"><span class="suite-studio-slot-name">服务端没有返回任何图位，请稍后重试。</span></li>`;
       return `<div class="suite-studio-result-body" data-suite-result-body>
-          <h3 class="suite-studio-result-title">生成进度</h3>
-          <div class="suite-studio-overall" data-suite-overall>
-            <div class="suite-studio-overall-head">
-              <span>已完成 ${finished}/${entries.length}</span>
-              <b data-suite-overall-percent>${progress}%</b>
-            </div>
-            <div class="suite-studio-overall-bar" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${progress}"><i style="width:${progress}%"></i></div>
-            ${failed ? `<p class="suite-studio-overall-failed" data-suite-poll-failed>有 ${failed} 张图生成失败，可稍后重试这些图位。</p>` : ""}
+          <div class="suite-studio-result-layout">
+            <section class="suite-studio-result-left" data-suite-result-left>
+              <h3 class="suite-studio-result-title">生成进度</h3>
+              <div class="suite-studio-overall" data-suite-overall>
+                <div class="suite-studio-overall-head">
+                  <span>已完成 ${finished}/${entries.length}</span>
+                  <b data-suite-overall-percent>${progress}%</b>
+                </div>
+                <div class="suite-studio-overall-bar" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${progress}"><i style="width:${progress}%"></i></div>
+                ${failed ? `<p class="suite-studio-overall-failed" data-suite-poll-failed>有 ${failed} 张图生成失败，可稍后重试这些图位。</p>` : ""}
+              </div>
+              <ul class="suite-studio-slot-list" data-suite-result-jobs>${rows}</ul>
+              ${renderGate(data.gate)}
+              ${styleSummary ? `<p class="suite-studio-style-summary" data-suite-style-summary>风格摘要：${escapeHtml(styleSummary)}</p>` : ""}
+              ${warnings.length ? `<ul class="suite-studio-warnings" data-suite-warnings>${warnings.map((message) => `<li>${escapeHtml(message)}</li>`).join("")}</ul>` : ""}
+            </section>
+            <aside class="suite-studio-result-preview" data-suite-result-preview aria-label="大图预览和二次修改">${renderSuiteRevisionPanel(gen)}</aside>
           </div>
-          <ul class="suite-studio-slot-list" data-suite-result-jobs>${rows}</ul>
-          ${renderGate(data.gate)}
-          ${styleSummary ? `<p class="suite-studio-style-summary" data-suite-style-summary>风格摘要：${escapeHtml(styleSummary)}</p>` : ""}
-          ${warnings.length ? `<ul class="suite-studio-warnings" data-suite-warnings>${warnings.map((message) => `<li>${escapeHtml(message)}</li>`).join("")}</ul>` : ""}
         </div>`;
     }
 
@@ -1441,25 +1560,23 @@
       return "六个图位一次性排队生成，生成期间请保持页面打开。";
     }
 
-    function renderDelivery(task) {
-      const delivery = state.readDelivery(activeTaskId);
-      const gen = readGeneration();
+    function renderGenerateBar(gen) {
       const running = ["running", "cancelling", "interrupted"].includes(gen.status);
+      return `<div class="suite-studio-generate-bar">
+          <label class="image-model-control suite-studio-image-model-control">
+            <span>本次生图模型</span>
+            <select data-suite-image-model aria-label="本次套图生图模型"></select>
+          </label>
+          <button type="button" class="suite-studio-next suite-studio-generate" data-suite-generate${running ? " disabled" : ""}>${running ? "生成中…" : "生成套图"}${running ? "" : " <span>→</span>"}</button>
+          <button type="button" class="suite-studio-cancel" data-suite-cancel${generationIsCancellable(gen) ? "" : " hidden"}${gen.status === "cancelling" ? " disabled" : ""}>${gen.status === "cancelling" ? "正在停止…" : "取消生成"}</button>
+          <p class="suite-studio-generate-status" data-suite-generate-status role="status" aria-live="polite">${escapeHtml(deliveryStatusCopy(gen))}</p>
+        </div>`;
+    }
+
+    function renderDelivery(task) {
+      const gen = readGeneration();
       return `<div class="suite-studio-delivery" data-suite-delivery>
-          <div class="suite-studio-basic-grid">
-            <div class="suite-studio-basic-column" data-suite-delivery-column="summary">
-              ${renderDeliverySummary(task, delivery)}
-            </div>
-          </div>
-          <div class="suite-studio-generate-bar">
-            <label class="image-model-control suite-studio-image-model-control">
-              <span>本次生图模型</span>
-              <select data-suite-image-model aria-label="本次套图生图模型"></select>
-            </label>
-            <button type="button" class="suite-studio-next suite-studio-generate" data-suite-generate${running ? " disabled" : ""}>${running ? "生成中…" : "生成套图"}${running ? "" : " <span>→</span>"}</button>
-            <button type="button" class="suite-studio-cancel" data-suite-cancel${generationIsCancellable(gen) ? "" : " hidden"}${gen.status === "cancelling" ? " disabled" : ""}>${gen.status === "cancelling" ? "正在停止…" : "取消生成"}</button>
-            <p class="suite-studio-generate-status" data-suite-generate-status role="status" aria-live="polite">${escapeHtml(deliveryStatusCopy(gen))}</p>
-          </div>
+          ${renderGenerateBar(gen)}
           <div class="suite-studio-result" data-suite-result>${renderResult(gen)}</div>
         </div>`;
     }
@@ -1475,7 +1592,11 @@
 
     function advanceBlockingReason(task) {
       if (!task?.mode) return "请先选择套图模式";
-      if (task.currentStep === 1) return state.isBasicInfoReady(task) ? null : "请先补全基础资料";
+      if (task.currentStep === 1) {
+        if (!state.isBasicInfoReady(task)) return "请先补全基础资料";
+        if (!state.isPlanningReady(task)) return "请先在基础资料里填写风格简报";
+        return null;
+      }
       if (isPlanningStep(task)) return state.planningBlockingReason(task);
       return null;
     }
@@ -1492,10 +1613,6 @@
       return `<section class="suite-studio-workflow">
         <button type="button" class="suite-studio-back" data-suite-back${firstStep ? " disabled" : ""} aria-label="返回上一步"><span aria-hidden="true">←</span>返回上一步</button>
         <div class="suite-studio-mode-lock" data-suite-mode-lock><span>${task.mode === "single" ? "单色号模式" : "多色号模式"}</span><b>模式已锁定</b></div>
-        <nav class="suite-studio-stepper" aria-label="套图制作进度">${labels.map((label, index) => {
-          const step = index + 1;
-          return `<div class="suite-studio-step${step === task.currentStep ? " is-current" : ""}${step < task.currentStep ? " is-complete" : ""}" data-suite-step="${step}"${step === task.currentStep ? ' aria-current="step"' : ""}><span>${step < task.currentStep ? "✓" : step}</span><small>${label}</small></div>`;
-        }).join("")}</nav>
         <div class="suite-studio-stage-card${stageClass}">
           <span>STEP ${String(task.currentStep).padStart(2, "0")}</span>
           <h2>${stepName}</h2>
@@ -1584,8 +1701,7 @@
       hint.classList.toggle("is-ready", Boolean(count));
     }
 
-    function syncPlanning() {
-      if (!isPlanningStage()) return;
+    function syncBrief() {
       const plan = state.readPlanning(activeTaskId);
       const count = root.querySelector("[data-suite-brief-count]");
       if (count) count.textContent = `${plan.brief.length} / ${BRIEF_LIMIT}`;
@@ -1595,11 +1711,22 @@
         hint.classList.toggle("is-ready", plan.brief.trim().length >= BRIEF_MIN_CHARS);
         hint.classList.toggle("is-warn", plan.brief.trim().length < BRIEF_MIN_CHARS);
       }
+    }
+
+    function syncBasicBrief() {
+      if (!isBasicInfoStage()) return;
+      syncBrief();
+      syncNextButton(state.readTask(activeTaskId));
+    }
+
+    function syncPlanning() {
+      if (!isPlanningStage()) return;
+      syncBrief();
       syncNextButton(state.readTask(activeTaskId));
     }
 
     function syncClaims(options = {}) {
-      if (!isPlanningStage()) return;
+      if (!isPlanningStage() && !isBasicInfoStage()) return;
       const plan = state.readPlanning(activeTaskId);
       const list = root.querySelector("[data-suite-claims]");
       if (list) list.innerHTML = renderClaimList(plan);
@@ -1612,7 +1739,7 @@
     }
 
     function syncPlanningLines(key) {
-      if (!isPlanningStage()) return;
+      if (!isPlanningStage() && !isBasicInfoStage()) return;
       const plan = state.readPlanning(activeTaskId);
       const count = root.querySelector(`[data-suite-line-count="${key}"]`);
       if (count) count.textContent = `${parseLineList(plan[key]).length} 条`;
@@ -1623,6 +1750,13 @@
       const delivery = state.readDelivery(activeTaskId);
       const count = root.querySelector(`[data-suite-identity-count="${key}"]`);
       if (count) count.textContent = `${delivery[key].length} / ${IDENTITY_LIMIT}`;
+    }
+
+    function syncPrompt() {
+      if (!isBasicInfoStage()) return;
+      const task = state.readTask(activeTaskId);
+      const count = root.querySelector("[data-suite-prompt-count]");
+      if (count) count.textContent = `${task.prompt.length} / ${PROMPT_LIMIT}`;
     }
 
     function syncDelivery() {
@@ -1688,7 +1822,7 @@
     function preflightError(task, delivery, plan) {
       if (!task?.mode) return "请先选择套图模式。";
       if (!task.productImages.length) return "请先回到「基础资料」添加至少 1 张产品图。";
-      if (plan.brief.trim().length < BRIEF_MIN_CHARS) return `请先回到「视觉策划」填写风格简报（至少 ${BRIEF_MIN_CHARS} 字）。`;
+      if (plan.brief.trim().length < BRIEF_MIN_CHARS) return `请先回到「基础资料」填写风格简报（至少 ${BRIEF_MIN_CHARS} 字）。`;
       if (!delivery.productName.trim()) return "请先填写产品名称。";
       if (!delivery.brand.trim()) return "请先填写品牌。";
       return null;
@@ -1713,7 +1847,13 @@
 
     async function runGeneration() {
       const genTaskId = activeTaskId;
-      if (!isDeliveryStep(state.readTask(genTaskId))) return;
+      const currentTask = state.readTask(genTaskId);
+      if (!isDeliveryStep(currentTask)) {
+        if (currentTask.currentStep !== 1 || advanceBlockingReason(currentTask)) return;
+        state.nextStep(genTaskId);
+        render();
+        scheduleWorkspaceSave();
+      }
       if (readGeneration(genTaskId).status === "running") return;
       const task = state.readTask(genTaskId);
       const plan = state.readPlanning(genTaskId);
@@ -1795,6 +1935,112 @@
       syncDelivery();
     }
 
+    async function pollSuiteRevisionJob(jobId, signal, onUpdate) {
+      for (let attempt = 0; attempt < 900; attempt += 1) {
+        const detail = await request(`/api/generation-jobs/${encodeURIComponent(jobId)}`, { signal });
+        onUpdate(detail);
+        if (isTerminalJob(detail?.job)) return detail;
+        await new Promise((resolve, reject) => {
+          const timer = setTimeout(resolve, 700);
+          signal?.addEventListener?.("abort", () => {
+            clearTimeout(timer);
+            reject(new DOMException("Aborted", "AbortError"));
+          }, { once: true });
+        });
+      }
+      throw new Error("二次修改等待超时，请稍后查看生成历史。");
+    }
+
+    function suiteRevisionAsset(detail) {
+      const slot = Array.isArray(detail?.job?.slots) ? detail.job.slots[0] : null;
+      const assetId = String(slot?.assetId || "").trim();
+      const asset = Array.isArray(detail?.assets)
+        ? detail.assets.find((candidate) => String(candidate?.id || "").trim() === assetId) || detail.assets[0]
+        : null;
+      return {
+        versionId: String(slot?.versionId || "").trim(),
+        imageUrl: String(asset?.thumbnailUrl || asset?.url || "").trim(),
+        status: String(detail?.job?.status || "").trim(),
+        slotStatus: String(slot?.status || detail?.job?.status || "").trim(),
+        progress: Math.min(100, Math.max(0, Number(detail?.job?.progress) || 0)),
+        finished: isTerminalJob(detail?.job),
+        failed: detail?.job?.status === "failed" || slot?.status === "failed",
+        errorMessage: String(slot?.errorMessage || slot?.lastErrorMessage || "").trim()
+      };
+    }
+
+    async function submitSuiteRevision() {
+      const taskIdToRevise = activeTaskId;
+      const revision = readSuiteRevisionState(taskIdToRevise);
+      const generation = readGeneration(taskIdToRevise);
+      const entry = suiteRevisionEntries(generation).find((candidate) => candidate.slotId === revision.selectedSlotId);
+      const displayEntry = suiteRevisionDisplayEntry(entry, revision);
+      const userPrompt = revision.prompt.trim();
+      if (!displayEntry?.versionId || !displayEntry.finished || !userPrompt) {
+        setSuiteRevisionState(taskIdToRevise, { status: "error", message: "请先选择已生成的图片，并填写具体修改要求。" });
+        syncSuiteRevisionPanel();
+        return;
+      }
+
+      const task = state.readTask(taskIdToRevise);
+      const delivery = state.readDelivery(taskIdToRevise);
+      const plan = state.readPlanning(taskIdToRevise);
+      const runId = `suite-revision-${Date.now()}`;
+      const controller = new AbortController();
+      suiteRevisionControllers.set(taskIdToRevise, controller);
+      setSuiteRevisionState(taskIdToRevise, { status: "running", message: "正在提交二次修改…", runId });
+      syncSuiteRevisionPanel();
+      try {
+        const instruction = buildSuiteRevisionInstruction({
+          userPrompt,
+          productName: delivery.productName,
+          brand: delivery.brand,
+          volume: delivery.volume,
+          brief: plan.brief,
+          claims: plan.claims,
+          forbid: plan.forbid
+        });
+        const batch = await request("/api/revision-batches", {
+          method: "POST",
+          body: {
+            versionIds: [displayEntry.versionId],
+            instruction,
+            targetScopes: ["local_effect"]
+          },
+          signal: controller.signal
+        });
+        const item = Array.isArray(batch?.items) ? batch.items[0] : null;
+        const jobId = String(item?.jobId || batch?.jobs?.[0]?.id || "").trim();
+        if (!jobId) throw new Error("服务端没有返回二次修改任务号，请稍后重试。");
+        setSuiteRevisionState(taskIdToRevise, { message: "正在生成修改后的图片…" });
+        const detail = await pollSuiteRevisionJob(jobId, controller.signal, (jobDetail) => {
+          if (readSuiteRevisionState(taskIdToRevise).runId !== runId) return;
+          setSuiteRevisionState(taskIdToRevise, { message: `正在生成修改后的图片… ${suiteRevisionAsset(jobDetail).progress}%` });
+          syncSuiteRevisionPanel();
+        });
+        if (readSuiteRevisionState(taskIdToRevise).runId !== runId) return;
+        const result = suiteRevisionAsset(detail);
+        if (result.failed) throw new Error(result.errorMessage || "二次修改生成失败，请稍后重试。");
+        if (!result.versionId || !result.imageUrl) throw new Error("二次修改完成，但没有返回可预览的图片。");
+        setSuiteRevisionState(taskIdToRevise, {
+          status: "success",
+          message: "新版本已生成，原始图片仍保留。",
+          result,
+          runId
+        });
+      } catch (error) {
+        if (error.name === "AbortError") return;
+        if (readSuiteRevisionState(taskIdToRevise).runId !== runId) return;
+        setSuiteRevisionState(taskIdToRevise, { status: "error", message: `二次修改失败：${readableGenerationError(error)}` });
+      } finally {
+        if (suiteRevisionControllers.get(taskIdToRevise) === controller) suiteRevisionControllers.delete(taskIdToRevise);
+        if (taskIdToRevise === activeTaskId) {
+          syncDelivery();
+          syncSuiteRevisionPanel();
+        }
+      }
+    }
+
     async function cancelGeneration(taskIdToCancel = activeTaskId) {
       const current = readGeneration(taskIdToCancel);
       if (!generationIsCancellable(current) || current.status === "cancelling") return;
@@ -1862,6 +2108,12 @@
     }
 
     root.addEventListener("click", (event) => {
+      const taskToggle = event.target.closest("[data-suite-task-toggle]");
+      if (taskToggle) {
+        taskRailCollapsed = !taskRailCollapsed;
+        render();
+        return;
+      }
       const newTask = event.target.closest("[data-suite-new-task]");
       if (newTask) return void addTask();
       const taskButton = event.target.closest("[data-suite-task]");
@@ -1869,6 +2121,7 @@
         const nextTaskId = taskButton.dataset.suiteTask;
         // 切换任务先停掉当前任务的轮询，回到该任务时再继续；快照一直按任务 id 保存。
         if (nextTaskId !== activeTaskId) pauseSuitePoll(activeTaskId);
+        if (nextTaskId !== activeTaskId) suiteRevisionControllers.get(activeTaskId)?.abort();
         activeTaskId = nextTaskId;
         activeImageField = IMAGE_FIELD_KEYS[0];
         render();
@@ -1914,6 +2167,25 @@
         state.removeClaim(activeTaskId, Number(claimRemove.dataset.suiteClaimRemove));
         syncClaims();
         scheduleWorkspaceSave();
+        return;
+      }
+      const resultSlot = event.target.closest("[data-suite-result-slot]");
+      if (resultSlot) {
+        const revision = readSuiteRevisionState(activeTaskId);
+        const selectedSlotId = resultSlot.dataset.suiteResultSlot || "";
+        setSuiteRevisionState(activeTaskId, {
+          selectedSlotId,
+          prompt: revision.selectedSlotId === selectedSlotId ? revision.prompt : "",
+          status: revision.selectedSlotId === selectedSlotId ? revision.status : "idle",
+          message: revision.selectedSlotId === selectedSlotId ? revision.message : "",
+          result: revision.selectedSlotId === selectedSlotId ? revision.result : null
+        });
+        syncSuiteRevisionPanel();
+        return;
+      }
+      const revisionSubmit = event.target.closest("[data-suite-revision-submit]");
+      if (revisionSubmit) {
+        void submitSuiteRevision();
         return;
       }
       const generate = event.target.closest("[data-suite-generate]");
@@ -1977,11 +2249,19 @@
     });
 
     root.addEventListener("input", (event) => {
+      const prompt = event.target.closest?.("[data-suite-prompt]");
+      if (prompt) {
+        const value = state.setPrompt(activeTaskId, prompt.value);
+        if (prompt.value !== value) prompt.value = value;
+        syncPrompt();
+        return;
+      }
       const brief = event.target.closest?.("[data-suite-brief]");
       if (brief) {
         const value = state.setBrief(activeTaskId, brief.value);
         if (brief.value !== value) brief.value = value;
-        syncPlanning();
+        if (isBasicInfoStage()) syncBasicBrief();
+        else syncPlanning();
         return;
       }
       const claim = event.target.closest?.("[data-suite-claim]");
@@ -1993,6 +2273,17 @@
       if (forbid) {
         state.setPlanningText(activeTaskId, "forbid", forbid.value);
         syncPlanningLines("forbid");
+        return;
+      }
+      const revisionPrompt = event.target.closest?.("[data-suite-revision-prompt]");
+      if (revisionPrompt) {
+        setSuiteRevisionState(activeTaskId, { prompt: revisionPrompt.value });
+        const revision = readSuiteRevisionState(activeTaskId);
+        const generation = readGeneration(activeTaskId);
+        const entry = suiteRevisionEntries(generation).find((candidate) => candidate.slotId === revision.selectedSlotId);
+        const displayEntry = suiteRevisionDisplayEntry(entry, revision);
+        const submit = root.querySelector("[data-suite-revision-submit]");
+        if (submit) submit.disabled = !displayEntry?.versionId || !displayEntry.finished || !displayEntry.imageUrl || !revisionPrompt.value.trim();
         return;
       }
       const identity = event.target.closest?.("[data-suite-identity]");
@@ -2088,6 +2379,8 @@
         compileClocks.clear();
         generationControllers.forEach((controller) => controller.abort());
         generationControllers.clear();
+        suiteRevisionControllers.forEach((controller) => controller.abort());
+        suiteRevisionControllers.clear();
         noteTimers.forEach((timer) => clearTimeout(timer));
         noteTimers.clear();
         previewUrls.forEach((url) => globalThis.URL?.revokeObjectURL?.(url));
@@ -2123,6 +2416,7 @@
     SUITE_POLL_INTERVAL_MS,
     TERMINAL_STATUSES,
     buildSuiteGeneratePayload,
+    buildSuiteRevisionInstruction,
     buildSuiteTaskPayload,
     createSuiteStudioPersistence,
     createSuiteStudioState,

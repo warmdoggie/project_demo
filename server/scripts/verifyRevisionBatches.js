@@ -34,6 +34,7 @@ async function main() {
   process.env.STORAGE_DIR = await fs.mkdtemp(path.join(os.tmpdir(), "frame-revision-batches-"));
   process.env.APIMART_EXACT_EDIT_ENABLED = "true";
   process.env.APIMART_IMAGE_MODEL = "wan2.7-image";
+  process.env.TOS_API_KEY = "test-tos-key";
   const uploadsDir = path.join(process.env.STORAGE_DIR, "uploads");
   await fs.mkdir(uploadsDir, { recursive: true });
   await Promise.all([
@@ -53,7 +54,7 @@ async function main() {
   const versionService = require("../services/versionService");
   const assetService = require("../services/assetService");
   const precisionWorkflowService = require("../services/precisionWorkflowService");
-  const { readDatabase } = require("../repositories/storageRepository");
+  const { readDatabase, updateDatabase } = require("../repositories/storageRepository");
   const actor = { id: "designer-1", role: "designer" };
 
   const workspaceSubmissionId = "6c1f96f8-7280-4fe1-9569-cafb25af7ac4";
@@ -76,6 +77,32 @@ async function main() {
   const [originalDetail] = await waitForJobs(generationService, [originalJob.job.id], actor);
   const originalIds = originalDetail.versions.map((version) => version.id);
   const originalAssetIds = originalDetail.versions.map((version) => version.assetId);
+
+  await updateDatabase((db) => ({
+    ...db,
+    generationJobs: db.generationJobs.map((job) => job.id === originalJob.job.id
+      ? { ...job, modelConfig: { provider: "tos", model: "tos:gpt-image-2" } }
+      : job)
+  }));
+  const providerInheritedBatch = await revisionBatchService.createRevisionBatch({
+    versionIds: [originalIds[0]],
+    instruction: "Keep the selected image composition"
+  }, actor);
+  expect(
+    providerInheritedBatch.jobs[0].modelConfig?.provider === "tos"
+      && providerInheritedBatch.jobs[0].modelConfig?.model === "tos:gpt-image-2",
+    "A suite revision must inherit the provider and model used by its original generation"
+  );
+  await updateDatabase((db) => ({
+    ...db,
+    generationJobs: db.generationJobs
+      .filter((job) => !providerInheritedBatch.jobs.some((created) => created.id === job.id))
+      .map((job) => job.id === originalJob.job.id
+        ? { ...job, modelConfig: { provider: "apimart", model: "gemini-3-pro-image-preview-official" } }
+        : job),
+    revisionRequests: db.revisionRequests.filter((request) => !providerInheritedBatch.items.some((item) => item.revisionId === request.id)),
+    revisionBatches: db.revisionBatches.filter((savedBatch) => savedBatch.id !== providerInheritedBatch.batch.id)
+  }));
 
   const batch = await revisionBatchService.createRevisionBatch({
     versionIds: originalIds,
