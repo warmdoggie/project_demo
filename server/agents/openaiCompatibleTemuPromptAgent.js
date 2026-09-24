@@ -2,7 +2,7 @@ const { buildFactRegistry } = require("../services/promptFactRegistry");
 const { getContextualSlotSkill, getSlotSkill } = require("../services/temuSlotSkills");
 const { CREATIVE_IR_ENUMS, normalizeCreativeIrFactReferences, validateCreativeIr } = require("./creativeIrValidator");
 const { ProxyAgent, fetch: undiciFetch } = require("undici");
-const { assertLocalProxyAvailable, classifyTransportError } = require("../providers/providerTransport");
+const { assertLocalProxyAvailable, classifyTransportError, withTransientRetry } = require("../providers/providerTransport");
 const { getPromptRoleConfig } = require("../config/promptModelRoles");
 const { buildAssetManifest } = require("../services/promptExecutionPackage");
 const { resolvePromptStrategy } = require("../services/promptStrategyRegistry");
@@ -62,21 +62,32 @@ async function requestStructuredChatCompletionWithConfig(messages, config = {}) 
   const fetchImpl = config.fetchImpl || selectPromptFetch(config);
   let response;
   try {
-    await (config.proxyPreflight || assertLocalProxyAvailable)(config.proxyUrl);
-    const dispatcher = getProxyDispatcher(config.proxyUrl, config.dispatcherFactory);
-    response = await fetchImpl(endpoint(config.baseUrl, config.path || "/chat/completions"), {
-      method: "POST",
-      headers: { Authorization: `Bearer ${config.apiKey}`, "Content-Type": "application/json" },
-      body: JSON.stringify({
-        model: config.model,
-        stream: false,
-        temperature: Number(config.temperature ?? process.env.PROMPT_AGENT_TEMPERATURE ?? 0.3),
-        max_tokens: Number(config.maxTokens ?? process.env.PROMPT_AGENT_MAX_TOKENS ?? 4000),
-        response_format: { type: "json_object" },
-        messages
-      }),
-      signal: AbortSignal.timeout(Number(config.timeoutMs || 120000)),
-      dispatcher
+    const configuredAttempts = Number(config.transientResponseAttempts ?? process.env.PROMPT_AGENT_TRANSIENT_RESPONSE_ATTEMPTS ?? 3);
+    const maxAttempts = Number.isInteger(configuredAttempts) ? Math.min(Math.max(configuredAttempts, 1), 3) : 3;
+    const delayMs = Number(config.retryDelayMs ?? process.env.PROMPT_AGENT_RETRY_DELAY_MS ?? 500);
+    response = await withTransientRetry(async () => {
+      await (config.proxyPreflight || assertLocalProxyAvailable)(config.proxyUrl);
+      const dispatcher = getProxyDispatcher(config.proxyUrl, config.dispatcherFactory);
+      return fetchImpl(endpoint(config.baseUrl, config.path || "/chat/completions"), {
+        method: "POST",
+        headers: { Authorization: `Bearer ${config.apiKey}`, "Content-Type": "application/json" },
+        body: JSON.stringify({
+          model: config.model,
+          stream: false,
+          temperature: Number(config.temperature ?? process.env.PROMPT_AGENT_TEMPERATURE ?? 0.3),
+          max_tokens: Number(config.maxTokens ?? process.env.PROMPT_AGENT_MAX_TOKENS ?? 4000),
+          response_format: { type: "json_object" },
+          messages
+        }),
+        signal: AbortSignal.timeout(Number(config.timeoutMs || 120000)),
+        dispatcher
+      });
+    }, {
+      maxAttempts,
+      delaysMs: [Number.isFinite(delayMs) ? Math.max(0, delayMs) : 500],
+      sleep: config.sleep,
+      proxyUrl: config.proxyUrl,
+      shouldRetry: (_error, diagnostic) => diagnostic.failureCategory === "pre_tls_network"
     });
   } catch (error) {
     const diagnostic = classifyTransportError(error, { proxyUrl: config.proxyUrl });
