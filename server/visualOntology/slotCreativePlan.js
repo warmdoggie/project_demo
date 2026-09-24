@@ -442,6 +442,31 @@ function safeProvenance(data, config) {
   };
 }
 
+function doubledTokenBudget(config = {}) {
+  const budget = Number(config.maxTokens);
+  return Number.isFinite(budget) && budget >= 1 ? budget * 2 : null;
+}
+
+async function requestCreativeCompletion(messages, request, config) {
+  try {
+    return await request(messages, config);
+  } catch (error) {
+    if (error?.code !== "INCOMPLETE_RESPONSE" || error?.finishReason !== "length") throw error;
+    const maxTokens = doubledTokenBudget(config);
+    if (!maxTokens) throw error;
+    return request(messages, { ...config, maxTokens });
+  }
+}
+
+function safeFailure(error) {
+  const finishReason = text(error?.finishReason);
+  return {
+    code: text(error?.code) || "SLOT_CREATIVE_REQUEST_FAILED",
+    message: String(error?.message || error).slice(0, 200),
+    ...(finishReason ? { finishReason } : {})
+  };
+}
+
 /**
  * Ask the model for six plans, then merge them with the cards.
  *
@@ -452,38 +477,38 @@ async function planSlotCreatives(input = {}, options = {}) {
   const briefs = buildSlotCreativeBriefs(input);
   const task = buildSlotCreativeTask(briefs, input.contract, input);
   const config = options.config || assertPromptRoleReady("layout_planner");
-  const request = options.requestCompletion || ((messages) => requestStructuredChatCompletionWithConfig(messages, config));
+  const request = options.requestCompletion || ((messages, requestConfig = config) => requestStructuredChatCompletionWithConfig(messages, requestConfig));
   let raw = null;
   let provenance = { provider: text(config?.provider), model: text(config?.model) };
   let repaired = false;
   let failure = null;
   try {
-    const first = await request([
+    const first = await requestCreativeCompletion([
       { role: "system", content: `${SLOT_CREATIVE_POLICY} ${contractInstruction("slot_creative_plans", SLOT_CREATIVE_PLANS_SCHEMA_EXAMPLE)}` },
       { role: "user", content: JSON.stringify(task) }
-    ]);
+    ], request, config);
     provenance = safeProvenance(first.data, config);
     const contracted = await runPromptContract({
       contractName: "slot_creative_plans",
       rawContent: first.rawContent,
       validate: validateRawSlotCreativePlans,
       repair: async ({ rawResponse, issues }) => {
-        const repairedCall = await request([
+        const repairedCall = await requestCreativeCompletion([
           { role: "system", content: `${SLOT_CREATIVE_POLICY} ${REPAIR_INSTRUCTION} ${contractInstruction("slot_creative_plans", SLOT_CREATIVE_PLANS_SCHEMA_EXAMPLE)}` },
           { role: "user", content: JSON.stringify({ task, rawResponse, issues }) }
-        ]);
+        ], request, config);
         return repairedCall.rawContent;
       }
     });
     raw = contracted.data;
     repaired = contracted.attempts.length > 1;
   } catch (error) {
-    failure = { code: error?.code || "SLOT_CREATIVE_REQUEST_FAILED", message: String(error?.message || error).slice(0, 200) };
+    failure = safeFailure(error);
   }
   const assembled = assembleSlotCreativePlans(raw, briefs, { usedValues: options.usedValues });
   const returnedSlotIds = (raw?.plans || []).map((plan) => plan.slotId);
   const warnings = failure
-    ? [{ code: "SLOT_CREATIVE_CALL_FAILED", message: `创意提案调用失败，六个图位全部按兜底路径编译：${failure.message}` }, ...assembled.warnings]
+    ? [{ code: "SLOT_CREATIVE_CALL_FAILED", message: `创意提案调用失败，六个图位全部按兜底路径编译：${failure.message}${failure.finishReason ? `（结束原因：${failure.finishReason}）` : ""}` }, ...assembled.warnings]
     : assembled.warnings;
   return {
     plans: assembled.plans,
@@ -492,7 +517,8 @@ async function planSlotCreatives(input = {}, options = {}) {
     degraded: assembled.plans.some((plan) => plan.degraded),
     // Kept so a mismatch between the requested and returned identifiers is visible instead of silent.
     returnedSlotIds,
-    provenance
+    provenance,
+    failure
   };
 }
 

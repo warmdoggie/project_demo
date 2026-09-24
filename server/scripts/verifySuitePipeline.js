@@ -277,6 +277,28 @@ async function main() {
       "The live L3 instruction does not force a generic comparison to use skin");
   });
 
+  const truncatedRequestConfigs = [];
+  let truncatedRequestCount = 0;
+  const retriedTruncation = await planSlotCreatives({ cards: measured, contract: style, slotTypes: [...SUPPORTED_SLOT_IDS], slotInstanceIds: SLOT_INSTANCES }, {
+    config: { provider: "mock", model: "mock-layout", maxTokens: 100 },
+    requestCompletion: async (_messages, requestConfig) => {
+      truncatedRequestConfigs.push(requestConfig);
+      truncatedRequestCount += 1;
+      if (truncatedRequestCount === 1) {
+        throw Object.assign(new Error("Prompt agent response was incomplete"), {
+          code: "INCOMPLETE_RESPONSE",
+          finishReason: "length"
+        });
+      }
+      return { rawContent: JSON.stringify(rawPlans(measured)), data: { model: "mock-layout" } };
+    }
+  });
+  assert.equal(retriedTruncation.degraded, false,
+    "A truncated creative-plan response retries once instead of degrading all six slots");
+  assert.equal(truncatedRequestCount, 2, "Only the recoverable truncated request is repeated");
+  assert.equal(truncatedRequestConfigs[1].maxTokens, 200,
+    "The retry doubles the layout planner output budget");
+
   const failed = await planSlotCreatives({ cards: measured, contract: style, slotTypes: [...SUPPORTED_SLOT_IDS], slotInstanceIds: SLOT_INSTANCES }, {
     config: { provider: "mock" },
     requestCompletion: async () => { throw Object.assign(new Error("provider down"), { code: "PROVIDER_UNAVAILABLE" }); }
