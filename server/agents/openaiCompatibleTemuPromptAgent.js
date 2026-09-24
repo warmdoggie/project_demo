@@ -77,6 +77,7 @@ async function requestStructuredChatCompletionWithConfig(messages, config = {}) 
           temperature: Number(config.temperature ?? process.env.PROMPT_AGENT_TEMPERATURE ?? 0.3),
           max_tokens: Number(config.maxTokens ?? process.env.PROMPT_AGENT_MAX_TOKENS ?? 4000),
           response_format: { type: "json_object" },
+          ...(config.disableThinking === true ? { enable_thinking: false } : {}),
           messages
         }),
         signal: AbortSignal.timeout(Number(config.timeoutMs || 120000)),

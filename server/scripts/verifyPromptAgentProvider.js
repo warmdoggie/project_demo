@@ -414,6 +414,13 @@ async function main() {
     PROMPT_PROVIDER_OPENAI_BASE_URL: "https://api.openai.com/v1",
     PROMPT_PROVIDER_OPENAI_API_KEY: "secret"
   });
+  const layoutQwenRole = getPromptRoleConfig("layout_planner", {
+    LAYOUT_PLANNER_PROVIDER: "apimart",
+    LAYOUT_PLANNER_MODEL: "qwen3.7-plus",
+    PROMPT_PROVIDER_APIMART_BASE_URL: "https://api.apimart.example/v1",
+    PROMPT_PROVIDER_APIMART_API_KEY: "secret"
+  });
+  expect(layoutQwenRole.disableThinking === true, "APIMart Qwen L3 planning disables deep thinking by default");
   let layoutResponsesRequest;
   const layoutPlannerInput = {
     productIdentityIr: { components: [{ componentId: "tip", name: "精密尖端" }] },
@@ -465,7 +472,7 @@ async function main() {
   expect(layoutResponsesRequest.body.text?.format?.name === "identity_layout_items" && !layoutResponsesRequest.body.messages, "GPT-5.6 Layout planning uses native strict JSON Schema output");
   let layoutQwenRequest;
   await planIdentityLayoutsWithConfig(layoutPlannerInput, {
-    provider: "qwen", baseUrl: "https://qwen.example.test/v1", apiKey: "secret", model: "qwen3.7-plus", apiStyle: "chat_completions",
+    provider: "qwen", baseUrl: "https://qwen.example.test/v1", apiKey: "secret", model: "qwen3.7-plus", apiStyle: "chat_completions", disableThinking: true,
     fetchImpl: async (url, options) => {
       layoutQwenRequest = { url, body: JSON.parse(options.body) };
       return response({ model: "qwen3.7-plus", choices: [{ message: { content: JSON.stringify(identityLayoutPayload) }, finish_reason: "stop" }] });
@@ -473,6 +480,7 @@ async function main() {
   });
   expect(layoutQwenRequest.url === "https://qwen.example.test/v1/chat/completions" && Array.isArray(layoutQwenRequest.body.messages), "Qwen Layout planning reuses the Chat Completions transport");
   expect(layoutQwenRequest.body.response_format?.type === "json_object" && !layoutQwenRequest.body.input, "Qwen Layout planning keeps the existing structured Chat contract");
+  expect(layoutQwenRequest.body.enable_thinking === false, "Qwen L3 planning explicitly disables deep thinking");
   const copyFreeHero = validateIdentityCreativeItem({
     slotType: "hero",
     slotInstanceId: "identity_slot_1",
