@@ -13,9 +13,11 @@ function transportError(message, details = {}) {
 
 function classifyTransportError(error, context = {}) {
   const message = String(error?.cause?.message || error?.message || error || "Network request failed");
+  const transportCode = String(error?.cause?.code || error?.code || "").trim().toUpperCase();
   const proxyConfigured = Boolean(String(context.proxyUrl || "").trim());
   let failureCategory = String(error?.failureCategory || "").trim();
 
+  if (!failureCategory && transportCode === "UND_ERR_CONNECT_TIMEOUT") failureCategory = "pre_tls_network";
   if (!failureCategory && /timed? out|timeout/i.test(message)) failureCategory = "timeout";
   if (!failureCategory && /ENOTFOUND|EAI_AGAIN|getaddrinfo/i.test(message)) failureCategory = "network";
   if (!failureCategory && /ECONNREFUSED/i.test(message) && proxyConfigured) failureCategory = "proxy_unavailable";

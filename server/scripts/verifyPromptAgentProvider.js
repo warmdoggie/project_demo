@@ -3,7 +3,7 @@ const http = require("http");
 const path = require("path");
 const assert = require("node:assert/strict");
 const express = require("express");
-const { classifyPromptProviderFailure, planSlots, planSlotsWithConfig, selectPromptFetch } = require("../agents/openaiCompatibleTemuPromptAgent");
+const { classifyPromptProviderFailure, planSlots, planSlotsWithConfig, requestStructuredChatCompletionWithConfig, selectPromptFetch } = require("../agents/openaiCompatibleTemuPromptAgent");
 const { normalizeCreativeIrFactReferences, validateCreativeIr, validateIdentityCreativeItem } = require("../agents/creativeIrValidator");
 const mockTemuPromptAgent = require("../agents/mockTemuPromptAgent");
 const { buildFactRegistry } = require("../services/promptFactRegistry");
@@ -232,6 +232,46 @@ async function main() {
   if (originalLegacyHealthProvider === undefined) delete process.env.CREATIVE_PLANNER_PROVIDER;
   else process.env.CREATIVE_PLANNER_PROVIDER = originalLegacyHealthProvider;
   expect(promptRoleHealth.creative_planner === "MOCK" && promptRoleHealth.creative_concept_planner !== undefined, "Health preserves the legacy planner status while adding identity roles");
+
+  let connectTimeoutCalls = 0;
+  const recoveredTransportResponse = await requestStructuredChatCompletionWithConfig([
+    { role: "user", content: "Return JSON." }
+  ], {
+    baseUrl: "https://example.com/v1",
+    apiKey: "test-key",
+    model: "qwen-test",
+    proxyPreflight: async () => {},
+    retryDelayMs: 0,
+    sleep: async () => {},
+    fetchImpl: async () => {
+      connectTimeoutCalls += 1;
+      if (connectTimeoutCalls < 3) {
+        const error = new TypeError("fetch failed");
+        error.cause = { code: "UND_ERR_CONNECT_TIMEOUT", message: "Connect Timeout Error" };
+        throw error;
+      }
+      return response({ choices: [{ message: { content: "{\"ok\":true}" }, finish_reason: "stop" }] });
+    }
+  });
+  expect(connectTimeoutCalls === 3, "Structured prompt requests retry safe pre-TLS connection timeouts up to three attempts");
+  expect(recoveredTransportResponse.rawContent === "{\"ok\":true}", "Structured prompt requests return the successful retried response");
+
+  let closedSocketCalls = 0;
+  await expectReject(() => requestStructuredChatCompletionWithConfig([
+    { role: "user", content: "Return JSON." }
+  ], {
+    baseUrl: "https://example.com/v1",
+    apiKey: "test-key",
+    model: "qwen-test",
+    proxyPreflight: async () => {},
+    retryDelayMs: 0,
+    sleep: async () => {},
+    fetchImpl: async () => {
+      closedSocketCalls += 1;
+      throw new Error("other side closed");
+    }
+  }), "unknown", "Ambiguous closed-socket failures remain single-attempt to avoid duplicate billing");
+  expect(closedSocketCalls === 1, "Structured prompt requests do not retry ambiguous closed-socket failures");
 
   const conceptPayload = {
     productCharacter: "精密、专业、工具感强",
@@ -1798,7 +1838,7 @@ async function main() {
   expect(liveFailure.report.requestedModel === "qwen-live-test", "Failed live preflight retains the requested model");
   expect(!JSON.stringify(liveFailure.report).includes("live-test-secret"), "Failed live preflight does not expose the API key");
 
-  console.log(JSON.stringify({ ok: true, cases: 77 }, null, 2));
+  console.log(JSON.stringify({ ok: true, cases: 79 }, null, 2));
 }
 
 main().catch((error) => {
