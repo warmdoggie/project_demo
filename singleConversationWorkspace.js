@@ -243,6 +243,7 @@
             assistScopes: ["background"]
           },
           inputAssetIds: state.fixedAssets.map((asset) => asset.id),
+          pipelineVersion: "legacy_v5",
           modelConfig: { size: "1:1", quality: "high", ...modelConfig },
           requestedCount: 1,
           imageType,

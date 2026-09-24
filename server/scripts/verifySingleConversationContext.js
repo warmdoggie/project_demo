@@ -118,7 +118,9 @@ async function verifyConversationEntryUsesAnIndependentCreateThenReviseFlow() {
     "Conversational image creation should use an internal task name without asking the user for product facts");
   const generation = requests.find((item) => item.url.endsWith("/generation-jobs"));
   assert.deepEqual(generation.body.inputAssetIds, ["asset_p1", "asset_p2"]);
-    assert.deepEqual(generation.body.modelConfig, {
+  assert.equal(generation.body.pipelineVersion, "legacy_v5",
+    "Conversational single-image generation must stay on the legacy pipeline even when the server default changes");
+  assert.deepEqual(generation.body.modelConfig, {
       size: "4:5",
       quality: "high",
       model: "gemini-3-pro-image-preview-official",

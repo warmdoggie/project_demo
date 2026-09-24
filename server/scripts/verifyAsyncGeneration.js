@@ -69,6 +69,34 @@ async function main() {
     }
   }
 
+  const previousPipelineDefault = process.env.PROMPT_PIPELINE_DEFAULT;
+  const previousIdentityEnabled = process.env.PROMPT_PIPELINE_IDENTITY_CREATIVE_ENABLED;
+  process.env.PROMPT_PIPELINE_DEFAULT = "identity_creative_v1";
+  process.env.PROMPT_PIPELINE_IDENTITY_CREATIVE_ENABLED = "true";
+  try {
+    const directSingleTask = await taskService.createTask({
+      title: "Direct single job pipeline isolation", workflowType: "single", imageTypes: ["main"]
+    });
+    const directSingleJob = await generationService.createGenerationJob(directSingleTask.id, {
+      requestedCount: 1,
+      imageType: "main",
+      prompt: { userPrompt: "Keep the direct single workflow on its original generation path" },
+      modelConfig: { provider: "apimart", model: "gpt-image-2.5-flare" }
+    });
+    expect(directSingleJob.job.pipelineVersion === "legacy_v5",
+      "An unversioned direct single-image job must remain legacy when the global prompt default is identity");
+    generationRunner.enqueueGenerationJob(directSingleJob.job.id);
+    await waitFor(async () => {
+      const detail = await generationService.getGenerationJob(directSingleJob.job.id);
+      return detail.job.status === "succeeded" ? detail : null;
+    });
+  } finally {
+    if (previousPipelineDefault === undefined) delete process.env.PROMPT_PIPELINE_DEFAULT;
+    else process.env.PROMPT_PIPELINE_DEFAULT = previousPipelineDefault;
+    if (previousIdentityEnabled === undefined) delete process.env.PROMPT_PIPELINE_IDENTITY_CREATIVE_ENABLED;
+    else process.env.PROMPT_PIPELINE_IDENTITY_CREATIVE_ENABLED = previousIdentityEnabled;
+  }
+
   const missingInputTask = await taskService.createTask({
     title: "Missing generation input object", workflowType: "single", imageTypes: ["main"]
   });
