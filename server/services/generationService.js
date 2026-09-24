@@ -16,7 +16,7 @@ const { extensionForMimeType, generationVersionKey } = require("../storage/objec
 const { storedAssetUrl } = require("../storage/storedObjectUrls");
 const { isImageAssetAvailable } = require("./referenceAssetAvailability");
 const { downloadGeneratedImage } = require("../providers/openaiCompatibleProvider");
-const { assertPipelineCreationEnabled, resolvePipelineVersion } = require("./promptPipelineRegistry");
+const { assertPipelineCreationEnabled } = require("./promptPipelineRegistry");
 const { DEFAULT_IMAGE_MODEL_ID, assertSelectableImageModel } = require("../config/imageModelCatalog");
 const { getApimartPrecisionContract } = require("../providers/apimartPrecisionContract");
 const {
@@ -478,7 +478,9 @@ function normalizeInput(task, input = {}) {
   const prompt = input.prompt && typeof input.prompt === "object" ? input.prompt : {};
   if (!normalizeString(prompt.userPrompt)) throw createHttpError(400, "VALIDATION_ERROR", "prompt.userPrompt is required");
   const operationMode = normalizeString(input.operationMode) || "generate";
-  const pipelineVersion = resolvePipelineVersion(input);
+  // Direct generation jobs predate the prompt-pipeline rollout. They must remain on the
+  // legacy contract unless a pipeline-aware caller explicitly versions the request.
+  const pipelineVersion = normalizeString(input.pipelineVersion) || "legacy_v5";
   const assetRoles = normalizeAssetRoles(input.assetRoles);
   const editRegion = normalizeEditRegion(input.editRegion);
   const lockedElements = normalizeStringArray(input.lockedElements);
