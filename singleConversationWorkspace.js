@@ -405,6 +405,18 @@
       transparentBackground: transparentBackgroundInput?.checked === true
     };
 
+    function syncTransparentBackgroundControl() {
+      if (!transparentBackgroundInput) return;
+      const modelSelection = root.ownerDocument?.defaultView?.FrameImageModelSelection
+        || (typeof window !== "undefined" ? window.FrameImageModelSelection : null);
+      const supported = modelSelection
+        ? modelSelection.supportsTransparentBackground?.(modelInput.value) === true
+        : true;
+      transparentBackgroundInput.disabled = !supported;
+      transparentBackgroundInput.title = supported ? "" : "当前模型不支持透明背景，请切换到 GPT Image";
+      if (!supported) transparentBackgroundInput.checked = false;
+    }
+
     function currentFormState() {
       return {
         promptText: promptInput.value,
@@ -827,6 +839,8 @@
     }
 
     promptInput.addEventListener("input", () => resizePromptInput(promptInput));
+    modelInput.addEventListener("change", syncTransparentBackgroundControl);
+    syncTransparentBackgroundControl();
     clearEditRegionButton?.addEventListener("click", () => {
       controller.clearEditRegion();
       syncPartition();
@@ -952,6 +966,7 @@
       ratioInput.value = formState.ratio || defaultFormState.ratio;
       resolutionInput.value = formState.resolution || defaultFormState.resolution;
       if (transparentBackgroundInput) transparentBackgroundInput.checked = formState.transparentBackground === true;
+      syncTransparentBackgroundControl();
       const state = controller.getState();
       submitButton.disabled = state.phase === "generating";
       submitButton.textContent = state.latestVersion ? "发送修改" : "生成第一张";

@@ -12,6 +12,11 @@
     "tos:gemini-3-pro-image",
     "tos:gemini-3.1-flash-lite-image"
   ]);
+  const TRANSPARENT_BACKGROUND_MODEL_IDS = new Set([
+    GPT_MODEL_ID,
+    GPT_IMAGE_25_MODEL_ID,
+    TOS_GPT_MODEL_ID
+  ]);
   const DEFAULT_MODEL_ID = GPT_MODEL_ID;
   const PIPELINE_MODEL_IDS = Object.freeze({
     identity_creative_v1: NANO_MODEL_ID
@@ -29,6 +34,11 @@
     Object.freeze({ id: TOS_NANO_MODEL_IDS[2], label: "Nano Banana 2 Lite · tos.run", provider: "tos" })
   ]);
   const DEGRADED_MODELS = Object.freeze(REVIEWED_MODELS.slice(0, 2));
+
+  function supportsTransparentBackground(modelOrId) {
+    const modelId = typeof modelOrId === "string" ? modelOrId : modelOrId?.id;
+    return TRANSPARENT_BACKGROUND_MODEL_IDS.has(String(modelId || "").trim());
+  }
 
   function create({ request, getCurrentUser = () => null, storage } = {}) {
     if (typeof request !== "function") throw new Error("Image model request client is required");
@@ -151,6 +161,7 @@
       load,
       mountSelector,
       resolveModelId,
+      supportsTransparentBackground,
       resolveModelConfig: (select, pipelineVersion) => {
         const model = models.find((item) => item.id === resolveModelId(select, pipelineVersion));
         return {
@@ -164,5 +175,5 @@
     };
   }
 
-  return { DEFAULT_MODEL_ID, create };
+  return { DEFAULT_MODEL_ID, create, supportsTransparentBackground };
 }));

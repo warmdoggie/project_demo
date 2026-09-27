@@ -37,15 +37,15 @@ async function main() {
     const { assertSelectableImageModel, listPublicImageModels } = require("../config/imageModelCatalog");
     const catalog = listPublicImageModels();
     assert.deepEqual(catalog.slice(0, 3), [
-      { id: "gemini-3-pro-image-preview-official", label: "Nano Banana Pro", provider: "apimart" },
-      { id: "gpt-image-2", label: "GPT Image 2", provider: "apimart" },
-      { id: "gpt-image-2.5-flare", label: "GPT Image 2.5 Flare", provider: "apimart" }
+      { id: "gemini-3-pro-image-preview-official", label: "Nano Banana Pro", provider: "apimart", supportsTransparentBackground: false },
+      { id: "gpt-image-2", label: "GPT Image 2", provider: "apimart", supportsTransparentBackground: true },
+      { id: "gpt-image-2.5-flare", label: "GPT Image 2.5 Flare", provider: "apimart", supportsTransparentBackground: true }
     ], "existing APIMart choices and their order remain unchanged");
     assert.deepEqual(catalog.slice(3), [
-      { id: "tos:gpt-image-2", label: "GPT Image 2 · tos.run", provider: "tos" },
-      { id: "tos:gemini-3.1-flash-image", label: "Nano Banana 2 · tos.run", provider: "tos" },
-      { id: "tos:gemini-3-pro-image", label: "Nano Banana Pro · tos.run", provider: "tos" },
-      { id: "tos:gemini-3.1-flash-lite-image", label: "Nano Banana 2 Lite · tos.run", provider: "tos" }
+      { id: "tos:gpt-image-2", label: "GPT Image 2 · tos.run", provider: "tos", supportsTransparentBackground: true },
+      { id: "tos:gemini-3.1-flash-image", label: "Nano Banana 2 · tos.run", provider: "tos", supportsTransparentBackground: false },
+      { id: "tos:gemini-3-pro-image", label: "Nano Banana Pro · tos.run", provider: "tos", supportsTransparentBackground: false },
+      { id: "tos:gemini-3.1-flash-lite-image", label: "Nano Banana 2 Lite · tos.run", provider: "tos", supportsTransparentBackground: false }
     ], "tos.run choices are additive and uniquely selectable");
     assert.equal(assertSelectableImageModel({ model: "tos:gpt-image-2" }).provider, "tos");
     assert.throws(

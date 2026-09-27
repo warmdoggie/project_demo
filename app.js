@@ -6397,7 +6397,20 @@ function mountImageModelControls() {
     [document.querySelector("#temuImageModelSelect"), {}]
   ];
   const render = () => selectors.forEach(([select, options]) => imageModelSelection.mountSelector(select, options));
+  const syncSingleTransparentBackground = () => {
+    const select = document.querySelector("#singleImageModelSelect");
+    const input = document.querySelector("#singleTransparentBackground");
+    if (!input || !imageModelSelection) return;
+    const modelId = imageModelSelection.resolveModelId(select);
+    const supported = imageModelSelection.supportsTransparentBackground(modelId);
+    input.disabled = !supported;
+    input.title = supported ? "" : "当前模型不支持透明背景，请切换到 GPT Image";
+    if (!supported) input.checked = false;
+  };
   render();
+  syncSingleTransparentBackground();
+  document.querySelector("#singleImageModelSelect")?.addEventListener("change", syncSingleTransparentBackground);
+  imageModelSelection.subscribe(syncSingleTransparentBackground);
   defaultSelector?.addEventListener("change", async () => {
     const prior = imageModelSelection.getDefaultModelId();
     try {

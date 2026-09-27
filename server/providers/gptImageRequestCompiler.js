@@ -93,7 +93,12 @@ async function compileGptImageRequest(input = {}, context = {}) {
   const outputFormat = String(input.modelConfig?.outputFormat || "").trim().toLowerCase();
   const background = String(input.modelConfig?.background || "").trim().toLowerCase();
   if (new Set(["png", "jpeg", "webp"]).has(outputFormat)) body.output_format = outputFormat;
-  if (new Set(["transparent", "opaque", "auto"]).has(background)) body.background = background;
+  if (new Set(["transparent", "opaque", "auto"]).has(background)) {
+    body.background = background;
+    if (background === "transparent") {
+      body.prompt = `${body.prompt}\n\nOutput requirements: isolate the subject on a fully transparent background with clean alpha edges. Do not draw a checkerboard, solid backdrop, scenery, or shadow.`;
+    }
+  }
 
   const operationMode = String(input.operationMode || "generation").trim() || "generation";
   return {

@@ -47,10 +47,14 @@ function isGptImageModel(model) {
   return GPT_IMAGE_MODELS.has(String(model || "").trim().toLowerCase());
 }
 
-function buildGptImageFields(input, imageSizeParameter) {
+function buildGptImageFields(input, imageSizeParameter, context = {}) {
   // APIMart ignores resolution when size is an exact pixel value. GPT Image
-  // models therefore always need the aspect-ratio form of the size field.
-  const size = { size: normalizeAspectRatio(input.modelConfig?.size) };
+  // text-to-image requests therefore use the aspect-ratio form of size.
+  // For image-to-image, APIMart recommends omitting size so it can derive the
+  // output dimensions from the reference image and the requested resolution.
+  const size = Array.isArray(context.referenceImageUrls) && context.referenceImageUrls.length
+    ? {}
+    : { size: normalizeAspectRatio(input.modelConfig?.size) };
   return { ...size, resolution: normalizedResolution(input.modelConfig?.resolution).toLowerCase() };
 }
 
@@ -76,7 +80,7 @@ async function generate(input, dependencies = {}) {
   const ordinaryFields = isNanoBananaProModel(effectiveModel)
     ? buildNanoBananaProFields
     : isGptImageModel(effectiveModel)
-      ? (generationInput) => buildGptImageFields(generationInput, process.env.APIMART_IMAGE_SIZE_PARAMETER || "aspect_ratio")
+      ? (generationInput, context) => buildGptImageFields(generationInput, process.env.APIMART_IMAGE_SIZE_PARAMETER || "aspect_ratio", context)
       : undefined;
   const startedAt = Date.now();
   let upstreamTaskId = String(input.upstreamTaskId || "").trim();
@@ -108,6 +112,8 @@ async function generate(input, dependencies = {}) {
     imageGenerationPath: process.env.APIMART_IMAGE_GENERATION_PATH || "/images/generations",
     imageSizeParameter: process.env.APIMART_IMAGE_SIZE_PARAMETER || "aspect_ratio",
     referenceImagesParameter: process.env.APIMART_REFERENCE_IMAGES_PARAMETER || "image_urls",
+    referenceImageTransport: isGptImageModel(effectiveModel) ? "upload" : undefined,
+    referenceImageUploadPath: process.env.APIMART_IMAGE_UPLOAD_PATH || "/uploads/images",
     maxReferenceImages: numberFromEnv("APIMART_MAX_REFERENCE_IMAGES", 10),
     maxReferenceImageBytes: numberFromEnv("APIMART_MAX_REFERENCE_IMAGE_BYTES", 30 * 1024 * 1024),
     includeQuality: isGptImageModel(effectiveModel),

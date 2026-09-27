@@ -56,6 +56,9 @@ async function main() {
     "the server must expose the global image model controller loaded by every generation entry");
   const initial = loadController({ request: async () => ({ models: catalog, defaultModelId: GPT }) });
   assert.equal(initial.getDefaultModelId(), GPT, "the client starts with GPT Image 2 as the default");
+  assert.equal(typeof initial.supportsTransparentBackground, "function", "the client exposes transparent background capability metadata");
+  assert.equal(initial.supportsTransparentBackground(GPT), true, "GPT Image exposes transparent background support");
+  assert.equal(initial.supportsTransparentBackground(GEMINI), false, "Nano Banana does not expose transparent background support");
   const authenticatedRequests = [];
   const authenticated = loadController({
     request: async (url, options = {}) => {

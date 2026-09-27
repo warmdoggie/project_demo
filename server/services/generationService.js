@@ -629,7 +629,8 @@ async function createGenerationJob(taskId, input, actorInput) {
     : assertSelectableImageModel({
       provider: normalized.modelConfig.provider,
       model: normalized.modelConfig.model,
-      pipelineVersion: normalized.pipelineVersion
+      pipelineVersion: normalized.pipelineVersion,
+      background: normalized.modelConfig.background
     });
   if (normalized.operationMode === "exact_edit" && normalized.modelConfig.provider !== "apimart") {
     throw createHttpError(400, "VALIDATION_ERROR", "Precision exact-edit provider must be apimart");

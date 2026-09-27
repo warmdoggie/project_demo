@@ -1,10 +1,11 @@
 const dns = require("dns").promises;
 const net = require("net");
+const { Blob } = require("buffer");
 const OpenAI = require("openai");
 const sharp = require("sharp");
-const { Agent, ProxyAgent, fetch: undiciFetch, setGlobalDispatcher } = require("undici");
+const { Agent, FormData, ProxyAgent, fetch: undiciFetch, setGlobalDispatcher } = require("undici");
 const { createHttpError } = require("../utils/errors");
-const { assetToDataUrl } = require("../services/imageContentService");
+const { assetToDataUrl, readImageAsset } = require("../services/imageContentService");
 const {
   compileGptImageRequest,
   normalizeAspectRatio,
@@ -1051,9 +1052,46 @@ function referenceAssetPriority(asset) {
   return 2;
 }
 
+async function uploadReferenceImage(asset, config) {
+  const image = await readImageAsset(asset, { maxBytes: config.maxReferenceImageBytes });
+  const form = new FormData();
+  form.append(
+    "file",
+    new Blob([image.body], { type: image.mimeType }),
+    String(asset.fileName || "reference-image.png").replace(/[^a-zA-Z0-9._-]/g, "_")
+  );
+
+  const endpoint = endpointPath(config.baseURL, config.referenceImageUploadPath || "/uploads/images");
+  configureProxy(config.proxyUrl);
+  await assertLocalProxyAvailable(config.proxyUrl);
+  const response = await fetch(endpoint, {
+    method: "POST",
+    headers: { Authorization: `Bearer ${config.apiKey}` },
+    body: form,
+    signal: requestTimeoutSignal(config.timeoutMs, config.signal)
+  });
+  const payload = await response.json().catch(() => null);
+  if (!response.ok) {
+    throw providerError(payload?.error?.message || `reference image upload failed: ${response.status}`, {
+      provider: config.providerLabel,
+      statusCode: response.status,
+      failureCategory: failureCategoryFromStatus(response.status)
+    });
+  }
+  const url = String(payload?.url || "").trim();
+  if (!/^https?:\/\//i.test(url)) {
+    throw providerError("reference image upload returned an invalid public URL", {
+      provider: config.providerLabel,
+      failureCategory: "invalid_response"
+    });
+  }
+  return url;
+}
+
 async function assetToReferenceImageUrl(asset, config) {
   if (!isSupportedImageAsset(asset)) return null;
   const maxBytes = Number(config.maxReferenceImageBytes) || 30 * 1024 * 1024;
+  if (config.referenceImageTransport === "upload") return uploadReferenceImage(asset, config);
   return assetToDataUrl(asset, { maxBytes });
 }
 
@@ -1086,7 +1124,7 @@ async function buildImageRequestBody(input, model, count, config) {
     return JSON.parse(JSON.stringify(body));
   }
   const referenceAssets = sortedInputAssets(input).slice(0, Math.max(1, Number(config.maxReferenceImages) || 1));
-  const referenceImageUrls = await buildReferenceImageUrls(input, config);
+  const referenceImageUrls = await buildReferenceImageUrls(input, { ...config, signal: input.signal });
   return (await compileGptImageRequest(input, {
     model,
     count,

@@ -1339,6 +1339,8 @@ async function main() {
     const transparentPixels = await sharp(transparentResult.outputs[0].body).ensureAlpha().raw().toBuffer();
     expect(transparentRequest.body.background === "transparent" && transparentRequest.body.output_format === "png",
       "Transparent APIMart requests should preserve the optional output fields");
+    expect(transparentRequest.body.prompt.includes("fully transparent background"),
+      "Transparent requests should explicitly instruct the image model to isolate the subject on alpha");
     expect(transparentMetadata.hasAlpha === true, "Transparent output should be encoded with an alpha channel");
     expect(transparentPixels[3] === 0, "Checkerboard background should become transparent");
     const productPixelOffset = (32 * 64 + 32) * 4;
@@ -1499,6 +1501,41 @@ async function main() {
       expect(apimartRequest.body.model === model && apimartRequest.body.resolution === resolution.toLowerCase(),
         `${model} must send the selected ${resolution} tier to APIMart`);
     }
+
+    const originalGptReferenceFetch = global.fetch;
+    const gptReferenceCalls = [];
+    process.env.APIMART_IMAGE_MODEL = "gpt-image-2.5-flare";
+    global.fetch = async (url, options) => {
+      gptReferenceCalls.push({ url, options });
+      if (String(url).endsWith("/uploads/images")) {
+        return jsonResponse({ url: "https://upload.apimart.test/reference.png" });
+      }
+      apimartRequest = { url, options, body: JSON.parse(options.body) };
+      return jsonResponse({ data: [{ url: "https://cdn.example.test/gpt-reference-generated.png" }] });
+    };
+    await apimartProvider.generate({
+      assets: [{
+        id: "gpt_reference_asset",
+        type: "product",
+        fileName: "gpt-reference.png",
+        mimeType: "image/png",
+        storageType: "local",
+        objectKey: "frame/tasks/provider-contracts/sources/product.png"
+      }],
+      prompt: { userPrompt: "edit the product reference" },
+      modelConfig: { model: "gpt-image-2.5-flare", size: "9:16", resolution: "2K", quality: "high" },
+      requestedCount: 1
+    });
+    global.fetch = originalGptReferenceFetch;
+    expect(gptReferenceCalls[0]?.url.endsWith("/uploads/images"),
+      "GPT reference images must be uploaded to APIMart before generation");
+    expect(gptReferenceCalls[1]?.url.endsWith("/images/generations"),
+      "GPT reference generation should happen after upload");
+    expect(apimartRequest.body.size === undefined && apimartRequest.body.resolution === "2k",
+      "GPT image-to-image should let resolution determine output size instead of forcing size");
+    expect(apimartRequest.body.image_urls[0] === "https://upload.apimart.test/reference.png",
+      "GPT image-to-image should send the uploaded public reference URL");
+    process.env.APIMART_IMAGE_MODEL = "gemini-3-pro-image-preview";
 
     await apimartProvider.generate({
       prompt: { userPrompt: "transparent optional output" },

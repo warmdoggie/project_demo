@@ -23,13 +23,13 @@ const LEGACY_SUITE_IMAGE_MODEL_IDS = Object.freeze([
   TOS_GPT_IMAGE_MODEL_ID
 ]);
 const IMAGE_MODELS = Object.freeze([
-  Object.freeze({ id: NANO_BANANA_MODEL_ID, label: "Nano Banana Pro", provider: "apimart" }),
-  Object.freeze({ id: GPT_IMAGE_MODEL_ID, label: "GPT Image 2", provider: "apimart" }),
-  Object.freeze({ id: GPT_IMAGE_25_MODEL_ID, label: "GPT Image 2.5 Flare", provider: "apimart" }),
-  Object.freeze({ id: TOS_GPT_IMAGE_MODEL_ID, label: "GPT Image 2 · tos.run", provider: "tos" }),
-  Object.freeze({ id: TOS_NANO_BANANA_MODEL_IDS[0], label: "Nano Banana 2 · tos.run", provider: "tos" }),
-  Object.freeze({ id: TOS_NANO_BANANA_MODEL_IDS[1], label: "Nano Banana Pro · tos.run", provider: "tos" }),
-  Object.freeze({ id: TOS_NANO_BANANA_MODEL_IDS[2], label: "Nano Banana 2 Lite · tos.run", provider: "tos" })
+  Object.freeze({ id: NANO_BANANA_MODEL_ID, label: "Nano Banana Pro", provider: "apimart", supportsTransparentBackground: false }),
+  Object.freeze({ id: GPT_IMAGE_MODEL_ID, label: "GPT Image 2", provider: "apimart", supportsTransparentBackground: true }),
+  Object.freeze({ id: GPT_IMAGE_25_MODEL_ID, label: "GPT Image 2.5 Flare", provider: "apimart", supportsTransparentBackground: true }),
+  Object.freeze({ id: TOS_GPT_IMAGE_MODEL_ID, label: "GPT Image 2 · tos.run", provider: "tos", supportsTransparentBackground: true }),
+  Object.freeze({ id: TOS_NANO_BANANA_MODEL_IDS[0], label: "Nano Banana 2 · tos.run", provider: "tos", supportsTransparentBackground: false }),
+  Object.freeze({ id: TOS_NANO_BANANA_MODEL_IDS[1], label: "Nano Banana Pro · tos.run", provider: "tos", supportsTransparentBackground: false }),
+  Object.freeze({ id: TOS_NANO_BANANA_MODEL_IDS[2], label: "Nano Banana 2 Lite · tos.run", provider: "tos", supportsTransparentBackground: false })
 ]);
 const IMAGE_MODELS_BY_ID = new Map(IMAGE_MODELS.map((model) => [model.id, model]));
 
@@ -41,7 +41,7 @@ function listPublicImageModels() {
   return IMAGE_MODELS.filter(isConfigured).map((model) => ({ ...model }));
 }
 
-function assertSelectableImageModel({ provider, model, pipelineVersion } = {}) {
+function assertSelectableImageModel({ provider, model, pipelineVersion, background } = {}) {
   const normalizedModel = String(model || DEFAULT_IMAGE_MODEL_ID).trim();
   const selected = IMAGE_MODELS_BY_ID.get(normalizedModel);
   if (!selected) {
@@ -53,6 +53,9 @@ function assertSelectableImageModel({ provider, model, pipelineVersion } = {}) {
   const normalizedProvider = String(provider || selected.provider).trim().toLowerCase();
   if (normalizedProvider !== selected.provider) {
     throw createHttpError(400, "VALIDATION_ERROR", `Image model ${normalizedModel} is not available from ${normalizedProvider}`);
+  }
+  if (String(background || "").trim().toLowerCase() === "transparent" && !selected.supportsTransparentBackground) {
+    throw createHttpError(400, "IMAGE_MODEL_OPTION_UNSUPPORTED", `${selected.label} does not support transparent backgrounds`);
   }
   if (PIPELINE_IMAGE_MODEL_IDS[pipelineVersion] && selected.id !== PIPELINE_IMAGE_MODEL_IDS[pipelineVersion]) {
     throw createHttpError(409, "IMAGE_MODEL_WORKFLOW_UNSUPPORTED", `${pipelineVersion} is fixed to ${PIPELINE_IMAGE_MODEL_IDS[pipelineVersion]}`);
