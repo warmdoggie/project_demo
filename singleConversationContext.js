@@ -31,7 +31,7 @@
 
   function referencesForNextTurn(conversation) {
     const current = createConversation(conversation);
-    return [current.generatedReference, ...current.fixedReferences].filter(Boolean);
+    return current.fixedReferences;
   }
 
   return { createConversation, recordTurn, referencesForNextTurn };

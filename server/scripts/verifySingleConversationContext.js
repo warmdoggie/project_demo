@@ -25,11 +25,11 @@ function verifyFixedReferencesRemainUntilRemoved() {
 
   assert.deepEqual(
     referencesForNextTurn(afterFirstResult).map((reference) => reference.id),
-    ["generated_v1", "product-card:lip-024", "asset_product", "asset_layout"]
+    ["product-card:lip-024", "asset_product", "asset_layout"]
   );
 }
 
-function verifyOnlyLatestGeneratedImageBecomesTheNextBaseline() {
+function verifyGeneratedImagesNeverBecomeTheNextBaseline() {
   const initial = createConversation({
     fixedReferences: [{ id: "asset_product", kind: "product_image" }]
   });
@@ -44,7 +44,7 @@ function verifyOnlyLatestGeneratedImageBecomesTheNextBaseline() {
 
   assert.deepEqual(
     referencesForNextTurn(afterV2).map((reference) => reference.id),
-    ["generated_v2", "asset_product"]
+    ["asset_product"]
   );
   assert.deepEqual(afterV2.turns.map((turn) => turn.prompt), [
     "Move the product to the right.",
@@ -53,7 +53,7 @@ function verifyOnlyLatestGeneratedImageBecomesTheNextBaseline() {
 }
 
 verifyFixedReferencesRemainUntilRemoved();
-verifyOnlyLatestGeneratedImageBecomesTheNextBaseline();
+verifyGeneratedImagesNeverBecomeTheNextBaseline();
 
 async function verifyConversationEntryUsesAnIndependentCreateThenReviseFlow() {
   const requests = [];
@@ -65,8 +65,9 @@ async function verifyConversationEntryUsesAnIndependentCreateThenReviseFlow() {
       uploadedAssetIndex += 1;
       return { assets: [{ id: `asset_p${uploadedAssetIndex}` }] };
     }
-    if (url === "/api/tasks/task_chat/generation-jobs") return { job: { id: "job_v1" } };
-    if (url === "/api/revision-batches") return { jobs: [{ id: "job_v2" }] };
+    if (url === "/api/tasks/task_chat/generation-jobs") {
+      return { job: { id: requests.filter((item) => item.url.endsWith("/generation-jobs")).length === 1 ? "job_v1" : "job_v2" } };
+    }
     throw new Error(`Unexpected request: ${url}`);
   };
   const pollJob = async ({ jobId, onUpdate }) => {
@@ -134,14 +135,14 @@ async function verifyConversationEntryUsesAnIndependentCreateThenReviseFlow() {
     "Every uploaded P image should use one neutral reference type in upload order"
   );
   assert.equal(generation.body.prompt.userPrompt, "Pale pink background");
-  const revision = requests.find((item) => item.url === "/api/revision-batches");
-  assert.deepEqual(revision.body, {
-    versionIds: ["version_1"],
-    instruction: "Make it lighter",
-    targetScopes: [],
-    referenceAssetIds: ["asset_p2"],
-    modelConfig: { model: "gpt-image-2", size: "16:9", resolution: "1K" }
-  });
+  const generations = requests.filter((item) => item.url.endsWith("/generation-jobs"));
+  assert.equal(generations.length, 2,
+    "Every conversational turn must submit an independent generation from the current attachments");
+  assert.deepEqual(generations[1].body.inputAssetIds, ["asset_p2"],
+    "A later turn must use the attached image asset, never the previous generated version");
+  assert.equal(generations[1].body.parentVersionId, undefined,
+    "A later conversational turn must not inherit the previous generated version as its parent");
+  assert.equal(generations[1].body.prompt.userPrompt, "Make it lighter");
   assert.deepEqual(controller.getState().turns.map((turn) => turn.prompt), [
     "Pale pink background",
     "Make it lighter"
@@ -149,13 +150,13 @@ async function verifyConversationEntryUsesAnIndependentCreateThenReviseFlow() {
   assert.equal(controller.getState().latestVersion.id, "version_2");
 }
 
-async function verifyAnyGeneratedVersionCanBecomeTheRevisionBaseline() {
-  let revisionBody = null;
+async function verifySelectedVersionNeverChangesAttachmentBaseline() {
+  let generationBody = null;
   const controller = createController({
     request: async (url, options = {}) => {
-      if (url === "/api/revision-batches") {
-        revisionBody = options.body;
-        return { jobs: [{ id: "job_branch" }] };
+      if (url === "/api/tasks/task_branch/generation-jobs") {
+        generationBody = options.body;
+        return { job: { id: "job_branch" } };
       }
       throw new Error(`Unexpected request: ${url}`);
     },
@@ -165,6 +166,7 @@ async function verifyAnyGeneratedVersionCanBecomeTheRevisionBaseline() {
     }),
     initialState: {
       task: { id: "task_branch" },
+      fixedAssets: [{ id: "asset_context", contextFileId: "asset_context" }],
       turns: [
         { prompt: "first", version: { id: "version_1", assetId: "asset_1", versionNumber: 1 }, asset: { id: "asset_1", url: "/version-1.png" } },
         { prompt: "second", version: { id: "version_2", assetId: "asset_2", versionNumber: 2 }, asset: { id: "asset_2", url: "/version-2.png" } }
@@ -177,21 +179,23 @@ async function verifyAnyGeneratedVersionCanBecomeTheRevisionBaseline() {
 
   controller.selectVersion("version_1");
   assert.equal(controller.getState().latestVersion.id, "version_1",
-    "Selecting an earlier result must make it the visible revision baseline");
+    "Selecting an earlier result must still update the visible preview");
   await controller.submit({ prompt: "Branch from V1", modelConfig: { model: "gpt-image-2" } });
-  assert.deepEqual(revisionBody.versionIds, ["version_1"],
-    "The next revision must branch from the result explicitly selected by the user");
-  assert.equal(controller.getState().turns.at(-1).parentVersionId, "version_1",
-    "The completed branch must retain its source version for history rendering");
+  assert.deepEqual(generationBody.inputAssetIds, ["asset_context"],
+    "Selecting an earlier result must not replace the attached image baseline");
+  assert.equal(generationBody.parentVersionId, undefined,
+    "A conversational turn must not inherit any generated version as its parent");
+  assert.equal(controller.getState().turns.at(-1).parentVersionId, null,
+    "Attachment-based turns must not claim a generated parent in history");
 }
 
 async function verifyLocalizedRevisionCarriesTheSelectedRegion() {
-  let revisionBody = null;
+  let generationBody = null;
   const controller = createController({
     request: async (url, options = {}) => {
-      if (url === "/api/revision-batches") {
-        revisionBody = options.body;
-        return { jobs: [{ id: "job_local_edit" }] };
+      if (url === "/api/tasks/task_local_edit/generation-jobs") {
+        generationBody = options.body;
+        return { job: { id: "job_local_edit" } };
       }
       throw new Error(`Unexpected request: ${url}`);
     },
@@ -201,6 +205,7 @@ async function verifyLocalizedRevisionCarriesTheSelectedRegion() {
     }),
     initialState: {
       task: { id: "task_local_edit" },
+      fixedAssets: [{ id: "asset_context", contextFileId: "asset_context" }],
       turns: [{
         prompt: "first",
         version: { id: "version_1", assetId: "asset_1", versionNumber: 1 },
@@ -216,9 +221,9 @@ async function verifyLocalizedRevisionCarriesTheSelectedRegion() {
   controller.setEditRegion(editRegion);
   await controller.submit({ prompt: "Remove the label in this area", modelConfig: { model: "gpt-image-2" } });
 
-  assert.deepEqual(revisionBody.editRegion, editRegion,
+  assert.deepEqual(generationBody.editRegion, editRegion,
     "A localized conversation revision must send its normalized selection to the backend");
-  assert.deepEqual(revisionBody.targetScopes, ["localized_region"],
+  assert.deepEqual(generationBody.prompt.assistScopes, ["localized_region"],
     "A localized revision must identify its semantic target scope");
   assert.equal(controller.getState().editRegion, null,
     "A successful localized revision must clear the pending selection");
@@ -316,10 +321,7 @@ async function verifyGeneratedConversationImageOpensPreview() {
   elements.singleConversationModel.value = "gpt-image-2";
   elements.singleConversationRatio.value = "9:16";
   elements.singleConversationResolution.value = "4K";
-  let submittedGenerationConfig = null;
-  let submittedRevisionConfig = null;
-  let revisionReferenceAssetIds = null;
-  let revisionVersionIds = null;
+  const submittedGenerationConfigs = [];
   const polledJobIds = [];
   let holdNextPoll = false;
   let releasePendingPoll = null;
@@ -342,15 +344,9 @@ async function verifyGeneratedConversationImageOpensPreview() {
       request: async (url, options = {}) => {
         if (url === "/api/tasks") return { task: { id: "task_preview" } };
         if (url === "/api/tasks/task_preview/assets/upload") return { assets: [{ id: "asset_product" }] };
-        if (url === "/api/tasks/task_preview/generation-jobs") {
-          submittedGenerationConfig = options.body?.modelConfig || null;
-          return { job: { id: "job_preview" } };
-        }
-        if (url === "/api/revision-batches") {
-          revisionReferenceAssetIds = options.body?.referenceAssetIds || null;
-          revisionVersionIds = options.body?.versionIds || null;
-          submittedRevisionConfig = options.body?.modelConfig || null;
-          return { jobs: [{ id: "job_revision" }] };
+        if (url.endsWith("/generation-jobs")) {
+          submittedGenerationConfigs.push(options.body);
+          return { job: { id: submittedGenerationConfigs.length === 1 ? "job_preview" : "job_revision" } };
         }
         if (url === "/api/tasks/task_resume") {
           return {
@@ -423,7 +419,7 @@ async function verifyGeneratedConversationImageOpensPreview() {
     );
 
     await elements.singleConversationForm.dispatch("submit", { preventDefault() {} });
-    assert.deepEqual(submittedGenerationConfig, {
+    assert.deepEqual(submittedGenerationConfigs[0].modelConfig, {
       size: "9:16",
       quality: "high",
       model: "gpt-image-2",
@@ -440,12 +436,13 @@ async function verifyGeneratedConversationImageOpensPreview() {
     elements.singleConversationPrompt.value = "Use the new reference where helpful";
     elements.singleConversationResolution.value = "1K";
     await elements.singleConversationForm.dispatch("submit", { preventDefault() {} });
-    assert.deepEqual(submittedRevisionConfig, {
+    assert.deepEqual(submittedGenerationConfigs[1].modelConfig, {
       model: "gpt-image-2",
+      quality: "high",
       size: "9:16",
       resolution: "1K"
     }, "Resolution changes should apply to later conversational revisions");
-    assert.deepEqual(revisionReferenceAssetIds, ["asset_product", "asset_product"],
+    assert.deepEqual(submittedGenerationConfigs[1].inputAssetIds, ["asset_product", "asset_product"],
       "A newly added reference should join the existing conversation references");
     const resultImage = createdElements.find((element) => element.tagName === "IMG" && element.src === "/generated-preview.png");
     assert.ok(resultImage, "Conversation result should render its generated image");
@@ -543,8 +540,8 @@ async function verifyGeneratedConversationImageOpensPreview() {
     holdNextPoll = true;
     const pendingRevision = elements.singleConversationForm.dispatch("submit", { preventDefault() {} });
     await new Promise((resolve) => setImmediate(resolve));
-    assert.deepEqual(revisionVersionIds, ["version_edit_1"],
-      "Selecting V1, switching tasks, reopening task A, and submitting must still branch from V1");
+    assert.equal(submittedGenerationConfigs.at(-1).parentVersionId, undefined,
+      "Selecting V1, switching tasks, reopening task A, and submitting must still use attachments instead of V1");
     const currentEditButtons = createdElements.filter((element) => element.tagName === "BUTTON" && element.textContent === "编辑此图");
     assert.equal(currentEditButtons.at(-1).disabled, true,
       "Historical edit actions must be disabled while a revision is generating");
@@ -646,7 +643,7 @@ async function verifyGeneratedConversationImageOpensPreview() {
   verifyBackgroundCompletionStaysWithItsOriginWorkspace();
   await verifyBackendAcceptsConversationWorkflowIdentity();
   await verifyConversationEntryUsesAnIndependentCreateThenReviseFlow();
-  await verifyAnyGeneratedVersionCanBecomeTheRevisionBaseline();
+  await verifySelectedVersionNeverChangesAttachmentBaseline();
   await verifyLocalizedRevisionCarriesTheSelectedRegion();
   await verifyGeneratedConversationImageOpensPreview();
   console.log(JSON.stringify({ ok: true, cases: 8 }, null, 2));

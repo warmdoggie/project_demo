@@ -263,19 +263,27 @@
         state.fixedAssets.push(...await uploadFixedFiles(state.task.id, pendingFiles, assertCurrent));
       }
       assertCurrent();
-      const batch = await request("/api/revision-batches", {
+      const generation = await request(`/api/tasks/${state.task.id}/generation-jobs`, {
         method: "POST",
         body: {
-          versionIds: [state.latestVersion.id],
-          instruction: prompt,
-          targetScopes: state.editRegion ? ["localized_region"] : [],
+          prompt: {
+            userPrompt: prompt,
+            systemInstruction: "Uploaded images are ordered as P1, P2, P3 and so on. Use the attached images as the sole visual source for this turn and follow the user's explanation of each P image exactly.",
+            negativePrompt: "",
+            preservedElements: ["product_shape", "product_color", "logo_text"],
+            assistScopes: state.editRegion ? ["localized_region"] : ["background"]
+          },
+          inputAssetIds: state.fixedAssets.map((asset) => asset.id),
           ...(state.editRegion ? { editRegion: state.editRegion } : {}),
-          referenceAssetIds: state.fixedAssets.map((asset) => asset.id),
-          modelConfig
+          pipelineVersion: "legacy_v5",
+          modelConfig: { quality: "high", ...modelConfig },
+          requestedCount: 1,
+          imageType: "main",
+          idempotencyKey: `${randomUUID()}:generation:single-conversation`
         }
       });
       assertCurrent();
-      const detail = await pollJob({ jobId: batch.jobs[0].id, onUpdate: () => {} });
+      const detail = await pollJob({ jobId: generation.job.id, onUpdate: () => {} });
       assertCurrent();
       return detail;
     }
@@ -286,7 +294,7 @@
       state.phase = "generating";
       state.error = "";
       const submittedEditRegion = state.editRegion ? { ...state.editRegion } : null;
-      const submittedParentVersionId = state.latestVersion?.id || null;
+      const submittedParentVersionId = null;
       try {
         const detail = state.latestVersion
           ? await createRevision(normalizedPrompt, modelConfig, assertCurrent)
@@ -629,13 +637,8 @@
         const resultTitle = document.createElement("strong");
         resultTitle.textContent = `V${turn.version.versionNumber || index + 1} 已生成`;
         const resultCopy = document.createElement("p");
-        const parentTurn = turn.parentVersionId
-          ? state.turns.find((candidate) => candidate.version?.id === turn.parentVersionId)
-          : null;
         resultCopy.textContent = index
-          ? (parentTurn
-            ? `已基于 V${parentTurn.version.versionNumber} 完成修改。`
-            : "已基于所选图片版本完成修改。")
+          ? "已使用对话框附件完成修改。"
           : "已使用顶部固定参考生成。";
         body.append(resultTitle, resultCopy);
         if (turn.asset?.url || turn.asset?.thumbnailUrl) {
@@ -661,7 +664,7 @@
             renderEditContext();
             const versionLabel = `V${turn.version.versionNumber || index + 1}`;
             promptInput.placeholder = `描述你想对 ${versionLabel} 做的修改……`;
-            status.textContent = `已选择 ${versionLabel} 作为本次修改基准`;
+            status.textContent = `已选择 ${versionLabel} 查看；发送时仍使用对话框附件`;
             submitButton.textContent = "发送修改";
             promptInput.focus();
           });
@@ -851,7 +854,7 @@
         }
       };
       submitButton.disabled = true;
-      status.textContent = operationController.getState().latestVersion ? "正在基于所选图片版本修改…" : "正在生成第一张图片…";
+      status.textContent = operationController.getState().latestVersion ? "正在基于对话框附件修改…" : "正在生成第一张图片…";
       try {
         const pending = operationController.submit({
           prompt,
@@ -891,7 +894,7 @@
         if (!workspaceStore.isActive(operationRef) || controller !== operationController) return;
         promptInput.value = "";
         syncActiveForm();
-        status.textContent = "已完成。继续输入要求即可修改最新图片。";
+        status.textContent = "已完成。继续输入要求即可基于对话框附件修改。";
         submitButton.textContent = "发送修改";
         renderContext();
         renderThread();
@@ -923,7 +926,7 @@
       submitButton.disabled = state.phase === "generating";
       submitButton.textContent = state.latestVersion ? "发送修改" : "生成第一张";
       status.textContent = state.phase === "generating"
-        ? (state.latestVersion ? "正在基于所选图片版本修改…" : "正在生成第一张图片…")
+        ? (state.latestVersion ? "正在基于对话框附件修改…" : "正在生成第一张图片…")
         : restored ? "已恢复本次对话，可继续添加参考图或修改。" : "⌘ / Ctrl + Enter 发送";
       renderContext();
       renderThread();
