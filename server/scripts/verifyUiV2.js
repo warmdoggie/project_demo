@@ -131,6 +131,7 @@ expect(singleConversationView.includes('id="singleConversationResolution"'), "Co
 expect(singleConversationView.includes('id="singleConversationTransparentBackground"'), "Conversational creation should expose an optional transparent-background selector");
 expect(["1K", "2K", "4K"].every((resolution) => singleConversationView.includes(`value="${resolution}"`)), "Conversational resolution should offer 1K, 2K, and 4K choices");
 expect(singleConversationView.includes('value="gpt-image-2"') && singleConversationView.includes('value="gemini-3-pro-image-preview-official"'), "Conversational creation should offer GPT and Nano image models");
+expect(/<option value="gpt-image-2\.5-flare" selected>GPT Image 2\.5 Flare<\/option>/.test(singleConversationView), "Conversational creation should default to GPT Image 2.5 Flare");
 expect(!singleConversationView.includes('data-product-card-workflow="singleConversation"'), "Conversational creation should not expose product-card selection");
 expect(!singleConversationView.includes('singleConversationProduct') && !singleConversationView.includes('singleConversationAttachmentPanel'), "Conversational creation should not show a product-information popover");
 expect(

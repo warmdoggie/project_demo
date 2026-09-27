@@ -267,6 +267,15 @@ async function main() {
     "The product photo is stated as authoritative when facts are supplied");
   assert.match(single.imagePrompt, /heci BEAUTY/,
     "The must-appear wordmark reaches the compiled prompt");
+  const skinToneBrief = "黑色星期五购物节风格，潮流时尚，欧美女模特，面霜膏体为贴近肤色的颜色。";
+  const briefLockedStyle = compileSuiteSlotPrompt({
+    card: fixture.cards[slotId],
+    plan: slotPlan,
+    contract: { ...fixture.style, userStyleBrief: skinToneBrief },
+    productFacts: branded
+  });
+  assert.match(briefLockedStyle.imagePrompt, new RegExp(skinToneBrief),
+    "The exact user style brief reaches the image prompt so application colour requirements are not lost in L1 extraction");
   assert.throws(() => compileSuiteSlotPrompt({ plan: slotPlan }), (error) => error?.code === "VALIDATION_ERROR",
     "A compile without a card or contract is rejected");
   assert.equal(single.pack.negativeConstraints.some((entry) => entry.sourceRef.startsWith("l0:platform")), true,

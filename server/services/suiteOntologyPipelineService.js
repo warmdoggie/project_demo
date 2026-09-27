@@ -486,7 +486,9 @@ async function compileSuitePlanItems({ planId, actorInput }) {
     targetMarket: brief.targetMarket,
     copyLanguage: brief.copyLanguage
   });
-  const contract = l1.contract;
+  // The model contract must keep the user's brief verbatim. Re-attach the server-owned source here so a
+  // malformed extraction cannot erase a colour or application requirement before deterministic prompt compilation.
+  const contract = { ...l1.contract, userStyleBrief: brief.userStyleBrief };
 
   const cards = buildSlotRoleCards({});
   // L3 — one call decides all six plans, because six plans chosen independently cannot be made to differ
@@ -1199,7 +1201,8 @@ async function generateSuiteFromInput({ input = {}, actorInput } = {}) {
   // L1 — once for the whole suite. `styleInput` is the style brief plus 补充提示词 as a second paragraph,
   // both verbatim; see `composeSuiteStyleInput` for why the two are concatenated rather than summarised.
   const l1 = await extractSuiteStyleContract({ userStyleBrief: styleInput, productFacts, targetMarket: DEFAULT_TARGET_MARKET, copyLanguage: DEFAULT_COPY_LANGUAGE });
-  const contract = l1.contract;
+  // Preserve the exact text that entered L1; the image prompt must not depend on the model echoing it back.
+  const contract = { ...l1.contract, userStyleBrief: styleInput };
 
   const cards = buildSlotRoleCards({});
   // L3 and copy — one call each, for the same reason as the plan path: six independent calls cannot be

@@ -13699,6 +13699,18 @@ body[data-view="skuImage"] .context-task-sidebar [data-generation-task-group="sk
 .suite-studio-slot-state.is-running { color: #3d55ad; background: rgba(240, 244, 255, .92); }
 .suite-studio-slot-state.is-failed { color: #a63a32; background: rgba(252, 236, 234, .92); }
 .suite-studio-slot-row.is-failed { border-color: rgba(212, 87, 78, .35); background: rgba(253, 244, 243, .9); }
+.suite-studio-slot-retry {
+  justify-self: start;
+  padding: 4px 10px;
+  border: 1px solid rgba(82, 110, 200, .35);
+  border-radius: 999px;
+  color: #3d55ad;
+  background: rgba(255, 255, 255, .86);
+  font: inherit;
+  font-size: 11px;
+  cursor: pointer;
+}
+.suite-studio-slot-retry:disabled { cursor: wait; opacity: .65; }
 
 .suite-studio-slot-progress { display: flex; align-items: center; gap: 7px; width: 100%; }
 .suite-studio-slot-bar {

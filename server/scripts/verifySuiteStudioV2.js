@@ -80,6 +80,7 @@ function installFetchStub(generateConfig) {
   window.__holdUrl = null;
   window.__release = null;
   window.__jobCalls = {};
+  window.__retriedSlots = [];
   // Fake per-job status feeds for GET /api/generation-jobs/:id.
   //
   // 出图后的 asset 跟 job 详情一起返回（真实的 generationService.buildGenerationJobDetail 就是这么做的：
@@ -164,7 +165,9 @@ function installFetchStub(generateConfig) {
     }
     if (scenario === "failure") {
       if (index === 0) return runningDetail(jobId);
-      return jobId === "job_6" ? failedDetail(jobId) : succeededDetail(jobId);
+      return jobId === "job_6" && !window.__retriedSlots.includes(`${jobId}-slot`)
+        ? failedDetail(jobId)
+        : succeededDetail(jobId);
     }
     // default: still running, so the first render shows a live non-terminal state.
     return runningDetail(jobId);
@@ -207,6 +210,11 @@ function installFetchStub(generateConfig) {
         success: true,
         data: { assets: Array.from({ length: count }, (_, index) => ({ id: `${prefix}_${index + 1}`, type })) }
       };
+    } else if (/^\/api\/generation-jobs\/[^/]+\/slots\/[^/]+\/retry$/.test(record.url)) {
+      const match = record.url.match(/^\/api\/generation-jobs\/([^/]+)\/slots\/([^/]+)\/retry$/);
+      window.__retriedSlots.push(decodeURIComponent(match[2]));
+      status = 202;
+      payload = { success: true, data: { job: { id: decodeURIComponent(match[1]), status: "running" } } };
     } else if (record.url.startsWith("/api/generation-jobs/")) {
       const jobId = decodeURIComponent(record.url.slice("/api/generation-jobs/".length));
       const index = window.__jobCalls[jobId] || 0;
@@ -432,7 +440,7 @@ async function main() {
     forbid: FORBID,
     productAssetIds: ["asset_p_1", "asset_p_1", ""],
     referenceAssetIds: ["asset_r_1"],
-    modelConfig: { provider: "apimart", model: "gpt-image-2.5-flare" }
+    modelConfig: { provider: "apimart", model: "gpt-image-2.5-flare", resolution: "4K" }
   };
   const body = studio.buildSuiteGeneratePayload(valid);
   deep(Object.keys(body),
@@ -448,10 +456,14 @@ async function main() {
   deep(body.forbid, ["真人模特", "促销角标"], "forbid is split one entry per line");
   deep(body.productAssetIds, ["asset_p_1"], "product asset ids are de-duplicated and never blank");
   deep(body.referenceAssetIds, ["asset_r_1"]);
-  deep(body.modelConfig, { provider: "apimart", model: "gpt-image-2.5-flare" },
+  deep(body.modelConfig, { provider: "apimart", model: "gpt-image-2.5-flare", resolution: "4K" },
     "the selected image provider and model reach the suite generation request");
   eq("volume" in body, false, "a blank volume is omitted rather than sent empty");
   eq("slotIds" in body, false, "slotIds is omitted so the server returns the full six-slot suite");
+  eq(studio.buildSuiteGeneratePayload({ ...valid, modelConfig: { provider: "apimart", model: "gpt-image-2.5-flare" } }).modelConfig.resolution,
+    "2K", "a suite generation defaults to the middle output resolution");
+  eq(studio.buildSuiteGeneratePayload({ ...valid, modelConfig: { provider: "apimart", model: "gpt-image-2.5-flare", resolution: "invalid" } }).modelConfig.resolution,
+    "2K", "an invalid output resolution falls back to the middle option");
 
   // · 每一个能打字的字段，值都必须真的进请求体 ---------------------------------------------------
   // 这是这次改动最该被钉住的一件事：一个用户能打字、值却出不了输入框的字段，只能靠测试发现。
@@ -470,18 +482,6 @@ async function main() {
   // 规格是选填的，填了就必须发出去。
   eq(studio.buildSuiteGeneratePayload({ ...valid, volume: "3.5g" }).volume, "3.5g", "规格 的值填了就发出去");
 
-  const withOptionals = studio.buildSuiteGeneratePayload({ ...valid, volume: " 3.5g ", slotIds: ["hero", "dimensions"] });
-  eq(withOptionals.volume, "3.5g", "a filled volume is included");
-  deep(withOptionals.slotIds, ["hero", "dimensions"], "slotIds is included only when explicitly chosen");
-  eq(studio.buildSuiteGeneratePayload({ taskId: "t", productName: "p", brand: "b", brief: BRIEF, productAssetIds: ["a"] })
-    .referenceAssetIds.length, 0, "referenceAssetIds defaults to an empty list");
-
-  throws(() => studio.buildSuiteGeneratePayload({ productName: "p", brand: "b", brief: BRIEF, productAssetIds: ["a"] }),
-    /缺少套图任务/, "a missing taskId is rejected");
-  throws(() => studio.buildSuiteGeneratePayload({ taskId: "t", brand: "b", brief: BRIEF, productAssetIds: ["a"] }),
-    /产品名称/, "a missing productName is rejected");
-  throws(() => studio.buildSuiteGeneratePayload({ taskId: "t", productName: "p", brief: BRIEF, productAssetIds: ["a"] }),
-    /品牌/, "a missing brand is rejected");
   deep(studio.buildSuiteGeneratePayload({
     ...valid,
     modelConfig: {
@@ -499,6 +499,18 @@ async function main() {
     background: "transparent"
   }, "transparent output stays opt-in in the suite generation payload");
 
+  const withOptionals = studio.buildSuiteGeneratePayload({ ...valid, volume: " 3.5g ", slotIds: ["hero", "dimensions"] });
+  eq(withOptionals.volume, "3.5g", "a filled volume is included");
+  deep(withOptionals.slotIds, ["hero", "dimensions"], "slotIds is included only when explicitly chosen");
+  eq(studio.buildSuiteGeneratePayload({ taskId: "t", productName: "p", brand: "b", brief: BRIEF, productAssetIds: ["a"] })
+    .referenceAssetIds.length, 0, "referenceAssetIds defaults to an empty list");
+
+  throws(() => studio.buildSuiteGeneratePayload({ productName: "p", brand: "b", brief: BRIEF, productAssetIds: ["a"] }),
+    /缺少套图任务/, "a missing taskId is rejected");
+  throws(() => studio.buildSuiteGeneratePayload({ taskId: "t", brand: "b", brief: BRIEF, productAssetIds: ["a"] }),
+    /产品名称/, "a missing productName is rejected");
+  throws(() => studio.buildSuiteGeneratePayload({ taskId: "t", productName: "p", brief: BRIEF, productAssetIds: ["a"] }),
+    /品牌/, "a missing brand is rejected");
   throws(() => studio.buildSuiteGeneratePayload({ taskId: "t", productName: "p", brand: "b", brief: "太短了", productAssetIds: ["a"] }),
     /风格简报/, "a brief shorter than the minimum is rejected");
   throws(() => studio.buildSuiteGeneratePayload({ taskId: "t", productName: "p", brand: "b", brief: "          ", productAssetIds: ["a"] }),
@@ -900,7 +912,7 @@ async function main() {
     deep(calls[3].json.forbid, ["真人模特", "促销角标"]);
     deep(calls[3].json.productAssetIds, ["asset_p_1"], "uploaded product asset ids are forwarded");
     deep(calls[3].json.referenceAssetIds, ["asset_r_1"], "uploaded reference asset ids are forwarded");
-    deep(calls[3].json.modelConfig, { provider: "apimart", model: "gpt-image-2.5-flare" },
+    deep(calls[3].json.modelConfig, { provider: "apimart", model: "gpt-image-2.5-flare", resolution: "2K" },
       "the chosen APIMart model is forwarded to all suite jobs");
     eq("slotIds" in calls[3].json, false, "slotIds stays omitted so the server returns six slots");
 
@@ -1120,6 +1132,14 @@ async function main() {
       { pollIntervalMs: 25 });
     await stubAssetImages(failed);
     await driveToDelivery(failed);
+    eq(await failed.locator("[data-suite-image-resolution]").count(), 1,
+      "the delivery step exposes one output resolution selector");
+    deep(await failed.locator("[data-suite-image-resolution] option").evaluateAll((options) => options.map((option) => option.value)),
+      ["1K", "2K", "4K"], "the output selector offers 1K, 2K and 4K");
+    eq(await failed.locator("[data-suite-transparent-background]").count(), 1,
+      "single mode exposes an optional transparent background toggle");
+    await failed.locator("[data-suite-transparent-background]").check();
+    await failed.locator("[data-suite-image-resolution]").selectOption("4K");
     await failed.locator("[data-suite-generate]").click();
     await failed.waitForFunction(() => document.querySelector("[data-suite-overall-percent]")?.textContent === "100%");
     eq(await failed.locator('[data-suite-result-slot="dimensions"] .suite-studio-slot-state').innerText(), "失败",
@@ -1138,6 +1158,20 @@ async function main() {
     ok(/没有生成成功/.test(await failed.locator('[data-suite-result-slot="dimensions"] [data-suite-slot-placeholder]').innerText()),
       "失败的那一格说明这一张没成，而不是空着");
     eq(await failed.locator("[data-suite-result] [data-suite-slot-image]").count(), 5, "成功的那五张照样显示出来");
+    const failedGenerateCall = await failed.evaluate(() => window.__calls.find((call) => call.url === "/api/suite-studio/generate"));
+    eq(failedGenerateCall.json.modelConfig.resolution, "4K", "the selected output resolution reaches the suite request");
+    deep({
+      outputFormat: failedGenerateCall.json.modelConfig.outputFormat,
+      background: failedGenerateCall.json.modelConfig.background
+    }, { outputFormat: "png", background: "transparent" },
+    "the optional transparent toggle reaches the suite request");
+    eq(await failed.locator('[data-suite-result-slot="dimensions"] [data-suite-slot-retry]').count(), 1,
+      "a failed slot exposes an in-place retry action");
+    await failed.locator('[data-suite-result-slot="dimensions"] [data-suite-slot-retry]').click();
+    await failed.waitForFunction(() => window.__calls.some((call) => /\/api\/generation-jobs\/job_6\/slots\/job_6-slot\/retry$/.test(call.url)));
+    await failed.waitForFunction(() => document.querySelector('[data-suite-result-slot="dimensions"] .suite-studio-slot-state')?.textContent === "已完成");
+    eq(await failed.locator('[data-suite-result-slot="dimensions"] [data-suite-slot-retry]').count(), 0,
+      "the retry action disappears after the failed slot succeeds");
     await failed.waitForTimeout(150);
     const failedCalls = await generationJobCalls(failed);
     await failed.waitForTimeout(250);

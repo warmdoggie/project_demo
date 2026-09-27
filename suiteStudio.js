@@ -22,6 +22,8 @@
   const CLAIM_LIMIT = 200;
   const IDENTITY_LIMIT = 120;
   const UPLOAD_CHUNK = 8;
+  const IMAGE_RESOLUTIONS = Object.freeze(["1K", "2K", "4K"]);
+  const DEFAULT_IMAGE_RESOLUTION = "2K";
 
   // Server-facing asset types. `product_white_bg` is the existing product-identity type for the
   // suite workflow (app.js uploadAssetContext) and `reference_layout` is the existing style type.
@@ -217,6 +219,11 @@
     return result;
   }
 
+  function normalizeImageResolution(value) {
+    const normalized = String(value ?? "").trim().toUpperCase();
+    return IMAGE_RESOLUTIONS.includes(normalized) ? normalized : DEFAULT_IMAGE_RESOLUTION;
+  }
+
   function formatStyleSummary(value) {
     if (typeof value === "string") return value.trim();
     if (!value || typeof value !== "object" || Array.isArray(value)) return "";
@@ -282,6 +289,7 @@
     const slotIds = parseLineList(input.slotIds);
     const modelProvider = String(input.modelConfig?.provider ?? "").trim();
     const model = String(input.modelConfig?.model ?? "").trim();
+    const resolution = normalizeImageResolution(input.modelConfig?.resolution);
 
     if (!taskId) throw new Error("缺少套图任务，请重新进入本页再试。");
     if (!productName) throw new Error("请先填写产品名称。");
@@ -308,6 +316,7 @@
       payload.modelConfig = {
         provider: modelProvider,
         model,
+        resolution,
         ...(new Set(["png", "jpeg", "webp"]).has(outputFormat) ? { outputFormat } : {}),
         ...(new Set(["transparent", "opaque", "auto"]).has(background) ? { background } : {})
       };
@@ -708,6 +717,7 @@
     const noteTimers = new Map();
     const generations = new Map();
     const selectedImageModels = new Map();
+    const selectedImageResolutions = new Map();
     const selectedTransparentBackgrounds = new Map();
     const persistence = injectedPersistence || (globalThis.indexedDB?.open
       ? createSuiteStudioPersistence({ indexedDB: globalThis.indexedDB })
@@ -759,6 +769,7 @@
           ...state.snapshotTask(id),
           generation: generations.get(id) || { status: "idle" },
           selectedImageModelId: selectedImageModels.get(id) || "",
+          selectedImageResolution: selectedImageResolutions.get(id) || DEFAULT_IMAGE_RESOLUTION,
           transparentBackground: selectedTransparentBackgrounds.get(id) === true
         }))
       };
@@ -798,6 +809,7 @@
         }
         generations.set(id, generation);
         selectedImageModels.set(id, String(record.selectedImageModelId || ""));
+        selectedImageResolutions.set(id, normalizeImageResolution(record.selectedImageResolution));
         selectedTransparentBackgrounds.set(id, record.transparentBackground === true);
       });
       if (!taskIds.length) return false;
@@ -903,6 +915,7 @@
         slotId,
         label: slotLabel(slotId),
         jobId: String(job?.jobId || "").trim(),
+        generationSlotId: "",
         versionId: String(job?.versionId || "").trim(),
         submitted,
         status,
@@ -961,6 +974,7 @@
       const version = versionForSlot(slot, versions);
       return {
         ...entry,
+        generationSlotId: String(slot?.id || entry.generationSlotId || "").trim(),
         versionId: String(slot?.versionId || version?.id || entry.versionId || "").trim(),
         status,
         slotStatus,
@@ -988,7 +1002,8 @@
     function pollSignature(entries) {
       return JSON.stringify(entries.map((entry) => [
         entry.slotId, entry.jobId, entry.versionId, entry.status, entry.slotStatus,
-        entry.progress, entry.finished, entry.failed, entry.stalled, entry.errorMessage, entry.imageUrl
+        entry.generationSlotId, entry.progress, entry.finished, entry.failed, entry.retrying,
+        entry.stalled, entry.errorMessage, entry.imageUrl
       ]));
     }
 
@@ -1402,6 +1417,9 @@
       const promptPanel = imagePrompt
         ? `<details class="suite-studio-slot-prompt"><summary>查看 Prompt</summary><textarea rows="8" readonly aria-label="${escapeHtml(entry.label)}实际执行 Prompt">${escapeHtml(imagePrompt)}</textarea></details>`
         : "";
+      const retryAction = entry.failed && entry.jobId && entry.generationSlotId
+        ? `<button type="button" class="suite-studio-slot-retry" data-suite-slot-retry="${escapeHtml(entry.slotId)}"${entry.retrying ? " disabled" : ""}>${entry.retrying ? "正在重试…" : "重试此图"}</button>`
+        : "";
       return `<li class="suite-studio-slot-row${entry.failed ? " is-failed" : ""}" data-suite-result-slot="${escapeHtml(entry.slotId)}" data-suite-slot-job="${escapeHtml(entry.jobId)}" data-suite-slot-version="${escapeHtml(entry.versionId || "")}" data-suite-slot-state="${escapeHtml(entry.status)}">
             <span class="suite-studio-slot-name">${escapeHtml(entry.label)}</span>
             ${renderSlotImage(entry)}
@@ -1410,6 +1428,7 @@
             <span class="suite-studio-slot-headline">${escapeHtml(headline)}</span>
             ${promptPanel}
             ${errorLine}
+            ${retryAction}
           </li>`;
     }
 
@@ -1574,6 +1593,7 @@
 
     function renderGenerateBar(gen, task) {
       const running = ["running", "cancelling", "interrupted"].includes(gen.status);
+      const resolution = normalizeImageResolution(selectedImageResolutions.get(activeTaskId));
       const transparentOption = task?.mode === "single"
         ? `<label class="image-model-control suite-studio-transparent-control"><input type="checkbox" data-suite-transparent-background${selectedTransparentBackgrounds.get(activeTaskId) === true ? " checked" : ""}${running ? " disabled" : ""}><span>&#x900f;&#x660e;&#x80cc;&#x666f;</span></label>`
         : "";
@@ -1581,6 +1601,12 @@
           <label class="image-model-control suite-studio-image-model-control">
             <span>本次生图模型</span>
             <select data-suite-image-model aria-label="本次套图生图模型"></select>
+          </label>
+          <label class="image-model-control suite-studio-image-resolution-control">
+            <span>生成尺寸</span>
+            <select data-suite-image-resolution aria-label="本次套图生成尺寸"${running ? " disabled" : ""}>
+              ${IMAGE_RESOLUTIONS.map((item) => `<option value="${item}"${item === resolution ? " selected" : ""}>${item}</option>`).join("")}
+            </select>
           </label>
           ${transparentOption}
           <button type="button" class="suite-studio-next suite-studio-generate" data-suite-generate${running ? " disabled" : ""}>${running ? "生成中…" : "生成套图"}${running ? "" : " <span>→</span>"}</button>
@@ -1937,6 +1963,7 @@
           referenceAssetIds,
           modelConfig: selectedModelConfig && {
             ...selectedModelConfig,
+            resolution: normalizeImageResolution(root.querySelector("[data-suite-image-resolution]")?.value),
             ...(transparentBackground
               ? { outputFormat: "png", background: "transparent" }
               : {})
@@ -1956,6 +1983,46 @@
         if (generationControllers.get(genTaskId) === controller) generationControllers.delete(genTaskId);
       }
       syncDelivery();
+    }
+
+    async function retrySuiteSlot(slotId) {
+      const taskIdToRetry = activeTaskId;
+      const currentEntries = readPollEntries(taskIdToRetry) || [];
+      const entry = currentEntries.find((candidate) => candidate.slotId === slotId);
+      if (!entry?.jobId || !entry.generationSlotId || entry.retrying) return;
+
+      const queuedEntry = {
+        ...entry,
+        status: "queued",
+        slotStatus: "queued",
+        progress: 0,
+        finished: false,
+        done: false,
+        failed: false,
+        stalled: false,
+        retrying: true,
+        errorMessage: ""
+      };
+      writePollEntries(taskIdToRetry, currentEntries.map((candidate) => (
+        candidate.slotId === slotId ? queuedEntry : candidate
+      )));
+      try {
+        await request(`/api/generation-jobs/${encodeURIComponent(entry.jobId)}/slots/${encodeURIComponent(entry.generationSlotId)}/retry`, {
+          method: "POST"
+        });
+        const latest = readPollEntries(taskIdToRetry) || [];
+        writePollEntries(taskIdToRetry, latest.map((candidate) => (
+          candidate.slotId === slotId ? { ...candidate, retrying: false } : candidate
+        )));
+        resumeSuitePoll(taskIdToRetry);
+      } catch (error) {
+        const latest = readPollEntries(taskIdToRetry) || [];
+        writePollEntries(taskIdToRetry, latest.map((candidate) => (
+          candidate.slotId === slotId
+            ? { ...candidate, status: "failed", slotStatus: "failed", finished: true, done: true, failed: true, retrying: false, errorMessage: readableGenerationError(error) }
+            : candidate
+        )));
+      }
     }
 
     async function pollSuiteRevisionJob(jobId, signal, onUpdate) {
@@ -2192,6 +2259,11 @@
         scheduleWorkspaceSave();
         return;
       }
+      const retrySlot = event.target.closest("[data-suite-slot-retry]");
+      if (retrySlot) {
+        void retrySuiteSlot(retrySlot.dataset.suiteSlotRetry);
+        return;
+      }
       const resultSlot = event.target.closest("[data-suite-result-slot]");
       if (resultSlot) {
         const revision = readSuiteRevisionState(activeTaskId);
@@ -2329,6 +2401,12 @@
         scheduleWorkspaceSave();
         return;
       }
+      const resolutionSelect = event.target.closest?.("[data-suite-image-resolution]");
+      if (resolutionSelect) {
+        selectedImageResolutions.set(activeTaskId, normalizeImageResolution(resolutionSelect.value));
+        scheduleWorkspaceSave();
+        return;
+      }
       const transparentBackground = event.target.closest?.("[data-suite-transparent-background]");
       if (transparentBackground) {
         selectedTransparentBackgrounds.set(activeTaskId, transparentBackground.checked === true);
@@ -2437,6 +2515,8 @@
     CLAIM_LIMIT,
     IMAGE_FIELDS,
     IMAGE_LIMITS,
+    IMAGE_RESOLUTIONS,
+    DEFAULT_IMAGE_RESOLUTION,
     PRODUCT_ASSET_TYPE,
     PROMPT_LIMIT,
     REFERENCE_ASSET_TYPE,
@@ -2455,6 +2535,7 @@
     isTerminalStatus,
     mount,
     parseLineList,
+    normalizeImageResolution,
     slotLabel,
     slotStatusLabel,
     suiteFailedCount,

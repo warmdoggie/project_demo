@@ -201,6 +201,11 @@ function renderImagePrompt({ facts, styleEn, card, plan, contract, platformNegat
   if (productFactLines.length) subject.push(productFactLines.join("; ") + ".");
   paragraphs.push(subject.join(" "));
 
+  const userStyleBrief = String(contract.userStyleBrief || "").trim();
+  if (userStyleBrief) {
+    paragraphs.push(`Follow the user's exact style brief, especially any specified product application or swatch colour; do not replace it with an inferred palette: ${userStyleBrief}`);
+  }
+
   // The contract's own lines are already descriptive sentences, so they are reused rather than
   // re-authored: one source of truth, two renderings.
   paragraphs.push(styleEn.join(" "));

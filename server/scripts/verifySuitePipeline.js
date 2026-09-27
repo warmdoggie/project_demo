@@ -335,8 +335,10 @@ async function main() {
     assert.equal(prompt.imagePrompt.includes("【"), false, "The image prompt carries no section headers");
     assert.equal(prompt.imagePrompt.includes("（D0"), false, "The image prompt carries no field ids");
     assert.equal(/Palette:|Lighting:/.test(prompt.imagePrompt), true, "The image prompt states the shared style in English");
-    assert.equal(/[\u4e00-\u9fff]/.test(prompt.imagePrompt), false,
-      "The image prompt carries no Chinese at all — it goes straight to the generator");
+    assert.equal(prompt.imagePrompt.includes(style.userStyleBrief), true,
+      "The image prompt preserves the exact user style brief");
+    assert.equal(/[\u4e00-\u9fff]/.test(prompt.imagePrompt.replace(style.userStyleBrief, "")), false,
+      "Only the exact user style brief may contribute Chinese to the image prompt");
     assert.equal(prompt.imagePrompt.includes("must be in English"), true, "The image prompt pins the on-image copy language");
     assert.match(prompt.imagePrompt, /Halloween/i,
       "The final image prompt retains the named creative theme");
@@ -434,8 +436,8 @@ async function main() {
     "Product identity locks are stated in English");
   assert.equal(withFacts.prompts[0].imagePrompt.includes("shade: #657 dusty rose"), true,
     "Fact values are passed through verbatim");
-  assert.equal(/[\u4e00-\u9fff]/.test(withFacts.prompts[0].imagePrompt), false,
-    "An English registry yields an all-English image prompt");
+  assert.equal(/[\u4e00-\u9fff]/.test(withFacts.prompts[0].imagePrompt.replace(style.userStyleBrief, "")), false,
+    "An English registry adds no Chinese outside the preserved user style brief");
 
   const withChineseDimensionLabel = compileSuitePrompts({
     cards: measured,
@@ -448,8 +450,8 @@ async function main() {
     "The auditable structured prompt preserves the user's original dimension fact");
   assert.equal(withChineseDimensionLabel.prompts[0].imagePrompt.includes("dimensions: 5ml; height 7cm"), true,
     "The English image prompt renders Chinese dimension notation as measurement semantics, not drawable Chinese text");
-  assert.equal(/[\u4e00-\u9fff]/.test(withChineseDimensionLabel.prompts[0].imagePrompt), false,
-    "A Chinese dimension label does not leak into the image generator prompt");
+  assert.equal(/[\u4e00-\u9fff]/.test(withChineseDimensionLabel.prompts[0].imagePrompt.replace(style.userStyleBrief, "")), false,
+    "A Chinese dimension label does not leak outside the preserved user style brief");
 
   // ---- copy layer: the words that actually appear in the image --------------------------------
   assert.equal(countUnits("Dusty Rose, Matte Finish", "en"), 4, "Words are counted for a Latin script");
