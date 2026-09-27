@@ -30,6 +30,17 @@
     };
   }
 
+  function resizePromptInput(input) {
+    if (!input?.style) return;
+    input.style.height = "auto";
+    const computedStyle = input.ownerDocument?.defaultView?.getComputedStyle?.(input);
+    const maxHeight = Number.parseFloat(computedStyle?.maxHeight);
+    const contentHeight = Number(input.scrollHeight) || 0;
+    const height = Number.isFinite(maxHeight) ? Math.min(contentHeight, maxHeight) : contentHeight;
+    input.style.height = `${height}px`;
+    input.style.overflowY = Number.isFinite(maxHeight) && contentHeight > maxHeight ? "auto" : "hidden";
+  }
+
   function createWorkspaceStore() {
     const partitions = new Map();
     let activeKey = null;
@@ -815,6 +826,7 @@
       editorCancel?.addEventListener("click", closeLocalEditor);
     }
 
+    promptInput.addEventListener("input", () => resizePromptInput(promptInput));
     clearEditRegionButton?.addEventListener("click", () => {
       controller.clearEditRegion();
       syncPartition();
@@ -908,6 +920,7 @@
         formStates.set(operationKey, { ...completedForm, promptText: "" });
         if (!workspaceStore.isActive(operationRef) || controller !== operationController) return;
         promptInput.value = "";
+        resizePromptInput(promptInput);
         syncActiveForm();
         status.textContent = "已完成。继续输入要求即可基于对话框附件修改。";
         submitButton.textContent = "发送修改";
@@ -934,6 +947,7 @@
         ? formStates.get(workspaceKey(activeRef)) || defaultFormState
         : defaultFormState;
       promptInput.value = formState.promptText || "";
+      resizePromptInput(promptInput);
       modelInput.value = formState.model || defaultFormState.model;
       ratioInput.value = formState.ratio || defaultFormState.ratio;
       resolutionInput.value = formState.resolution || defaultFormState.resolution;
@@ -1084,5 +1098,5 @@
     };
   }
 
-  return { createController, createWorkspaceStore, mount, workspaceKey };
+  return { createController, createWorkspaceStore, mount, resizePromptInput, workspaceKey };
 }));

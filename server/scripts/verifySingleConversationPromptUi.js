@@ -1,0 +1,47 @@
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const path = require("node:path");
+const { resizePromptInput } = require("../../singleConversationWorkspace.js");
+
+function createPromptInput(scrollHeight) {
+  return {
+    scrollHeight,
+    style: {},
+    ownerDocument: {
+      defaultView: {
+        getComputedStyle() {
+          return { maxHeight: "266px" };
+        }
+      }
+    }
+  };
+}
+
+assert.equal(typeof resizePromptInput, "function",
+  "The conversation workspace must expose the prompt auto-resize behavior");
+
+{
+  const input = createPromptInput(180);
+  resizePromptInput(input);
+  assert.equal(input.style.height, "180px",
+    "A prompt shorter than twelve lines should grow to its content height");
+  assert.equal(input.style.overflowY, "hidden",
+    "A prompt within the twelve-line limit should not show a scrollbar");
+}
+
+{
+  const input = createPromptInput(320);
+  resizePromptInput(input);
+  assert.equal(input.style.height, "266px",
+    "A prompt beyond twelve lines should stop growing at the twelve-line height");
+  assert.equal(input.style.overflowY, "auto",
+    "A prompt beyond twelve lines should scroll inside the fixed-height field");
+}
+
+const styles = fs.readFileSync(path.join(__dirname, "../../styles.css"), "utf8");
+assert.match(styles, /\.single-conversation-composer textarea[^\{]*\{[^}]*max-height:\s*calc\(1\.45em \* 12 \+ 26px\)/s,
+  "The conversation prompt CSS must cap the field at twelve lines");
+assert.match(styles, /\.single-conversation-composer textarea[^\{]*\{[^}]*resize:\s*none/s,
+  "The conversation prompt CSS must keep the twelve-line height fixed");
+
+console.log(JSON.stringify({ ok: true, cases: 2 }, null, 2));

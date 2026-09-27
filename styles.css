@@ -12775,7 +12775,7 @@ body[data-view="singleConversation"] .main { height: calc(100vh - 36px); overflo
 .single-conversation-edit-context { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin: 0 4px 6px; padding: 8px 10px; border: 1px solid rgba(108, 130, 203, .35); border-radius: 10px; color: #536bb9; background: rgba(233, 238, 252, .74); font-size: 12px; }
 .single-conversation-edit-context[hidden] { display: none; }
 .single-conversation-edit-context button { border: 0; color: #536bb9; background: transparent; cursor: pointer; font-weight: 700; }
-.single-conversation-composer textarea { width: 100%; min-height: 48px; max-height: 160px; padding: 12px 14px; border: 1px solid rgba(218, 225, 238, .94); border-radius: 11px; outline: 0; resize: vertical; color: var(--text); background: rgba(255, 255, 255, .98); line-height: 1.45; box-sizing: border-box; }
+.single-conversation-composer textarea { width: 100%; min-height: 48px; max-height: calc(1.45em * 12 + 26px); padding: 12px 14px; border: 1px solid rgba(218, 225, 238, .94); border-radius: 11px; outline: 0; resize: none; overflow-y: hidden; color: var(--text); background: rgba(255, 255, 255, .98); line-height: 1.45; box-sizing: border-box; }
 .single-conversation-composer textarea:focus { border-color: rgba(111, 143, 224, .72); box-shadow: 0 0 0 3px rgba(111, 143, 224, .12); }
 .single-conversation-composer > .single-conversation-composer-actions { display: flex; align-items: center; gap: 9px; min-height: 36px; padding: 8px 0 0; }
 .single-conversation-composer small { min-width: 0; margin-left: auto; overflow: hidden; color: var(--muted); text-overflow: ellipsis; white-space: nowrap; }
