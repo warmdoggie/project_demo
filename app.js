@@ -3601,6 +3601,8 @@ async function reuseLibraryAssets(taskId, inputId, type, metadata = {}, selected
 }
 
 async function createBackendGeneration(task, assets, input) {
+  const selectedModel = selectedImageModelConfig("singleImageModelSelect");
+  const transparentBackground = document.querySelector("#singleTransparentBackground")?.checked === true;
   const data = await apiRequest(`/api/tasks/${task.id}/generation-jobs`, {
     method: "POST",
     body: {
@@ -3612,9 +3614,12 @@ async function createBackendGeneration(task, assets, input) {
       },
       inputAssetIds: assets.map((asset) => asset.id),
       modelConfig: {
-        ...selectedImageModelConfig("singleImageModelSelect"),
+        ...selectedModel,
         size: input.size || "1:1",
-        quality: "high"
+        quality: "high",
+        ...(transparentBackground
+          ? { outputFormat: "png", background: "transparent" }
+          : {})
       },
       requestedCount: input.requestedCount || 1,
       imageType: input.imageType || "main",
@@ -5512,6 +5517,7 @@ function captureSingleDraft() {
     layout: document.querySelector("#singleLayout")?.value || "flexible",
     revisionText: document.querySelector("#singleRevisionPrompt").value,
     promptSource: singleWorkspaceRuntime.promptSource,
+    transparentBackground: document.querySelector("#singleTransparentBackground")?.checked === true,
     selectedTargets: [...singleWorkspaceRuntime.selectedTargets],
     selectedAssets,
     attachments
@@ -5530,6 +5536,9 @@ async function restoreSingleDraft(draft, context = {}) {
   document.querySelector("#singlePrompt").value = snapshot.prompt || "";
   document.querySelector("#singleImageType").value = snapshot.imageType || "main";
   if (document.querySelector("#singleLayout")) document.querySelector("#singleLayout").value = snapshot.layout || "flexible";
+  if (document.querySelector("#singleTransparentBackground")) {
+    document.querySelector("#singleTransparentBackground").checked = snapshot.transparentBackground === true;
+  }
   document.querySelector("#singleRevisionPrompt").value = snapshot.revisionText || "";
   singleWorkspaceRuntime.promptSource = snapshot.promptSource === "ai" ? "ai" : "manual";
   singleWorkspaceRuntime.selectedTargets = new Set(snapshot.selectedTargets);

@@ -482,6 +482,23 @@ async function main() {
     /产品名称/, "a missing productName is rejected");
   throws(() => studio.buildSuiteGeneratePayload({ taskId: "t", productName: "p", brief: BRIEF, productAssetIds: ["a"] }),
     /品牌/, "a missing brand is rejected");
+  deep(studio.buildSuiteGeneratePayload({
+    ...valid,
+    modelConfig: {
+      provider: "apimart",
+      model: "gpt-image-2.5-flare",
+      resolution: "2K",
+      outputFormat: "png",
+      background: "transparent"
+    }
+  }).modelConfig, {
+    provider: "apimart",
+    model: "gpt-image-2.5-flare",
+    resolution: "2K",
+    outputFormat: "png",
+    background: "transparent"
+  }, "transparent output stays opt-in in the suite generation payload");
+
   throws(() => studio.buildSuiteGeneratePayload({ taskId: "t", productName: "p", brand: "b", brief: "太短了", productAssetIds: ["a"] }),
     /风格简报/, "a brief shorter than the minimum is rejected");
   throws(() => studio.buildSuiteGeneratePayload({ taskId: "t", productName: "p", brand: "b", brief: "          ", productAssetIds: ["a"] }),

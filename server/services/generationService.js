@@ -519,7 +519,13 @@ function normalizeInput(task, input = {}) {
       size: normalizeString(input.modelConfig?.size) || "1:1",
       resolution: normalizeString(input.modelConfig?.resolution),
       quality: normalizeString(input.modelConfig?.quality) || "high",
-      seed: Number.isFinite(Number(input.modelConfig?.seed)) ? Number(input.modelConfig.seed) : undefined
+      seed: Number.isFinite(Number(input.modelConfig?.seed)) ? Number(input.modelConfig.seed) : undefined,
+      ...(normalizeString(input.modelConfig?.outputFormat)
+        ? { outputFormat: normalizeString(input.modelConfig.outputFormat).toLowerCase() }
+        : {}),
+      ...(normalizeString(input.modelConfig?.background)
+        ? { background: normalizeString(input.modelConfig.background).toLowerCase() }
+        : {})
     },
     parentVersionId: normalizeString(input.parentVersionId),
     canvasSlotId: normalizeString(input.canvasSlotId),

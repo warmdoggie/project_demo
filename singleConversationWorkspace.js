@@ -364,6 +364,7 @@
     const modelInput = root.querySelector("#singleConversationModel");
     const ratioInput = root.querySelector("#singleConversationRatio");
     const resolutionInput = root.querySelector("#singleConversationResolution");
+    const transparentBackgroundInput = root.querySelector("#singleConversationTransparentBackground");
     const contextCount = root.querySelector("#singleConversationContextCount");
     const contextList = root.querySelector("#singleConversationContextList");
     const thread = root.querySelector("#singleConversationThread");
@@ -389,7 +390,8 @@
       promptText: "",
       model: modelInput.value,
       ratio: ratioInput.value,
-      resolution: resolutionInput.value
+      resolution: resolutionInput.value,
+      transparentBackground: transparentBackgroundInput?.checked === true
     };
 
     function currentFormState() {
@@ -397,7 +399,8 @@
         promptText: promptInput.value,
         model: modelInput.value,
         ratio: ratioInput.value,
-        resolution: resolutionInput.value
+        resolution: resolutionInput.value,
+        transparentBackground: transparentBackgroundInput?.checked === true
       };
     }
 
@@ -463,6 +466,9 @@
         Number(a.versionNumber || 0) - Number(b.versionNumber || 0)
         || String(a.createdAt || "").localeCompare(String(b.createdAt || ""))
       ));
+      const jobsById = new Map((detail?.jobs || [])
+        .filter((job) => job?.id)
+        .map((job) => [job.id, job]));
       const fixedFiles = sourceAssets.map((asset, index) => ({
         id: asset.id,
         name: asset.originalName || asset.fileName || `image-${index + 1}`,
@@ -472,8 +478,13 @@
       const turns = versions.map((version, index) => {
         const asset = assets.find((candidate) => candidate.id === version.assetId) || null;
         const revision = revisionByResultVersionId.get(version.id);
+        const jobPrompt = jobsById.get(version.jobId)?.prompt;
+        const persistedPrompt = typeof jobPrompt === "string"
+          ? jobPrompt
+          : jobPrompt?.userPrompt || jobPrompt?.renderedPromptText;
         return {
           prompt: revision?.instruction
+            || persistedPrompt
             || (index ? "已恢复的修改轮次" : detail?.task?.brief?.promptText || "已恢复的首轮生成"),
           version,
           asset,
@@ -844,6 +855,7 @@
       const operationModel = modelInput.value;
       const operationRatio = ratioInput.value;
       const operationResolution = resolutionInput.value;
+      const operationTransparentBackground = transparentBackgroundInput?.checked === true;
       let operationKey = workspaceKey(operationRef);
       const operationEpoch = lifecycleEpoch;
       const assertCurrent = () => {
@@ -861,7 +873,10 @@
           modelConfig: {
             model: operationModel,
             size: operationRatio,
-            resolution: operationResolution
+            resolution: operationResolution,
+            ...(operationTransparentBackground
+              ? { outputFormat: "png", background: "transparent" }
+              : {})
           },
           onTaskCreated: async (task) => {
             if (operationRef.source !== "local-draft") return;
@@ -922,6 +937,7 @@
       modelInput.value = formState.model || defaultFormState.model;
       ratioInput.value = formState.ratio || defaultFormState.ratio;
       resolutionInput.value = formState.resolution || defaultFormState.resolution;
+      if (transparentBackgroundInput) transparentBackgroundInput.checked = formState.transparentBackground === true;
       const state = controller.getState();
       submitButton.disabled = state.phase === "generating";
       submitButton.textContent = state.latestVersion ? "发送修改" : "生成第一张";
@@ -943,7 +959,8 @@
         promptText: saved.promptText || "",
         model: saved.model,
         ratio: saved.ratio,
-        resolution: saved.resolution
+        resolution: saved.resolution,
+        transparentBackground: saved.transparentBackground === true
       });
       if (initialState.fixedFiles?.some((entry) => entry?.file)) {
         dirtyContextKeys.add(workspaceKey(workspaceRef));

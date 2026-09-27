@@ -1,6 +1,7 @@
 const dns = require("dns").promises;
 const net = require("net");
 const OpenAI = require("openai");
+const sharp = require("sharp");
 const { Agent, ProxyAgent, fetch: undiciFetch, setGlobalDispatcher } = require("undici");
 const { createHttpError } = require("../utils/errors");
 const { assetToDataUrl } = require("../services/imageContentService");
@@ -722,6 +723,123 @@ function imageOutputFromBase64(base64Image, index, prefix = "openai", mimeType =
   };
 }
 
+function transparentBackgroundRequested(input) {
+  return String(input?.modelConfig?.background || "").trim().toLowerCase() === "transparent";
+}
+
+function transparentOutputError(message) {
+  const error = new Error(message);
+  error.code = "TRANSPARENT_OUTPUT_UNAVAILABLE";
+  error.failureCategory = "validation";
+  return error;
+}
+
+async function ensureTransparentImage(image, input, providerLabel, model) {
+  if (!transparentBackgroundRequested(input)) return image;
+
+  let decoded;
+  try {
+    decoded = await sharp(image.body).ensureAlpha().raw().toBuffer({ resolveWithObject: true });
+  } catch (error) {
+    throw transparentOutputError(`${providerLabel} transparent output could not be decoded: ${error.message}`);
+  }
+
+  const { data, info } = decoded;
+  const { width, height } = info;
+  const pixelCount = width * height;
+  const channelOffset = (index) => index * 4;
+  let transparentPixelCount = 0;
+  for (let index = 0; index < pixelCount; index += 1) {
+    if (data[channelOffset(index) + 3] < 255) transparentPixelCount += 1;
+  }
+  if (transparentPixelCount > 0) return image;
+
+  const isBackgroundCandidate = (index) => {
+    const offset = channelOffset(index);
+    const red = data[offset];
+    const green = data[offset + 1];
+    const blue = data[offset + 2];
+    const minimum = Math.min(red, green, blue);
+    const maximum = Math.max(red, green, blue);
+    return maximum - minimum <= 10 && minimum >= 180;
+  };
+
+  const borderValues = [];
+  const borderIndexes = [];
+  const addBorderPixel = (x, y) => {
+    const index = y * width + x;
+    borderIndexes.push(index);
+    if (isBackgroundCandidate(index)) {
+      borderValues.push(data[channelOffset(index)]);
+    }
+  };
+  for (let x = 0; x < width; x += 1) {
+    addBorderPixel(x, 0);
+    if (height > 1) addBorderPixel(x, height - 1);
+  }
+  for (let y = 1; y < height - 1; y += 1) {
+    addBorderPixel(0, y);
+    if (width > 1) addBorderPixel(width - 1, y);
+  }
+  const borderMinimum = borderValues.length ? Math.min(...borderValues) : 0;
+  const borderMaximum = borderValues.length ? Math.max(...borderValues) : 0;
+  let borderTransitions = 0;
+  for (let index = 1; index < borderIndexes.length; index += 1) {
+    const previous = borderIndexes[index - 1];
+    const current = borderIndexes[index];
+    if (isBackgroundCandidate(previous) && isBackgroundCandidate(current)
+      && Math.abs(data[channelOffset(previous)] - data[channelOffset(current)]) >= 8) {
+      borderTransitions += 1;
+    }
+  }
+  const checkerboardDetected = borderValues.length >= Math.floor(borderIndexes.length * 0.85)
+    && borderMaximum - borderMinimum >= 8
+    && borderTransitions >= Math.max(4, Math.floor(borderIndexes.length * 0.03));
+  if (!checkerboardDetected) {
+    throw transparentOutputError(
+      `${providerLabel} returned an opaque image for transparent background mode (${model}); refusing to save a false-transparent PNG`
+    );
+  }
+
+  const visited = new Uint8Array(pixelCount);
+  const queue = new Int32Array(pixelCount);
+  let queueHead = 0;
+  let queueTail = 0;
+  const enqueue = (index) => {
+    if (visited[index] || !isBackgroundCandidate(index)) return;
+    visited[index] = 1;
+    queue[queueTail] = index;
+    queueTail += 1;
+  };
+  for (const index of borderIndexes) enqueue(index);
+  while (queueHead < queueTail) {
+    const index = queue[queueHead];
+    queueHead += 1;
+    const x = index % width;
+    const y = Math.floor(index / width);
+    if (x > 0) enqueue(index - 1);
+    if (x + 1 < width) enqueue(index + 1);
+    if (y > 0) enqueue(index - width);
+    if (y + 1 < height) enqueue(index + width);
+  }
+  if (queueTail < Math.floor(pixelCount * 0.1)) {
+    throw transparentOutputError(
+      `${providerLabel} transparent output background could not be validated (${model}); refusing to save the image`
+    );
+  }
+  for (let index = 0; index < queueTail; index += 1) {
+    data[channelOffset(queue[index]) + 3] = 0;
+  }
+  const body = await sharp(data, { raw: { width, height, channels: 4 } }).png().toBuffer();
+  return {
+    ...image,
+    body,
+    fileName: String(image.fileName || "generated.png").replace(/\.[^.]+$/, ".png"),
+    mimeType: "image/png",
+    size: body.length
+  };
+}
+
 async function responseBodyWithinLimit(response, maxBytes) {
   const contentLength = Number(response.headers.get("content-length"));
   if (Number.isFinite(contentLength) && contentLength > maxBytes) {
@@ -1043,14 +1161,15 @@ async function generateWithConfig(input, config = {}) {
     const payload = imagePayloadFromItem(image);
 
     if (payload?.type === "base64") {
-      const image = imageOutputFromBase64(
+      const decodedImage = imageOutputFromBase64(
         payload.base64,
         index,
         config.filePrefix || providerLabel,
         payload.mimeType || "image/png"
       );
+      const normalizedImage = await ensureTransparentImage(decodedImage, input, providerLabel, model);
       return {
-        ...image,
+        ...normalizedImage,
         metadata: {
           provider: providerLabel,
           sourceProvider: providerLabel,
@@ -1062,14 +1181,20 @@ async function generateWithConfig(input, config = {}) {
     }
 
     if (payload?.type === "url") {
+      if (transparentBackgroundRequested(input) && !config.downloadExternalImages) {
+        throw transparentOutputError(
+          `${providerLabel} transparent background mode requires downloading the generated image for alpha validation`
+        );
+      }
       if (config.downloadExternalImages) {
-        const image = await downloadGeneratedImage(payload.url, {
+        const downloadedImage = await downloadGeneratedImage(payload.url, {
           index,
           prefix: config.filePrefix || providerLabel,
           fetchImpl: config.downloadFetchImpl
         });
+        const normalizedImage = await ensureTransparentImage(downloadedImage, input, providerLabel, model);
         return {
-          ...image,
+          ...normalizedImage,
           metadata: {
             provider: providerLabel,
             sourceProvider: providerLabel,

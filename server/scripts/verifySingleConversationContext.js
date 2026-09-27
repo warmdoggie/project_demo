@@ -309,6 +309,7 @@ async function verifyGeneratedConversationImageOpensPreview() {
   const ids = [
     "singleConversationForm", "singleConversationPrompt", "singleConversationFiles",
     "singleConversationModel", "singleConversationRatio", "singleConversationResolution",
+    "singleConversationTransparentBackground",
     "singleConversationContextList", "singleConversationThread", "singleConversationStatus",
     "singleConversationSubmit", "singleConversationContextCount", "singleConversationEditContext",
     "singleConversationClearEditRegion", "singleConversationImageEditor", "singleConversationEditorStage",
@@ -321,6 +322,7 @@ async function verifyGeneratedConversationImageOpensPreview() {
   elements.singleConversationModel.value = "gpt-image-2";
   elements.singleConversationRatio.value = "9:16";
   elements.singleConversationResolution.value = "4K";
+  elements.singleConversationTransparentBackground.checked = false;
   const submittedGenerationConfigs = [];
   const polledJobIds = [];
   let holdNextPoll = false;
@@ -435,13 +437,16 @@ async function verifyGeneratedConversationImageOpensPreview() {
     assert.equal(elements.singleConversationContextList.children.length, 2);
     elements.singleConversationPrompt.value = "Use the new reference where helpful";
     elements.singleConversationResolution.value = "1K";
+    elements.singleConversationTransparentBackground.checked = true;
     await elements.singleConversationForm.dispatch("submit", { preventDefault() {} });
     assert.deepEqual(submittedGenerationConfigs[1].modelConfig, {
       model: "gpt-image-2",
       quality: "high",
       size: "9:16",
-      resolution: "1K"
-    }, "Resolution changes should apply to later conversational revisions");
+      resolution: "1K",
+      outputFormat: "png",
+      background: "transparent"
+    }, "Resolution and optional transparency should apply to later conversational revisions");
     assert.deepEqual(submittedGenerationConfigs[1].inputAssetIds, ["asset_product", "asset_product"],
       "A newly added reference should join the existing conversation references");
     const resultImage = createdElements.find((element) => element.tagName === "IMG" && element.src === "/generated-preview.png");
@@ -631,6 +636,28 @@ async function verifyGeneratedConversationImageOpensPreview() {
     });
     assert.deepEqual(controller.getState().fixedFiles, [],
       "A locally removed fixed reference must not reappear after a successful revision and reopen");
+    controller.openServerTask({
+      task: { id: "task_job_prompts", workflowType: "single_conversation", brief: { promptText: "Create the product hero" } },
+      assets: [
+        { id: "asset_job_1", type: "generated_output", url: "/job-1.png" },
+        { id: "asset_job_2", type: "generated_output", url: "/job-2.png" }
+      ],
+      versions: [
+        { id: "version_job_1", jobId: "job_prompt_1", assetId: "asset_job_1", versionNumber: 1 },
+        { id: "version_job_2", jobId: "job_prompt_2", assetId: "asset_job_2", versionNumber: 2 }
+      ],
+      jobs: [
+        { id: "job_prompt_1", status: "succeeded", prompt: { userPrompt: "Create the product hero" } },
+        { id: "job_prompt_2", status: "succeeded", prompt: { userPrompt: "Move the product to the right" } }
+      ],
+      revisionRequests: []
+    }, {
+      workspaceRef: { source: "server-task", id: "task_job_prompts", workflowType: "single_conversation" }
+    });
+    assert.deepEqual(controller.getState().turns.map((turn) => turn.prompt), [
+      "Create the product hero",
+      "Move the product to the right"
+    ], "Reopening a conversation must restore prompts from generation jobs when no revision request exists");
   } finally {
     global.document = originalDocument;
     global.FormData = originalFormData;

@@ -88,6 +88,7 @@ async function generate(input, dependencies = {}) {
       await input.onTaskAccepted?.(task);
     }
   } : input;
+  const transparentBackground = String(normalizedInput.modelConfig?.background || "").trim().toLowerCase() === "transparent";
   const result = await generateWithConfig(normalizedInput, {
     apiKey: process.env.APIMART_API_KEY || process.env.OPENAI_API_KEY,
     apiKeyName: "APIMART_API_KEY",
@@ -102,7 +103,7 @@ async function generate(input, dependencies = {}) {
     maxImagesPerRequest: numberFromEnv("APIMART_MAX_IMAGES_PER_REQUEST", 4),
     maxOutputCount: numberFromEnv("GENERATED_IMAGE_MAX_OUTPUTS", 6),
     useFetch: true,
-    downloadExternalImages: process.env.APIMART_DOWNLOAD_IMAGES !== "false",
+    downloadExternalImages: process.env.APIMART_DOWNLOAD_IMAGES !== "false" || transparentBackground,
     downloadFetchImpl: dependencies.downloadFetchImpl,
     imageGenerationPath: process.env.APIMART_IMAGE_GENERATION_PATH || "/images/generations",
     imageSizeParameter: process.env.APIMART_IMAGE_SIZE_PARAMETER || "aspect_ratio",

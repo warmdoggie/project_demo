@@ -90,6 +90,11 @@ async function compileGptImageRequest(input = {}, context = {}) {
     }));
   }
 
+  const outputFormat = String(input.modelConfig?.outputFormat || "").trim().toLowerCase();
+  const background = String(input.modelConfig?.background || "").trim().toLowerCase();
+  if (new Set(["png", "jpeg", "webp"]).has(outputFormat)) body.output_format = outputFormat;
+  if (new Set(["transparent", "opaque", "auto"]).has(background)) body.background = background;
+
   const operationMode = String(input.operationMode || "generation").trim() || "generation";
   return {
     body,

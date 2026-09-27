@@ -707,6 +707,7 @@
               <textarea id="singlePrompt" placeholder="输入简单想法或完整提示词，例如：裸粉背景，产品居右，左侧留白。">参考上传图片的左文右产品布局，为唇釉生成柔和裸粉背景和高级棚拍光影，突出持久不脱妆。保留右侧产品位置和左侧文案留白，只生成背景与局部光影素材。</textarea>
               <div class="prompt-send-row">
                 <button type="button" class="secondary-button" id="singleCancelGeneration" hidden>取消生成</button>
+                <label class="image-model-control single-transparent-option"><input id="singleTransparentBackground" type="checkbox"><span>透明背景</span></label>
                 <label class="image-model-control"><span>本次模型</span><select id="singleImageModelSelect"></select></label>
                 <button type="button" class="primary-button" id="generateSingle">生成当前单张 <b>◇</b></button>
               </div>
@@ -786,6 +787,7 @@
                   <label class="single-conversation-option"><span>模型</span><select id="singleConversationModel" aria-label="图片模型"><option value="gemini-3-pro-image-preview-official">Nano Banana</option><option value="gpt-image-2">GPT Image</option><option value="gpt-image-2.5-flare">GPT Image 2.5 Flare</option></select></label>
                   <label class="single-conversation-option"><span>比例</span><select id="singleConversationRatio" aria-label="图片比例"><option value="1:1">1:1</option><option value="4:5">4:5</option><option value="3:4">3:4</option><option value="16:9">16:9</option><option value="9:16">9:16</option></select></label>
                   <label class="single-conversation-option"><span>像素</span><select id="singleConversationResolution" aria-label="图片像素"><option value="1K">1K</option><option value="2K">2K</option><option value="4K">4K</option></select></label>
+                  <label class="single-conversation-option single-conversation-transparent-option"><input id="singleConversationTransparentBackground" type="checkbox"><span>透明背景</span></label>
                 </div>
                 <small id="singleConversationStatus">可直接粘贴图片 · ⌘ / Ctrl + Enter 发送</small>
                 <button type="submit" class="primary-button" id="singleConversationSubmit">生成第一张</button>

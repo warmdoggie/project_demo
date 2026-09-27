@@ -302,7 +302,16 @@
     };
     if (volume) payload.volume = volume;
     if (slotIds.length) payload.slotIds = slotIds;
-    if (modelProvider && model) payload.modelConfig = { provider: modelProvider, model };
+    if (modelProvider && model) {
+      const outputFormat = String(input.modelConfig?.outputFormat ?? "").trim().toLowerCase();
+      const background = String(input.modelConfig?.background ?? "").trim().toLowerCase();
+      payload.modelConfig = {
+        provider: modelProvider,
+        model,
+        ...(new Set(["png", "jpeg", "webp"]).has(outputFormat) ? { outputFormat } : {}),
+        ...(new Set(["transparent", "opaque", "auto"]).has(background) ? { background } : {})
+      };
+    }
     return payload;
   }
 
@@ -699,6 +708,7 @@
     const noteTimers = new Map();
     const generations = new Map();
     const selectedImageModels = new Map();
+    const selectedTransparentBackgrounds = new Map();
     const persistence = injectedPersistence || (globalThis.indexedDB?.open
       ? createSuiteStudioPersistence({ indexedDB: globalThis.indexedDB })
       : null);
@@ -748,7 +758,8 @@
           id,
           ...state.snapshotTask(id),
           generation: generations.get(id) || { status: "idle" },
-          selectedImageModelId: selectedImageModels.get(id) || ""
+          selectedImageModelId: selectedImageModels.get(id) || "",
+          transparentBackground: selectedTransparentBackgrounds.get(id) === true
         }))
       };
     }
@@ -787,6 +798,7 @@
         }
         generations.set(id, generation);
         selectedImageModels.set(id, String(record.selectedImageModelId || ""));
+        selectedTransparentBackgrounds.set(id, record.transparentBackground === true);
       });
       if (!taskIds.length) return false;
       const requestedActiveId = String(workspace.activeTaskId || "");
@@ -1560,13 +1572,17 @@
       return "六个图位一次性排队生成，生成期间请保持页面打开。";
     }
 
-    function renderGenerateBar(gen) {
+    function renderGenerateBar(gen, task) {
       const running = ["running", "cancelling", "interrupted"].includes(gen.status);
+      const transparentOption = task?.mode === "single"
+        ? `<label class="image-model-control suite-studio-transparent-control"><input type="checkbox" data-suite-transparent-background${selectedTransparentBackgrounds.get(activeTaskId) === true ? " checked" : ""}${running ? " disabled" : ""}><span>&#x900f;&#x660e;&#x80cc;&#x666f;</span></label>`
+        : "";
       return `<div class="suite-studio-generate-bar">
           <label class="image-model-control suite-studio-image-model-control">
             <span>本次生图模型</span>
             <select data-suite-image-model aria-label="本次套图生图模型"></select>
           </label>
+          ${transparentOption}
           <button type="button" class="suite-studio-next suite-studio-generate" data-suite-generate${running ? " disabled" : ""}>${running ? "生成中…" : "生成套图"}${running ? "" : " <span>→</span>"}</button>
           <button type="button" class="suite-studio-cancel" data-suite-cancel${generationIsCancellable(gen) ? "" : " hidden"}${gen.status === "cancelling" ? " disabled" : ""}>${gen.status === "cancelling" ? "正在停止…" : "取消生成"}</button>
           <p class="suite-studio-generate-status" data-suite-generate-status role="status" aria-live="polite">${escapeHtml(deliveryStatusCopy(gen))}</p>
@@ -1576,7 +1592,7 @@
     function renderDelivery(task) {
       const gen = readGeneration();
       return `<div class="suite-studio-delivery" data-suite-delivery>
-          ${renderGenerateBar(gen)}
+          ${renderGenerateBar(gen, task)}
           <div class="suite-studio-result" data-suite-result>${renderResult(gen)}</div>
         </div>`;
     }
@@ -1904,6 +1920,11 @@
         // 从这里开始，这次请求内部依次完成风格与图位的编译，耗时最长；界面切成「已用时长」等待态。
         setGeneration(genTaskId, { status: "running", stage: "生成中" });
         syncDelivery();
+        const selectedModelConfig = imageModelSelection?.resolveModelConfig?.(
+          root.querySelector("[data-suite-image-model]"),
+          "legacy_v5"
+        );
+        const transparentBackground = selectedTransparentBackgrounds.get(genTaskId) === true;
         const payload = buildSuiteGeneratePayload({
           taskId: serverTaskId,
           productName: delivery.productName,
@@ -1914,10 +1935,12 @@
           forbid: plan.forbid,
           productAssetIds,
           referenceAssetIds,
-          modelConfig: imageModelSelection?.resolveModelConfig?.(
-            root.querySelector("[data-suite-image-model]"),
-            "legacy_v5"
-          )
+          modelConfig: selectedModelConfig && {
+            ...selectedModelConfig,
+            ...(transparentBackground
+              ? { outputFormat: "png", background: "transparent" }
+              : {})
+          }
         });
         const result = await request("/api/suite-studio/generate", { method: "POST", body: payload, signal: controller.signal });
         // 编译完成：停止计时，进入阶段二，开始逐图位轮询真实进度。
@@ -2303,6 +2326,12 @@
       const modelSelect = event.target.closest?.("[data-suite-image-model]");
       if (modelSelect) {
         selectedImageModels.set(activeTaskId, modelSelect.value);
+        scheduleWorkspaceSave();
+        return;
+      }
+      const transparentBackground = event.target.closest?.("[data-suite-transparent-background]");
+      if (transparentBackground) {
+        selectedTransparentBackgrounds.set(activeTaskId, transparentBackground.checked === true);
         scheduleWorkspaceSave();
         return;
       }

@@ -2,6 +2,7 @@ const fs = require("fs/promises");
 const crypto = require("crypto");
 const os = require("os");
 const path = require("path");
+const sharp = require("sharp");
 const {
   classifyTransportError,
   assertLocalProxyAvailable,
@@ -1299,6 +1300,72 @@ async function main() {
     expect(Buffer.isBuffer(compatibleBase64.outputs[0].body), "OpenAI-compatible base64 output should return bytes");
     expect(compatibleBase64.outputs[0].url === undefined, "OpenAI-compatible base64 output must not return an /uploads URL");
 
+    const checkerboardRaw = Buffer.alloc(64 * 64 * 3);
+    for (let y = 0; y < 64; y += 1) {
+      for (let x = 0; x < 64; x += 1) {
+        const offset = (y * 64 + x) * 3;
+        const isProduct = x >= 24 && x < 40 && y >= 24 && y < 40;
+        const checker = ((Math.floor(x / 8) + Math.floor(y / 8)) % 2) === 0 ? 238 : 255;
+        checkerboardRaw[offset] = isProduct ? 232 : checker;
+        checkerboardRaw[offset + 1] = isProduct ? 48 : checker;
+        checkerboardRaw[offset + 2] = isProduct ? 64 : checker;
+      }
+    }
+    const checkerboardPng = await sharp(checkerboardRaw, {
+      raw: { width: 64, height: 64, channels: 3 }
+    }).png().toBuffer();
+    process.env.APIMART_IMAGE_MODEL = "gpt-image-2.5-flare";
+    process.env.APIMART_DOWNLOAD_IMAGES = "true";
+    delete process.env.GENERATED_IMAGE_MAX_BYTES;
+    let transparentRequest;
+    global.fetch = async (url, options) => {
+      if (String(url).includes("/images/generations")) {
+        transparentRequest = { url, options, body: JSON.parse(options.body) };
+        return jsonResponse({ data: [{ url: "https://93.184.216.34/checkerboard.png" }] });
+      }
+      return {
+        ok: true,
+        status: 200,
+        headers: { get: (name) => String(name).toLowerCase() === "content-type" ? "image/png" : null },
+        arrayBuffer: async () => checkerboardPng
+      };
+    };
+    const transparentResult = await apimartProvider.generate({
+      prompt: { userPrompt: "transparent product" },
+      modelConfig: { model: "gpt-image-2.5-flare", size: "1:1", background: "transparent", outputFormat: "png" },
+      requestedCount: 1
+    }, { downloadFetchImpl: global.fetch });
+    const transparentMetadata = await sharp(transparentResult.outputs[0].body).metadata();
+    const transparentPixels = await sharp(transparentResult.outputs[0].body).ensureAlpha().raw().toBuffer();
+    expect(transparentRequest.body.background === "transparent" && transparentRequest.body.output_format === "png",
+      "Transparent APIMart requests should preserve the optional output fields");
+    expect(transparentMetadata.hasAlpha === true, "Transparent output should be encoded with an alpha channel");
+    expect(transparentPixels[3] === 0, "Checkerboard background should become transparent");
+    const productPixelOffset = (32 * 64 + 32) * 4;
+    expect(transparentPixels[productPixelOffset + 3] === 255 && transparentPixels[productPixelOffset + 1] < 100,
+      "Foreground pixels should remain opaque after checkerboard cleanup");
+    const opaquePng = await sharp(Buffer.alloc(64 * 64 * 3, 248), {
+      raw: { width: 64, height: 64, channels: 3 }
+    }).png().toBuffer();
+    global.fetch = async (url, options) => String(url).includes("/images/generations")
+      ? jsonResponse({ data: [{ url: "https://93.184.216.34/opaque.png" }] })
+      : {
+          ok: true,
+          status: 200,
+          headers: { get: (name) => String(name).toLowerCase() === "content-type" ? "image/png" : null },
+          arrayBuffer: async () => opaquePng
+        };
+    await apimartProvider.generate({
+      prompt: { userPrompt: "reject opaque transparent output" },
+      modelConfig: { model: "gpt-image-2.5-flare", background: "transparent", outputFormat: "png" },
+      requestedCount: 1
+    }, { downloadFetchImpl: global.fetch }).then(
+      () => { throw new Error("Opaque transparent output should be rejected"); },
+      (error) => expect(error.message.includes("false-transparent"), "Opaque transparent output should fail closed")
+    );
+    process.env.APIMART_IMAGE_MODEL = "gemini-3-pro-image-preview";
+    process.env.APIMART_DOWNLOAD_IMAGES = "false";
+
     process.env.APIMART_DOWNLOAD_IMAGES = "true";
     process.env.GENERATED_IMAGE_MAX_BYTES = "4";
     global.fetch = async (url, options) => {
@@ -1389,6 +1456,9 @@ async function main() {
     process.env.APIMART_DOWNLOAD_IMAGES = "false";
     global.fetch = async (url, options) => {
       apimartRequest = { url, options, body: JSON.parse(options.body) };
+      if (apimartRequest.body.background === "transparent") {
+        return jsonResponse({ data: [{ b64_json: checkerboardPng.toString("base64"), mime_type: "image/png" }] });
+      }
       return jsonResponse({ data: [{ url: "https://cdn.example.test/generated.png" }] });
     };
 
@@ -1429,6 +1499,40 @@ async function main() {
       expect(apimartRequest.body.model === model && apimartRequest.body.resolution === resolution.toLowerCase(),
         `${model} must send the selected ${resolution} tier to APIMart`);
     }
+
+    await apimartProvider.generate({
+      prompt: { userPrompt: "transparent optional output" },
+      modelConfig: {
+        model: "gpt-image-2.5-flare",
+        size: "1:1",
+        outputFormat: "png",
+        background: "transparent"
+      },
+      requestedCount: 1
+    });
+    expect(apimartRequest.body.output_format === "png" && apimartRequest.body.background === "transparent",
+      "APIMart should send transparent PNG fields when explicitly requested");
+
+    await apimartProvider.generate({
+      prompt: { userPrompt: "transparent optional Nano output" },
+      modelConfig: {
+        model: "gemini-3-pro-image-preview-official",
+        size: "1:1",
+        outputFormat: "png",
+        background: "transparent"
+      },
+      requestedCount: 1
+    });
+    expect(apimartRequest.body.output_format === "png" && apimartRequest.body.background === "transparent",
+      "APIMart Nano models should accept the same optional transparent PNG fields");
+
+    await apimartProvider.generate({
+      prompt: { userPrompt: "default opaque output" },
+      modelConfig: { model: "gpt-image-2.5-flare", size: "1:1" },
+      requestedCount: 1
+    });
+    expect(apimartRequest.body.output_format === undefined && apimartRequest.body.background === undefined,
+      "APIMart should preserve the existing request shape when transparency is not requested");
 
     process.env.APIMART_IMAGE_MODEL = "wan2.7-image";
     process.env.APIMART_EXACT_EDIT_ENABLED = "true";

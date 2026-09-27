@@ -12680,6 +12680,8 @@ body[data-view="commerce"] .main {
 
 .image-model-control > span { white-space: nowrap; }
 
+.single-transparent-option input { margin: 0; accent-color: var(--accent); }
+
 .image-model-control select {
   min-width: 150px;
   height: 34px;
@@ -12798,6 +12800,8 @@ body[data-view="singleConversation"] .main { height: calc(100vh - 36px); overflo
 .single-conversation-option select { min-width: 74px; min-height: 32px; padding: 5px 25px 5px 10px; border: 1px solid rgba(218, 225, 238, .95); border-radius: 9px; color: #4d5a72; background: #f8faff; font-size: 11px; font-weight: 650; }
 .single-conversation-option:first-of-type select { min-width: 126px; }
 .single-conversation-option select:focus { border-color: rgba(111, 143, 224, .72); outline: 0; }
+.single-conversation-transparent-option > span { display: inline; white-space: nowrap; }
+.single-conversation-transparent-option input { margin: 0; accent-color: #6f8fe0; }
 .single-conversation-composer #singleConversationSubmit { position: relative; min-height: 36px; padding: 7px 14px 7px 12px; border-radius: 10px; white-space: nowrap; }
 .single-conversation-composer #singleConversationSubmit::before { content: "➤"; display: inline-block; margin-right: 6px; font-size: 13px; transform: rotate(-18deg); }
 
