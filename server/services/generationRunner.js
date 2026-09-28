@@ -452,7 +452,8 @@ async function retryGenerationSlot(jobId, slotId, actorInput) {
     }
     const slot = jobRecord.slots.find((item) => item.id === slotId);
     if (!slot) throw createHttpError(404, "NOT_FOUND", "Generation slot was not found");
-    const shouldResumeAcceptedTask = Boolean(slot.upstreamTaskId) && slot.providerStatus !== "failed";
+    const shouldResumeAcceptedTask = ["waiting_recovery", "polling"].includes(slot.status)
+      && Boolean(slot.upstreamTaskId) && slot.providerStatus !== "failed";
     const slots = patchSlot(jobRecord.slots, slotId, shouldResumeAcceptedTask ? {
       status: "polling",
       providerStatus: slot.providerStatus || "submitted",
@@ -464,6 +465,7 @@ async function retryGenerationSlot(jobId, slotId, actorInput) {
       nextRetryAt: undefined
     } : {
       status: "queued",
+      startedAt: undefined,
       upstreamTaskId: undefined,
       providerStatus: undefined,
       providerProgress: undefined,

@@ -1557,6 +1557,63 @@ async function main() {
   expect(preservedIds.every((id) => retried.versions.some((version) => version.id === id)), "Retry must preserve successful sibling versions");
   expect(retried.versions.length === 3, "Retry should add only the missing version");
 
+  const originalTimeoutRetryGenerate = generationProvider.generate;
+  let timeoutRetryUpstreamTaskId = null;
+  try {
+    generationProvider.generate = async (input) => {
+      timeoutRetryUpstreamTaskId = input.upstreamTaskId || "";
+      return { outputs: [{ body: Buffer.from("fresh-timeout-retry-image"), fileName: "fresh-timeout-retry.png", mimeType: "image/png" }] };
+    };
+    const timeoutRetryTask = await taskService.createTask({
+      title: "Retry accepted timeout as a fresh submission",
+      workflowType: "single",
+      imageTypes: ["main"]
+    });
+    const timeoutRetryJob = await generationService.createGenerationJob(timeoutRetryTask.id, {
+      requestedCount: 1,
+      imageType: "main",
+      prompt: { userPrompt: "A terminal provider timeout must be retryable" },
+      modelConfig: { provider: "apimart", model: "gemini-3-pro-image-preview-official" }
+    });
+    const timeoutRetrySlotId = timeoutRetryJob.job.slots[0].id;
+    await generationService.markSlotSubmitting(timeoutRetryJob.job.id, timeoutRetrySlotId);
+    await generationService.markSlotPolling(timeoutRetryJob.job.id, timeoutRetrySlotId, {
+      upstreamTaskId: "task_timeout_retry_original",
+      providerStatus: "submitted"
+    });
+    await generationService.failSlot(timeoutRetryJob.job.id, timeoutRetrySlotId, Object.assign(
+      new Error("生成超过 6 分钟，请重试"),
+      {
+        upstreamTaskId: "task_timeout_retry_original",
+        providerStatus: "timeout",
+        failureCategory: "timeout"
+      }
+    ));
+    await updateDatabase((db) => ({
+      ...db,
+      generationJobs: db.generationJobs.map((job) => job.id !== timeoutRetryJob.job.id ? job : {
+        ...job,
+        slots: job.slots.map((slot) => slot.id !== timeoutRetrySlotId ? slot : {
+          ...slot,
+          startedAt: new Date(Date.now() - GENERATION_TIMEOUT_MS - 1).toISOString()
+        })
+      })
+    }));
+    await generationRunner.retryGenerationSlot(timeoutRetryJob.job.id, timeoutRetrySlotId);
+    const timeoutRetried = await waitFor(async () => {
+      const detail = await generationService.getGenerationJob(timeoutRetryJob.job.id);
+      return ["succeeded", "failed"].includes(detail.job.status) ? detail : null;
+    });
+    expect(timeoutRetried.job.status === "succeeded",
+      "Retrying a terminal timeout must reset the previous generation deadline before submitting a fresh Provider task");
+    expect(timeoutRetryUpstreamTaskId === "",
+      "Retrying a terminal accepted timeout must submit a fresh Provider task instead of polling the expired task");
+    expect(timeoutRetried.job.slots[0].upstreamTaskId !== "task_timeout_retry_original",
+      "A fresh timeout retry must not retain the expired upstream task ID");
+  } finally {
+    generationProvider.generate = originalTimeoutRetryGenerate;
+  }
+
   // Exercise the final Provider -> runner -> job/audit boundary without making a billable external request.
   const originalGenerate = generationProvider.generate;
   let structuredFailure;
@@ -2269,7 +2326,7 @@ async function main() {
   if (previousFidelityEnabled === undefined) delete process.env.FIDELITY_VERIFICATION_ENABLED;
   else process.env.FIDELITY_VERIFICATION_ENABLED = previousFidelityEnabled;
 
-  console.log(JSON.stringify({ ok: true, cases: 98 }, null, 2));
+  console.log(JSON.stringify({ ok: true, cases: 99 }, null, 2));
 }
 
 main().catch((error) => {

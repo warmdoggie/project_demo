@@ -1001,6 +1001,20 @@ Search by the visible message first, then by module, workflow, status code, or s
 - Confirmed: `2026-08-30`
 - Supersedes: `线上仍显示 生成超过 3 分钟，请重试，且 APIMart 默认请求先于新 deadline 终止` 中“所有 timeout 统一显示六分钟”的部分
 
+## 点击“重试此图”后仍显示 `生成超过 6 分钟，请重试`
+
+- Module: `server/services/generationRunner.js`, `server/routes/generationJobs.js`, `suiteStudio.js`
+- Trigger: 套图图位已经以 `failureCategory=timeout` 和 `providerStatus=timeout` 进入终态失败，用户点击该图位的“重试此图”。
+- Error signature: 重试请求成功返回后，图位立即再次显示“生成超过 6 分钟，请重试”；失败记录保留旧的 `startedAt`，并可能继续保留旧的 `upstreamTaskId`。
+- Misleading wrapper: 前端按钮、HTTP 重试请求和图位状态更新都看起来成功，容易误判为 APIMart 再次生成失败；实际可能没有新的 Provider 提交，因为调度器先用旧开始时间判定新图位已超时。
+- Root cause: `retryGenerationSlot()` 曾只检查 `upstreamTaskId` 和 `providerStatus`，没有排除已经是 `failed` 的终态图位；即使终态重试已改为清除旧上游任务号，重置分支仍遗漏 `startedAt`。`markSlotSubmitting()` 会保留非空开始时间，导致调度器在重新提交前立即触发旧的六分钟 deadline。
+- Fix: 仅对 `polling` 或 `waiting_recovery` 状态恢复已有上游任务；终态失败重试清除旧任务号和旧开始时间并重新排队，由新的提交动作建立新的 deadline。
+- Regression test: `server/scripts/verifyAsyncGeneration.js` 新增终态 APIMart 超时重试场景，显式写入早于六分钟的旧开始时间；修复前重试立即失败，修复后以新的 Provider 提交完成，并与 99 项异步生成检查一起通过。
+- Verification: `node server/scripts/verifyAsyncGeneration.js`; `node server/scripts/verifyGenerationUi.js`; `node server/scripts/verifySkuImageUi.js`; `node server/scripts/verifySuiteStudioV2.js`; `node server/scripts/verifyProviderContracts.js`; `node server/scripts/verifyPromptSuiteGeneration.js`; `git diff --check`
+- Evidence: `2026-09-28` 本地 PostgreSQL 记录显示重试后的失败图位保留了前一天的 `startedAt`；工作树 RED/GREEN 回归证据。
+- Confirmed: `2026-09-28`
+- Supersedes: None
+
 ## `verify:postgres` requires retired SQLite migration artifacts
 
 - Module: `server/scripts/verifyPostgresStorage.js`, `server/scripts/verifyHttpApi.js`
