@@ -475,6 +475,12 @@ function normalizeInput(task, input = {}) {
   if (!Number.isInteger(requestedCount) || requestedCount < 1 || requestedCount > 6) {
     throw createHttpError(400, "VALIDATION_ERROR", "requestedCount must be an integer from 1 to 6");
   }
+  const slotInputAssetIds = Array.isArray(input.slotInputAssetIds)
+    ? input.slotInputAssetIds.map((assetIds) => normalizeStringArray(assetIds))
+    : undefined;
+  if (slotInputAssetIds && (slotInputAssetIds.length !== requestedCount || slotInputAssetIds.some((assetIds) => !assetIds.length))) {
+    throw createHttpError(400, "VALIDATION_ERROR", "slotInputAssetIds must contain one or more asset IDs for every requested output");
+  }
   const prompt = input.prompt && typeof input.prompt === "object" ? input.prompt : {};
   if (!normalizeString(prompt.userPrompt)) throw createHttpError(400, "VALIDATION_ERROR", "prompt.userPrompt is required");
   const operationMode = normalizeString(input.operationMode) || "generate";
@@ -498,6 +504,7 @@ function normalizeInput(task, input = {}) {
     imageType,
     requestedCount,
     inputAssetIds: normalizeStringArray(input.inputAssetIds),
+    slotInputAssetIds,
     prompt: {
       userPrompt: normalizeString(prompt.userPrompt),
       renderedPromptText: normalizeString(prompt.renderedPromptText),
@@ -667,11 +674,17 @@ async function createGenerationJob(taskId, input, actorInput) {
   if (task.clientSubmissionId && !normalized.idempotencyKey) {
     throw createHttpError(400, "VALIDATION_ERROR", "idempotencyKey is required for a workspace task submission");
   }
-  const invalidAssets = normalized.inputAssetIds.filter((id) => !db.assets.some((asset) => (
+  const slotAssetIds = [...new Set((normalized.slotInputAssetIds || []).flat())];
+  const invalidAssets = [...new Set([...normalized.inputAssetIds, ...slotAssetIds])].filter((id) => !db.assets.some((asset) => (
     asset.id === id && asset.taskId === taskId && asset.deletionPending !== true
   )));
   if (invalidAssets.length) throw createHttpError(400, "VALIDATION_ERROR", "inputAssetIds must belong to the task", { invalidAssetIds: invalidAssets });
-  const inputAssets = normalized.inputAssetIds.map((id) => db.assets.find((asset) => asset.id === id));
+  const unmappedSlotAssets = slotAssetIds.filter((id) => !normalized.inputAssetIds.includes(id));
+  if (unmappedSlotAssets.length) {
+    throw createHttpError(400, "VALIDATION_ERROR", "slotInputAssetIds must reference inputAssetIds", { invalidSlotAssetIds: unmappedSlotAssets });
+  }
+  const inputAssets = [...new Set([...normalized.inputAssetIds, ...slotAssetIds])]
+    .map((id) => db.assets.find((asset) => asset.id === id));
   const availability = await Promise.all(inputAssets.map((asset) => isImageAssetAvailable(asset)));
   const unavailableAssetIds = inputAssets.filter((asset, index) => !availability[index]).map((asset) => asset.id);
   if (unavailableAssetIds.length) {
@@ -693,6 +706,7 @@ async function createGenerationJob(taskId, input, actorInput) {
     workflowType: task.workflowType,
     imageType: normalized.imageType,
     inputAssetIds: normalized.inputAssetIds,
+    slotInputAssetIds: normalized.slotInputAssetIds,
     prompt: normalized.prompt,
     modelConfig: normalized.modelConfig,
     parentVersionId: normalized.parentVersionId || undefined,
@@ -716,7 +730,7 @@ async function createGenerationJob(taskId, input, actorInput) {
     ),
     createdBy: normalized.createdBy,
     createdAt: now
-  }, createSlots(id, normalized.requestedCount));
+  }, createSlots(id, normalized.requestedCount, normalized.slotInputAssetIds));
 
   let queuedJob;
   await updateDatabase((current) => {

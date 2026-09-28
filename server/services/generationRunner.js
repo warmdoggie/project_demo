@@ -25,6 +25,13 @@ function parseWorkId(value) {
   return { jobId: value.slice(0, separator), slotId: value.slice(separator + 1) };
 }
 
+function slotAssets(assets, job, slot) {
+  const assetIds = Array.isArray(slot?.inputAssetIds) && slot.inputAssetIds.length
+    ? slot.inputAssetIds
+    : job.inputAssetIds;
+  return assetIds.map((id) => assets.find((asset) => asset.id === id)).filter(Boolean);
+}
+
 function slotIsRunnable(slot, now = Date.now()) {
   if (["polling", "verifying"].includes(slot.status)) return true;
   if (["queued", "waiting_recovery"].includes(slot.status)) {
@@ -82,6 +89,7 @@ async function runSlot(jobId, slotId) {
   let { job, task, assets } = await jobContext(jobId);
   const slot = job.slots.find((item) => item.id === slotId);
   if (!slot || !["queued", "polling", "waiting_recovery", "verifying"].includes(slot.status)) return;
+  assets = slotAssets(assets, job, slot);
   let executionJob = job;
   let executionSlot = slot;
   if (await failExpiredGeneration(executionJob, executionSlot)) return;
@@ -95,7 +103,7 @@ async function runSlot(jobId, slotId) {
       executionJob = { ...initialIdentityExecution.persistedJob, ...initialIdentityExecution.trustedProvenance };
       executionSlot = initialIdentityExecution.persistedJob.slots.find((item) => item.id === slotId) || executionSlot;
       task = initialIdentityExecution.current.tasks.find((item) => item.id === executionJob.taskId) || task;
-      assets = executionJob.inputAssetIds.map((id) => initialIdentityExecution.current.assets.find((asset) => asset.id === id)).filter(Boolean);
+      assets = slotAssets(initialIdentityExecution.current.assets, executionJob, executionSlot);
     }
     assertPipelineExecutionEnabled(executionJob.pipelineVersion || "legacy_v5");
     if (await failExpiredRevision(executionJob, executionSlot)) return;
@@ -114,6 +122,7 @@ async function runSlot(jobId, slotId) {
       if (!claimedJob) return;
       executionJob = claimedJob;
       executionSlot = claimedJob.slots.find((item) => item.id === slotId) || slot;
+      assets = slotAssets(assets, executionJob, executionSlot);
     }
     if (await failExpiredRevision(executionJob, executionSlot)) return;
     assertPipelineExecutionEnabled(executionJob.pipelineVersion || "legacy_v5");
@@ -122,7 +131,7 @@ async function runSlot(jobId, slotId) {
       executionJob = { ...persistedJob, ...trustedProvenance };
       executionSlot = persistedJob.slots.find((item) => item.id === slotId) || executionSlot;
       task = current.tasks.find((item) => item.id === persistedJob.taskId) || task;
-      assets = persistedJob.inputAssetIds.map((id) => current.assets.find((asset) => asset.id === id)).filter(Boolean);
+      assets = slotAssets(current.assets, executionJob, executionSlot);
     }
     let providerInput = {
       task, assets, prompt: executionJob.prompt, modelConfig: executionJob.modelConfig,

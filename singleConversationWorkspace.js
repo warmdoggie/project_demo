@@ -241,6 +241,13 @@
       return assets;
     }
 
+    function slotInputAssetIdsFor(requestedCount) {
+      const assetIds = state.fixedAssets.map((asset) => asset.id).filter(Boolean);
+      return requestedCount > 1 && assetIds.length === requestedCount
+        ? assetIds.map((assetId) => [assetId])
+        : undefined;
+    }
+
     async function createFirstTurn({ prompt, modelConfig = {}, requestedCount = 1, onTaskCreated, onJobUpdate, assertCurrent = () => {} }) {
       const imageType = "main";
       const productName = "对话式单图";
@@ -264,12 +271,15 @@
       if (typeof onTaskCreated === "function") await onTaskCreated(created.task);
       assertCurrent();
       state.fixedAssets = await uploadFixedFiles(state.task.id, state.fixedFiles, assertCurrent);
+      const slotInputAssetIds = slotInputAssetIdsFor(Number(requestedCount));
       const generation = await request(`/api/tasks/${state.task.id}/generation-jobs`, {
         method: "POST",
         body: {
           prompt: {
             userPrompt: prompt,
-            systemInstruction: "Uploaded images are ordered as P1, P2, P3 and so on. Follow the user's explanation of each P image exactly.",
+            systemInstruction: slotInputAssetIds
+              ? "Each generation slot receives exactly one reference image in P order. Preserve that reference image's subject, shape, color, logo and text, and apply the user's instruction without inventing an unrelated product."
+              : "Uploaded images are ordered as P1, P2, P3 and so on. Follow the user's explanation of each P image exactly.",
             negativePrompt: "",
             preservedElements: ["product_shape", "product_color", "logo_text"],
             assistScopes: ["background"]
@@ -278,6 +288,7 @@
           pipelineVersion: "legacy_v5",
           modelConfig: { size: "1:1", quality: "high", ...modelConfig },
           requestedCount: Number(requestedCount),
+          ...(slotInputAssetIds ? { slotInputAssetIds } : {}),
           imageType,
           idempotencyKey: `${clientSubmissionId}:generation:single-conversation`
         }
@@ -295,12 +306,15 @@
         state.fixedAssets.push(...await uploadFixedFiles(state.task.id, pendingFiles, assertCurrent));
       }
       assertCurrent();
+      const slotInputAssetIds = slotInputAssetIdsFor(Number(requestedCount));
       const generation = await request(`/api/tasks/${state.task.id}/generation-jobs`, {
         method: "POST",
         body: {
           prompt: {
             userPrompt: prompt,
-            systemInstruction: "Uploaded images are ordered as P1, P2, P3 and so on. Use the attached images as the sole visual source for this turn and follow the user's explanation of each P image exactly.",
+            systemInstruction: slotInputAssetIds
+              ? "Each generation slot receives exactly one reference image in P order. Preserve that reference image's subject, shape, color, logo and text, and apply the user's instruction without inventing an unrelated product."
+              : "Uploaded images are ordered as P1, P2, P3 and so on. Use the attached images as the sole visual source for this turn and follow the user's explanation of each P image exactly.",
             negativePrompt: "",
             preservedElements: ["product_shape", "product_color", "logo_text"],
             assistScopes: state.editRegion ? ["localized_region"] : ["background"]
@@ -310,6 +324,7 @@
           pipelineVersion: "legacy_v5",
           modelConfig: { quality: "high", ...modelConfig },
           requestedCount: Number(requestedCount),
+          ...(slotInputAssetIds ? { slotInputAssetIds } : {}),
           imageType: "main",
           idempotencyKey: `${randomUUID()}:generation:single-conversation`
         }
@@ -339,7 +354,10 @@
               assertCurrent
             });
         assertCurrent();
-        const versions = (detail.versions || []).slice().sort((a, b) => Number(a.versionNumber || 0) - Number(b.versionNumber || 0));
+        const versions = (detail.versions || []).slice().sort((a, b) => (
+          Number(a.versionNumber || 0) - Number(b.versionNumber || 0)
+          || Number(a.candidateIndex || 0) - Number(b.candidateIndex || 0)
+        ));
         const latestVersion = ConversationContext ? versions.at(-1) : detail.versions?.[0];
         if (!latestVersion) throw new Error(generationFailureMessage(detail));
         const knownVersionIds = new Set(state.turns.flatMap((turn) => turnCandidates(turn).map((candidate) => candidate.version?.id).filter(Boolean)));
@@ -529,6 +547,7 @@
       const sourceAssets = assets.filter((asset) => asset.type !== "generated_output");
       const versions = (detail?.versions || []).slice().sort((a, b) => (
         Number(a.versionNumber || 0) - Number(b.versionNumber || 0)
+        || Number(a.candidateIndex || 0) - Number(b.candidateIndex || 0)
         || String(a.createdAt || "").localeCompare(String(b.createdAt || ""))
       ));
       const jobsById = new Map((detail?.jobs || [])

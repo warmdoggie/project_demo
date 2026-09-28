@@ -2,6 +2,7 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
 const { createController } = require(path.join(__dirname, "../../singleConversationWorkspace.js"));
+const { createSlots } = require(path.join(__dirname, "../services/generationState.js"));
 
 const projectRoot = path.resolve(__dirname, "../..");
 const html = fs.readFileSync(path.join(projectRoot, "index.html"), "utf8");
@@ -12,11 +13,15 @@ const singleConversationView = html.slice(html.indexOf('id="singleConversationVi
 assert.match(singleConversationView, /id="singleConversationCount"/);
 assert.match(singleConversationView, /value="4"/);
 assert.match(workspace, /requestedCount: Number\(requestedCount\)/);
+assert.match(workspace, /slotInputAssetIds/);
 assert.match(workspace, /candidates/);
 assert.match(workspace, /single-conversation-result-slots/);
 assert.match(styles, /\.single-conversation-result-gallery/);
 assert.doesNotMatch(html, /multiImagePrototype\.js/);
 assert.doesNotMatch(singleConversationView, /data-generation-mode="multi"/);
+
+const mappedSlots = createSlots("job_slot_refs", 2, [["asset_1"], ["asset_2"]]);
+assert.deepEqual(mappedSlots.map((slot) => slot.inputAssetIds), [["asset_1"], ["asset_2"]]);
 
 async function verifyControllerCreatesOneTurnWithMultipleCandidates() {
   let generationRequest;
@@ -72,9 +77,38 @@ async function verifyControllerReportsSlotFailure() {
   assert.equal(controller.getState().error, "生成失败：APIMart 请求失败：上游拒绝请求");
 }
 
+async function verifyControllerMapsOneReferenceToEachSlot() {
+  let generationRequest;
+  const request = async (url, options = {}) => {
+    if (url === "/api/tasks/task_refs/generation-jobs") {
+      generationRequest = options.body;
+      return { job: { id: "job_refs" } };
+    }
+    throw new Error(`Unexpected request: ${url}`);
+  };
+  const pollJob = async ({ jobId }) => ({
+    job: { id: jobId, status: "succeeded", requestedCount: 3, completedCount: 3 },
+    versions: [1, 2, 3].map((index) => ({ id: `ref_version_${index}`, jobId, assetId: `ref_asset_${index}`, versionNumber: 1, candidateIndex: index })),
+    assets: [1, 2, 3].map((index) => ({ id: `ref_asset_${index}`, url: `/ref-asset-${index}.png` }))
+  });
+  const controller = createController({
+    request,
+    pollJob,
+    initialState: {
+      task: { id: "task_refs" },
+      fixedAssets: [{ id: "asset_1" }, { id: "asset_2" }, { id: "asset_3" }],
+      latestVersion: { id: "previous_version" },
+      latestAsset: { id: "previous_asset" }
+    }
+  });
+  await controller.submit({ prompt: "Turn each product into a white-background image", requestedCount: 3 });
+  assert.deepEqual(generationRequest.slotInputAssetIds, [["asset_1"], ["asset_2"], ["asset_3"]]);
+}
+
 Promise.all([
   verifyControllerCreatesOneTurnWithMultipleCandidates(),
-  verifyControllerReportsSlotFailure()
+  verifyControllerReportsSlotFailure(),
+  verifyControllerMapsOneReferenceToEachSlot()
 ]).then(() => {
   console.log("Single-conversation multi-output UI contract passed.");
 });

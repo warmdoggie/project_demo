@@ -15,12 +15,15 @@ const STATUS_TRANSITIONS = {
   cancelled: new Set()
 };
 
-function createSlots(jobId, count) {
+function createSlots(jobId, count, slotInputAssetIds) {
   return Array.from({ length: count }, (_, index) => ({
     id: createId("slot"),
     jobId,
     index: index + 1,
     status: "queued",
+    ...(Array.isArray(slotInputAssetIds?.[index]) && slotInputAssetIds[index].length
+      ? { inputAssetIds: [...slotInputAssetIds[index]] }
+      : {}),
     createdAt: new Date().toISOString()
   }));
 }
