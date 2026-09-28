@@ -10,7 +10,8 @@ const {
   createTemplateWorkbookBuffer,
   addTemplateRegion,
   addTemplateCategory,
-  appendTemplateImages
+  appendTemplateImages,
+  removeTemplateImage
 } = require("../services/templateLibraryService");
 
 async function createFixture(filePath) {
@@ -62,6 +63,7 @@ async function main() {
     const withCategory = await addTemplateCategory({ region: "唇部", name: "唇膜", assetsDir });
     const lipMask = withCategory.manifest.regions.find((region) => region.name === "唇部")?.categories.find((category) => category.name === "唇膜");
     assert.ok(lipMask && lipMask.count === 0);
+    const lipMaskName = lipMask.name;
     const sourceImage = await sharp(path.join(__dirname, "../../assets/templates/t001.webp")).png().toBuffer();
     const appended = await appendTemplateImages({
       region: "唇部",
@@ -73,8 +75,15 @@ async function main() {
     assert.equal(appendedTemplate.cell, "B3");
     assert.equal(appendedTemplate.imgName, "lip-mask.png");
 
+    const removed = await removeTemplateImage({ id: appendedTemplate.id, assetsDir });
+    assert.equal(removed.manifest.total, 3);
+    assert.equal(removed.manifest.templates.some((template) => template.id === appendedTemplate.id), false);
+    assert.equal(removed.manifest.regions.flatMap((region) => region.categories).find((category) => category.name === lipMaskName)?.count, 0);
+    await assert.rejects(() => fs.stat(path.join(assetsDir, "templates", "t004.webp")));
+    await assert.rejects(() => fs.stat(path.join(assetsDir, "templates", "thumbs", "t004.webp")));
+
     const exported = await createTemplateWorkbookBuffer({
-      manifest: appended.manifest,
+      manifest: removed.manifest,
       assetsDir
     });
     const exportedPath = path.join(tempRoot, "exported.xlsx");
@@ -84,8 +93,8 @@ async function main() {
       .filter((entry) => /^xl\/drawings\/drawing\d+\.xml$/.test(entry.entryName))
       .map((entry) => entry.getData().toString("utf8"))
       .join("\n");
-    assert.equal((drawingXml.match(/<xdr:oneCellAnchor/g) || []).length, 4);
-    assert.equal((drawingXml.match(/<xdr:ext cx="[1-9]\d*" cy="[1-9]\d*"\/>/g) || []).length, 4);
+    assert.equal((drawingXml.match(/<xdr:oneCellAnchor/g) || []).length, 3);
+    assert.equal((drawingXml.match(/<xdr:ext cx="[1-9]\d*" cy="[1-9]\d*"\/>/g) || []).length, 3);
     const workbook = new ExcelJS.Workbook();
     await workbook.xlsx.readFile(exportedPath);
     assert.deepEqual(workbook.worksheets.map((sheet) => sheet.name), ["唇部", "底妆", "颈部", "模板索引"]);
@@ -93,10 +102,10 @@ async function main() {
     assert.equal(workbook.worksheets[0].getCell("A2").text, "唇釉");
     assert.equal(workbook.worksheets[0].getCell("A3").text, "唇膜");
     assert.equal(workbook.worksheets[1].getCell("A1").text, "粉底");
-    assert.equal(workbook.worksheets[0].getImages().length, 3);
+    assert.equal(workbook.worksheets[0].getImages().length, 2);
     assert.equal(workbook.worksheets[1].getImages().length, 1);
     assert.equal(workbook.worksheets[2].getImages().length, 0);
-    console.log(JSON.stringify({ ok: true, templates: appended.manifest.total, sheets: workbook.worksheets.length }, null, 2));
+    console.log(JSON.stringify({ ok: true, templates: removed.manifest.total, sheets: workbook.worksheets.length }, null, 2));
   } finally {
     await fs.rm(tempRoot, { recursive: true, force: true }).catch(() => undefined);
   }

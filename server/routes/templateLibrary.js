@@ -17,7 +17,8 @@ const {
   addTemplateRegion,
   appendTemplateImages,
   createTemplateWorkbookBuffer,
-  importTemplateWorkbook
+  importTemplateWorkbook,
+  removeTemplateImage
 } = require("../services/templateLibraryService");
 
 const router = express.Router();
@@ -106,6 +107,15 @@ router.post("/images", requireRole("admin"), uploadImages.array("files", 8), asy
       category: req.body?.category,
       count: category?.count || 0
     }, 201);
+  } catch (error) {
+    next(error);
+  }
+});
+
+router.delete("/images/:id", requireRole("admin"), async (req, res, next) => {
+  try {
+    const result = await removeTemplateImage({ id: req.params.id });
+    sendSuccess(res, { id: Number(req.params.id), total: result.manifest.total });
   } catch (error) {
     next(error);
   }

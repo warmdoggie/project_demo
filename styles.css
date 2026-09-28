@@ -12845,6 +12845,10 @@ body[data-view="singleConversation"] .main { height: calc(100vh - 36px); overflo
 .single-conversation-dock-grid::-webkit-scrollbar { width: 7px; }
 .single-conversation-dock-grid::-webkit-scrollbar-thumb { background: rgba(164, 181, 207, .5); border-radius: 4px; }
 .single-conversation-dock-card { position: relative; padding: 0; border: 1.5px solid rgba(222, 229, 241, .95); border-radius: 11px; overflow: hidden; background: #eef1f7; cursor: pointer; transition: box-shadow .15s, transform .15s, border-color .15s; }
+.single-conversation-dock-card-select { display: block; width: 100%; padding: 0; border: 0; color: inherit; background: transparent; cursor: pointer; }
+.single-conversation-dock-card-delete { position: absolute; z-index: 2; top: 5px; right: 5px; display: grid; place-items: center; width: 20px; height: 20px; padding: 0; border: 0; border-radius: 50%; color: #fff; background: rgba(174, 55, 73, .86); font-size: 15px; font-weight: 700; line-height: 1; cursor: pointer; }
+.single-conversation-dock-card-delete:hover { background: #b52f49; transform: scale(1.08); }
+.single-conversation-dock-card-delete:disabled { opacity: .6; cursor: wait; }
 .single-conversation-dock-card img { display: block; width: 100%; aspect-ratio: 1; object-fit: cover; }
 .single-conversation-dock-card:hover { border-color: #7489cf; box-shadow: 0 6px 16px rgba(65, 79, 112, .16); transform: translateY(-2px); }
 .single-conversation-dock-card.is-busy { opacity: .6; cursor: wait; }

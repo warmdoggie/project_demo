@@ -9,6 +9,7 @@
   const REGION_URL = "/api/template-library/regions";
   const CATEGORY_URL = "/api/template-library/categories";
   const IMAGE_URL = "/api/template-library/images";
+  const DELETE_URL = (id) => `${IMAGE_URL}/${encodeURIComponent(id)}`;
 
   function mount({ containerId = "singleConversationTemplateDock", onPick } = {}) {
     const container = document.getElementById(containerId);
@@ -175,6 +176,29 @@
       }
     }
 
+    async function deleteImage(template) {
+      if (!window.confirm(`确定删除模板 #${template.id} 吗？删除后会同步移除原图、缩略图和 Excel 中的记录。`)) return;
+      busyAction = "delete";
+      actionMessage = `正在删除模板 #${template.id}…`;
+      actionError = false;
+      render();
+      try {
+        await requestJson(DELETE_URL(template.id), { method: "DELETE" });
+        if (pickedIds.has(template.id)) {
+          try { await onPick?.(template, false); } catch { /* library deletion still succeeds */ }
+          pickedIds.delete(template.id);
+        }
+        await loadTemplates({ region: activeRegion, category: activeCategory });
+        actionMessage = `已删除模板 #${template.id}`;
+      } catch (error) {
+        actionMessage = error.message || String(error);
+        actionError = true;
+      } finally {
+        busyAction = "";
+        render();
+      }
+    }
+
     function setExpanded(next) {
       if (expanded === next) return;
       expanded = next;
@@ -283,16 +307,27 @@
         grid.append(el("p", "single-conversation-dock-empty", "该品类还没有可用素材，先挑别的品类试试。"));
       }
       list.forEach((t) => {
-        const card = el("button", "single-conversation-dock-card" + (pickedIds.has(t.id) ? " is-picked" : ""));
-        card.type = "button";
+        const card = el("article", "single-conversation-dock-card" + (pickedIds.has(t.id) ? " is-picked" : ""));
+        const select = el("button", "single-conversation-dock-card-select");
+        select.type = "button";
         card.title = `${t.region} / ${t.category} · 模板 ${t.seq}（#${t.id}）`;
         const img = el("img");
         img.src = t.thumbUrl || t.url;
         img.alt = card.title;
         img.loading = "lazy";
-        card.append(img, el("span", "single-conversation-dock-card-id", `#${t.id}`), el("span", "single-conversation-dock-card-tick", "✓"));
-        card.addEventListener("click", async () => {
-          card.disabled = true;
+        select.append(img, el("span", "single-conversation-dock-card-id", `#${t.id}`), el("span", "single-conversation-dock-card-tick", "✓"));
+        const deleteButton = el("button", "single-conversation-dock-card-delete", "×");
+        deleteButton.type = "button";
+        deleteButton.title = `删除模板 #${t.id}`;
+        deleteButton.setAttribute("aria-label", deleteButton.title);
+        deleteButton.disabled = Boolean(busyAction);
+        deleteButton.addEventListener("click", (event) => {
+          event.stopPropagation();
+          if (!busyAction) void deleteImage(t);
+        });
+        card.append(select, deleteButton);
+        select.addEventListener("click", async () => {
+          select.disabled = true;
           card.classList.add("is-busy");
           try {
             const ok = await onPick?.(t, !pickedIds.has(t.id));
@@ -302,7 +337,7 @@
           } catch (error) {
             // 失败时不改选中态，错误由调用方提示
           } finally {
-            card.disabled = false;
+            select.disabled = false;
             card.classList.remove("is-busy");
             card.classList.toggle("is-picked", pickedIds.has(t.id));
           }

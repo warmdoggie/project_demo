@@ -445,6 +445,55 @@ async function appendTemplateImages({ region, category, files, assetsDir = DEFAU
   }
 }
 
+async function removeTemplateImage({ id, assetsDir = DEFAULT_ASSETS_DIR } = {}) {
+  const imageId = Number(id);
+  if (!Number.isInteger(imageId) || imageId <= 0) {
+    throw templateLibraryError("TEMPLATE_LIBRARY_IMAGE_INVALID", "图片编号无效");
+  }
+  const manifest = await readTemplateManifest(assetsDir);
+  const templates = Array.isArray(manifest.templates) ? manifest.templates : [];
+  const target = templates.find((template) => Number(template.id) === imageId);
+  if (!target) {
+    const error = templateLibraryError("TEMPLATE_LIBRARY_IMAGE_NOT_FOUND", `图片“${imageId}”不存在`);
+    error.status = 404;
+    throw error;
+  }
+
+  const remaining = templates.filter((template) => Number(template.id) !== imageId);
+  const remainingPaths = new Set(remaining.flatMap((template) => [
+    assetPathFromUrl(template.url, assetsDir),
+    assetPathFromUrl(template.thumbUrl, assetsDir)
+  ]));
+  const candidates = [
+    assetPathFromUrl(target.url, assetsDir),
+    assetPathFromUrl(target.thumbUrl, assetsDir)
+  ].filter((filePath, index, all) => filePath && all.indexOf(filePath) === index && !remainingPaths.has(filePath));
+  const moved = [];
+  let result;
+  try {
+    for (const filePath of candidates) {
+      const backupPath = `${filePath}.delete-${Date.now()}-${process.pid}`;
+      try {
+        await fs.rename(filePath, backupPath);
+        moved.push({ filePath, backupPath });
+      } catch (error) {
+        if (error.code !== "ENOENT") throw error;
+      }
+    }
+    result = await writeTemplateManifest(
+      updateManifest(manifest, remaining, normalizeRegions({ ...manifest, templates: remaining })),
+      assetsDir
+    );
+  } catch (error) {
+    for (const { filePath, backupPath } of moved.reverse()) {
+      await fs.rename(backupPath, filePath).catch(() => undefined);
+    }
+    throw error;
+  }
+  await Promise.all(moved.map(({ backupPath }) => fs.rm(backupPath, { force: true })));
+  return result;
+}
+
 function assetPathFromUrl(url, assetsDir) {
   const pathname = String(url || "").split("?")[0].replace(/^\//, "");
   return path.join(path.dirname(assetsDir), pathname);
@@ -511,5 +560,6 @@ module.exports = {
   createTemplateWorkbookBuffer,
   importTemplateWorkbook,
   publicManifest,
-  readTemplateWorkbook
+  readTemplateWorkbook,
+  removeTemplateImage
 };
