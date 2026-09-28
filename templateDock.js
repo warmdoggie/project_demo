@@ -5,6 +5,10 @@
 }(typeof window !== "undefined" ? window : globalThis, () => {
   // ?v 用于绕开浏览器对旧数据的 immutable 缓存；数据更新时同步递增
   const SOURCE = "/assets/templates.json?v=3";
+  const DOWNLOAD_URL = "/api/template-library/download";
+  const REGION_URL = "/api/template-library/regions";
+  const CATEGORY_URL = "/api/template-library/categories";
+  const IMAGE_URL = "/api/template-library/images";
 
   function mount({ containerId = "singleConversationTemplateDock", onPick } = {}) {
     const container = document.getElementById(containerId);
@@ -18,6 +22,9 @@
     let expanded = false;       // 默认收起：只留一条细柄，不占对话区空间
     let loading = true;
     let loadError = "";
+    let actionMessage = "";
+    let actionError = false;
+    let busyAction = "";
 
     function el(tag, className, text) {
       const node = document.createElement(tag);
@@ -26,24 +33,146 @@
       return node;
     }
 
-    function index(data) {
+    function index(data, catalog = []) {
       const map = new Map();
+      catalog.forEach((item) => {
+        if (!item?.name) return;
+        map.set(item.name, {
+          name: item.name,
+          count: 0,
+          cats: new Map((item.categories || []).filter((category) => category?.name).map((category) => [category.name, {
+            name: category.name,
+            count: 0,
+            row: category.row
+          }]))
+        });
+      });
       data.forEach((t) => {
         if (!map.has(t.region)) map.set(t.region, { name: t.region, count: 0, cats: new Map() });
         const region = map.get(t.region);
         region.count += 1;
-        region.cats.set(t.category, (region.cats.get(t.category) || 0) + 1);
+        const category = region.cats.get(t.category) || { name: t.category, count: 0 };
+        category.count += 1;
+        region.cats.set(t.category, category);
       });
       regions = Array.from(map.values()).map((r) => ({
         name: r.name, count: r.count,
-        categories: Array.from(r.cats, ([name, count]) => ({ name, count }))
+        categories: Array.from(r.cats.values())
       }));
-      activeRegion = regions[0]?.name || null;
+      if (!regions.some((region) => region.name === activeRegion)) activeRegion = regions[0]?.name || null;
+      if (!currentRegion()?.categories.some((category) => category.name === activeCategory)) {
+        activeCategory = currentRegion()?.categories[0]?.name || null;
+      }
     }
 
     function currentRegion() { return regions.find((r) => r.name === activeRegion) || null; }
     function currentTemplates() {
       return templates.filter((t) => t.region === activeRegion && t.category === activeCategory);
+    }
+
+    async function loadTemplates({ region = activeRegion, category = activeCategory } = {}) {
+      loading = true;
+      loadError = "";
+      render();
+      try {
+        const response = await fetch(`${SOURCE}&refresh=${Date.now()}`, { cache: "no-store" });
+        if (!response.ok) throw new Error(`模板库加载失败（${response.status}）`);
+        const payload = await response.json();
+        templates = Array.isArray(payload?.templates) ? payload.templates : [];
+        activeRegion = region;
+        activeCategory = category;
+        index(templates, payload?.regions);
+      } catch (error) {
+        loadError = error.message || String(error);
+      } finally {
+        loading = false;
+        render();
+      }
+    }
+
+    async function requestJson(url, options) {
+      const response = await fetch(url, options);
+      const payload = await response.json().catch(() => ({}));
+      if (!response.ok || payload.success === false) {
+        throw new Error(payload.error?.message || `操作失败（${response.status}）`);
+      }
+      return payload.data || {};
+    }
+
+    async function addRegion() {
+      const name = window.prompt("请输入新的部位名称，例如：颈部");
+      if (!name?.trim()) return;
+      busyAction = "catalog";
+      actionMessage = `正在新增部位“${name.trim()}”…`;
+      actionError = false;
+      render();
+      try {
+        await requestJson(REGION_URL, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ name: name.trim() }) });
+        await loadTemplates({ region: name.trim(), category: null });
+        actionMessage = `已新增部位“${name.trim()}”`;
+      } catch (error) {
+        actionMessage = error.message || String(error);
+        actionError = true;
+      } finally {
+        busyAction = "";
+        render();
+      }
+    }
+
+    async function addCategory() {
+      if (!activeRegion) return;
+      const name = window.prompt(`请输入“${activeRegion}”下的新品类名称，例如：唇膜`);
+      if (!name?.trim()) return;
+      busyAction = "catalog";
+      actionMessage = `正在新增品类“${name.trim()}”…`;
+      actionError = false;
+      render();
+      try {
+        await requestJson(CATEGORY_URL, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ region: activeRegion, name: name.trim() }) });
+        await loadTemplates({ region: activeRegion, category: name.trim() });
+        actionMessage = `已新增品类“${name.trim()}”`;
+      } catch (error) {
+        actionMessage = error.message || String(error);
+        actionError = true;
+      } finally {
+        busyAction = "";
+        render();
+      }
+    }
+
+    async function uploadImages(files) {
+      if (files.length > 8) {
+        actionMessage = "一次最多上传 8 张图片，请分批选择";
+        actionError = true;
+        render();
+        return;
+      }
+      if (!activeRegion || !activeCategory) {
+        actionMessage = "请先选择或新增一个品类";
+        actionError = true;
+        render();
+        return;
+      }
+      busyAction = "images";
+      actionMessage = `正在向“${activeRegion} / ${activeCategory}”上传 ${files.length} 张图片…`;
+      actionError = false;
+      render();
+      try {
+        const body = new FormData();
+        body.append("region", activeRegion);
+        body.append("category", activeCategory);
+        files.forEach((file) => body.append("files", file, file.name));
+        const result = await requestJson(IMAGE_URL, { method: "POST", body });
+        pickedIds.clear();
+        await loadTemplates({ region: activeRegion, category: activeCategory });
+        actionMessage = `已追加 ${result.added || files.length} 张，当前品类共 ${result.count || 0} 张`;
+      } catch (error) {
+        actionMessage = error.message || String(error);
+        actionError = true;
+      } finally {
+        busyAction = "";
+        render();
+      }
     }
 
     function setExpanded(next) {
@@ -69,8 +198,55 @@
 
       if (!expanded) return;
 
+      const body = el("div", "single-conversation-dock-body");
+      const toolbar = el("div", "single-conversation-dock-toolbar");
+      const download = el("a", "single-conversation-dock-action", "下载完整 Excel");
+      download.href = DOWNLOAD_URL;
+      download.download = "垫图爆款素材.xlsx";
+      download.addEventListener("click", (event) => event.stopPropagation());
+      const addRegionButton = el("button", "single-conversation-dock-action", "新增部位");
+      addRegionButton.type = "button";
+      addRegionButton.disabled = Boolean(busyAction);
+      addRegionButton.addEventListener("click", (event) => {
+        event.stopPropagation();
+        if (!busyAction) void addRegion();
+      });
+      const addCategoryButton = el("button", "single-conversation-dock-action", "新增品类");
+      addCategoryButton.type = "button";
+      addCategoryButton.disabled = Boolean(busyAction) || !activeRegion;
+      addCategoryButton.addEventListener("click", (event) => {
+        event.stopPropagation();
+        if (!busyAction) void addCategory();
+      });
+      const uploadButton = el("button", "single-conversation-dock-action is-primary", busyAction === "images" ? "上传中…" : "上传当前品类图片");
+      uploadButton.type = "button";
+      uploadButton.disabled = Boolean(busyAction) || !activeCategory;
+      uploadButton.addEventListener("click", (event) => {
+        event.stopPropagation();
+        if (!busyAction) imageInput.click();
+      });
+      const imageInput = el("input", "single-conversation-dock-file");
+      imageInput.type = "file";
+      imageInput.multiple = true;
+      imageInput.accept = "image/png,image/jpeg,image/webp,image/gif";
+      imageInput.addEventListener("click", (event) => event.stopPropagation());
+      imageInput.addEventListener("change", () => {
+        const files = [...(imageInput.files || [])];
+        imageInput.value = "";
+        if (files.length) void uploadImages(files);
+      });
+      toolbar.append(download, addRegionButton, addCategoryButton, uploadButton, imageInput);
+      if (actionMessage) toolbar.append(el("small", `single-conversation-dock-action-status${actionError ? " is-error" : ""}`, actionMessage));
+      body.append(toolbar);
+
       if (loadError) {
-        container.append(el("div", "single-conversation-dock-error", loadError));
+        body.append(el("div", "single-conversation-dock-error", loadError));
+        container.append(body);
+        return;
+      }
+      if (loading) {
+        body.append(el("div", "single-conversation-dock-empty", "正在读取模板索引…"));
+        container.append(body);
         return;
       }
 
@@ -134,7 +310,6 @@
         grid.append(card);
       });
 
-      const body = el("div", "single-conversation-dock-body");
       body.append(tabs, chips, grid);
       container.append(body);
 
@@ -177,20 +352,8 @@
       if (changed && expanded) render();
     });
 
-    fetch(SOURCE)
-      .then((res) => { if (!res.ok) throw new Error(`模板库加载失败（${res.status}）`); return res.json(); })
-      .then((payload) => {
-        templates = Array.isArray(payload?.templates) ? payload.templates : [];
-        index(templates);
-        activeCategory = currentRegion()?.categories[0]?.name || null;
-        loading = false;
-        render();
-      })
-      .catch((error) => {
-        loading = false;
-        loadError = error.message || String(error);
-        render();
-      });
+    render();
+    void loadTemplates();
 
     return {
       refresh: render,

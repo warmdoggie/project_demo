@@ -12820,6 +12820,15 @@ body[data-view="singleConversation"] .main { height: calc(100vh - 36px); overflo
 @keyframes dockIn { from { opacity: 0; transform: translateY(10px); } to { opacity: 1; transform: none; } }
 .single-conversation-dock.is-collapsed .single-conversation-dock-body { display: none; }
 .single-conversation-dock-regions { display: flex; gap: 4px; padding-top: 10px; }
+.single-conversation-dock-toolbar { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; min-height: 31px; padding: 8px 0 4px; }
+.single-conversation-dock-action { display: inline-flex; align-items: center; justify-content: center; min-height: 28px; padding: 4px 10px; border: 1px solid rgba(207, 217, 235, .95); border-radius: 8px; color: #53627d; background: #f8faff; font-size: 11.5px; font-weight: 650; text-decoration: none; cursor: pointer; }
+.single-conversation-dock-action:hover { border-color: rgba(111, 143, 224, .75); color: #405aa8; background: #f1f5ff; }
+.single-conversation-dock-action.is-primary { border-color: var(--accent); color: #fff; background: var(--accent); }
+.single-conversation-dock-action.is-primary:hover { color: #fff; background: var(--accent-hover); }
+.single-conversation-dock-action:disabled { opacity: .58; cursor: wait; }
+.single-conversation-dock-file { display: none; }
+.single-conversation-dock-action-status { flex: 1 1 180px; min-width: 120px; overflow: hidden; color: var(--muted); font-size: 11px; text-overflow: ellipsis; white-space: nowrap; }
+.single-conversation-dock-action-status.is-error { color: var(--danger); }
 .single-conversation-dock-region { display: inline-flex; align-items: baseline; gap: 5px; padding: 5px 14px; border: 0; border-radius: 9px 9px 0 0; color: var(--muted); background: transparent; font-size: 12.5px; font-weight: 650; cursor: pointer; border-bottom: 2px solid transparent; }
 .single-conversation-dock-region em { font-style: normal; font-size: 10px; color: #9aa6bd; }
 .single-conversation-dock-region:hover { color: #536bb9; }
