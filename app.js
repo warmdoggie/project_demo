@@ -710,6 +710,7 @@ const views = {
 let selectedLayout = "reference";
 let suiteStudioWorkspace = null;
 let singleConversationWorkspace = null;
+let singleConversationTemplateDock = null;
 let hasReferenceFile = false;
 let currentResult = null;
 let currentData = null;
@@ -1271,6 +1272,26 @@ function showView(requestedName) {
         intervalMs: 1000
       })
     });
+    if (!singleConversationTemplateDock) {
+      singleConversationTemplateDock = window.FrameTemplateDock?.mount({
+        containerId: "singleConversationTemplateDock",
+        onPick: async (template, adding) => {
+          const state = singleConversationWorkspace?.getState?.();
+          if (!state) return false;
+          if (adding) {
+            const response = await fetch(template.url);
+            if (!response.ok) throw new Error(`模板下载失败（${response.status}）`);
+            const blob = await response.blob();
+            const file = new File([blob], `垫图模板-${template.id}.webp`, { type: blob.type || "image/webp" });
+            singleConversationWorkspace.addFiles([file]);
+          } else {
+            const entry = [...state.fixedFiles].reverse().find((item) => item.name === `垫图模板-${template.id}.webp`);
+            if (entry) singleConversationWorkspace.removeFile(entry.id);
+          }
+          return true;
+        }
+      });
+    }
   }
   if (name === "visualResearch" && !directVisualAnalysisWorkspace) {
     directVisualAnalysisWorkspace = window.DirectVisualAnalysisWorkspace.createController({
