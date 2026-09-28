@@ -32,6 +32,14 @@
     return turn?.version ? [{ version: turn.version, asset: turn.asset || null }] : [];
   }
 
+  function generationFailureMessage(detail) {
+    const slotMessage = (detail?.job?.slots || [])
+      .map((slot) => slot?.errorMessage || slot?.lastErrorMessage)
+      .find((message) => String(message || "").trim());
+    const message = slotMessage || detail?.job?.errorMessage || detail?.job?.lastErrorMessage;
+    return message ? `生成失败：${message}` : "生成任务未返回可用图片";
+  }
+
   function cloneTurnSnapshot(turn) {
     return {
       ...turn,
@@ -333,7 +341,7 @@
         assertCurrent();
         const versions = (detail.versions || []).slice().sort((a, b) => Number(a.versionNumber || 0) - Number(b.versionNumber || 0));
         const latestVersion = ConversationContext ? versions.at(-1) : detail.versions?.[0];
-        if (!latestVersion) throw new Error("生成任务未返回可用图片");
+        if (!latestVersion) throw new Error(generationFailureMessage(detail));
         const knownVersionIds = new Set(state.turns.flatMap((turn) => turnCandidates(turn).map((candidate) => candidate.version?.id).filter(Boolean)));
         const newVersions = versions.filter((version) => !knownVersionIds.has(version.id));
         const candidateVersions = (newVersions.length ? newVersions : [latestVersion]).map((version) => ({

@@ -43,6 +43,38 @@ async function verifyControllerCreatesOneTurnWithMultipleCandidates() {
   assert.equal(controller.getState().latestVersion.id, "version_2");
 }
 
-verifyControllerCreatesOneTurnWithMultipleCandidates().then(() => {
+async function verifyControllerReportsSlotFailure() {
+  const request = async (url) => {
+    if (url === "/api/tasks") return { task: { id: "task_failed" } };
+    if (url === "/api/tasks/task_failed/generation-jobs") return { job: { id: "job_failed" } };
+    throw new Error(`Unexpected request: ${url}`);
+  };
+  const pollJob = async () => ({
+    job: {
+      id: "job_failed",
+      status: "failed",
+      requestedCount: 3,
+      completedCount: 0,
+      slots: [
+        { status: "failed", errorMessage: "APIMart 请求失败：上游拒绝请求" },
+        { status: "failed", errorMessage: "APIMart 请求失败：上游拒绝请求" },
+        { status: "failed", errorMessage: "APIMart 请求失败：上游拒绝请求" }
+      ]
+    },
+    versions: [],
+    assets: []
+  });
+  const controller = createController({ request, pollJob });
+  await assert.rejects(
+    controller.submit({ prompt: "Generate three consistent candidates", requestedCount: 3 }),
+    /APIMart 请求失败：上游拒绝请求/
+  );
+  assert.equal(controller.getState().error, "生成失败：APIMart 请求失败：上游拒绝请求");
+}
+
+Promise.all([
+  verifyControllerCreatesOneTurnWithMultipleCandidates(),
+  verifyControllerReportsSlotFailure()
+]).then(() => {
   console.log("Single-conversation multi-output UI contract passed.");
 });
