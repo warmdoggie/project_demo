@@ -1064,7 +1064,8 @@ async function uploadReferenceImage(asset, config) {
   const endpoint = endpointPath(config.baseURL, config.referenceImageUploadPath || "/uploads/images");
   configureProxy(config.proxyUrl);
   await assertLocalProxyAvailable(config.proxyUrl);
-  const response = await fetch(endpoint, {
+  const uploadFetch = config.uploadFetchImpl || undiciFetch;
+  const response = await uploadFetch(endpoint, {
     method: "POST",
     headers: { Authorization: `Bearer ${config.apiKey}` },
     body: form,

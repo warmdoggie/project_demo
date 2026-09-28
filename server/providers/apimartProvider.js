@@ -109,6 +109,7 @@ async function generate(input, dependencies = {}) {
     useFetch: true,
     downloadExternalImages: process.env.APIMART_DOWNLOAD_IMAGES !== "false" || transparentBackground,
     downloadFetchImpl: dependencies.downloadFetchImpl,
+    uploadFetchImpl: dependencies.uploadFetchImpl,
     imageGenerationPath: process.env.APIMART_IMAGE_GENERATION_PATH || "/images/generations",
     imageSizeParameter: process.env.APIMART_IMAGE_SIZE_PARAMETER || "aspect_ratio",
     referenceImagesParameter: process.env.APIMART_REFERENCE_IMAGES_PARAMETER || "image_urls",

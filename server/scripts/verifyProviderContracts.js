@@ -3,6 +3,7 @@ const crypto = require("crypto");
 const os = require("os");
 const path = require("path");
 const sharp = require("sharp");
+const { FormData: UndiciFormData } = require("undici");
 const {
   classifyTransportError,
   assertLocalProxyAvailable,
@@ -1504,6 +1505,7 @@ async function main() {
 
     const originalGptReferenceFetch = global.fetch;
     const gptReferenceCalls = [];
+    const gptReferenceUploadCalls = [];
     process.env.APIMART_IMAGE_MODEL = "gpt-image-2.5-flare";
     global.fetch = async (url, options) => {
       gptReferenceCalls.push({ url, options });
@@ -1525,11 +1527,18 @@ async function main() {
       prompt: { userPrompt: "edit the product reference" },
       modelConfig: { model: "gpt-image-2.5-flare", size: "9:16", resolution: "2K", quality: "high" },
       requestedCount: 1
+    }, {
+      uploadFetchImpl: async (url, options) => {
+        gptReferenceUploadCalls.push({ url, options });
+        return jsonResponse({ url: "https://upload.apimart.test/reference.png" });
+      }
     });
     global.fetch = originalGptReferenceFetch;
-    expect(gptReferenceCalls[0]?.url.endsWith("/uploads/images"),
-      "GPT reference images must be uploaded to APIMart before generation");
-    expect(gptReferenceCalls[1]?.url.endsWith("/images/generations"),
+    expect(gptReferenceUploadCalls[0]?.url.endsWith("/uploads/images"),
+      "GPT reference uploads must use the multipart fetch implementation");
+    expect(gptReferenceUploadCalls[0]?.options.body instanceof UndiciFormData,
+      "GPT reference uploads must send a multipart FormData body");
+    expect(gptReferenceCalls[0]?.url.endsWith("/images/generations"),
       "GPT reference generation should happen after upload");
     expect(apimartRequest.body.size === undefined && apimartRequest.body.resolution === "2k",
       "GPT image-to-image should let resolution determine output size instead of forcing size");
