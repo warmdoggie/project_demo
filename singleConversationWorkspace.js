@@ -595,6 +595,12 @@
       contextCount.textContent = state.fixedFiles.length
         ? `${state.fixedFiles.length} 张图片`
         : "添加图片";
+      if (typeof contextList.dispatchEvent === "function" && typeof CustomEvent === "function") {
+        contextList.dispatchEvent(new CustomEvent("conversationcontextchange", {
+          bubbles: true,
+          detail: { names: state.fixedFiles.map((entry) => entry.name) }
+        }));
+      }
       contextList.innerHTML = "";
       state.fixedFiles.forEach((entry, index) => {
         const card = document.createElement("article");
@@ -633,10 +639,6 @@
     function renderThread() {
       const state = controller.getState();
       thread.innerHTML = "";
-      const intro = document.createElement("article");
-      intro.className = "single-conversation-message assistant";
-      intro.innerHTML = "<span>AI</span><div><strong>P 图会持续保留</strong><p>点击加号添加图片，并在提示词中说明 P1、P2…分别是什么以及如何使用。第一次发送后，这些图片会固定为本次对话上下文。</p></div>";
-      thread.append(intro);
       state.turns.forEach((turn, index) => {
         const user = document.createElement("article");
         user.className = "single-conversation-message user";
@@ -1084,13 +1086,25 @@
       renderActiveWorkspace();
     }
     return {
-      addFiles: (...args) => controller.addFiles(...args),
+      addFiles: (...args) => {
+        const snapshot = controller.addFiles(...args);
+        markContextDirty();
+        syncPartition();
+        renderContext();
+        return snapshot;
+      },
       captureDraft,
       disposeActiveTask,
       evictWorkspace,
       getState: () => controller.getState(),
       openServerTask,
-      removeFile: (...args) => controller.removeFile(...args),
+      removeFile: (...args) => {
+        const snapshot = controller.removeFile(...args);
+        markContextDirty();
+        syncPartition();
+        renderContext();
+        return snapshot;
+      },
       reset,
       restore: (...args) => controller.restore(...args),
       restoreDraft,
