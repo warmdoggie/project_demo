@@ -14052,3 +14052,22 @@ body[data-view="skuImage"] .context-task-sidebar [data-generation-task-group="sk
   .suite-studio-slot-figure { width: 100%; }
   .suite-studio-slot-headline, .suite-studio-slot-error { grid-column: auto; }
 }
+
+/* Conversation multi-output slots */
+.single-conversation-count-option select { min-width: 58px; }
+.single-conversation-result-gallery { display: block; margin-top: 12px; }
+.single-conversation-result-gallery.has-slots { display: grid; grid-template-columns: minmax(0, 1fr) 60px; gap: 10px; align-items: start; }
+.single-conversation-result-primary { min-width: 0; }
+.single-conversation-result-primary img { width: 100% !important; max-height: 560px; margin-top: 0 !important; object-fit: contain; cursor: zoom-in; }
+.single-conversation-result-pending { display: grid; min-height: 220px; place-items: center; border-radius: 14px; color: #7d8798; background: linear-gradient(180deg, #f6f7f9, #e9ebef); font-size: 12px; }
+.single-conversation-result-slots { display: grid; gap: 8px; }
+.single-conversation-result-slot { position: relative; display: grid; place-items: center; width: 60px; height: 60px; padding: 0; overflow: hidden; border: 1px solid rgba(211, 218, 229, .95); border-radius: 9px; color: #8993a3; background: #f4f5f7; cursor: pointer; }
+.single-conversation-result-slot img { display: block; width: 100% !important; height: 100%; margin: 0 !important; border-radius: 0 !important; object-fit: cover !important; cursor: pointer !important; }
+.single-conversation-result-slot b { position: absolute; right: 4px; bottom: 3px; display: grid; place-items: center; width: 16px; height: 16px; border-radius: 50%; color: #fff; background: rgba(35, 43, 56, .62); font: 700 10px/1 Consolas, monospace; }
+.single-conversation-result-slot.is-active { border: 2px solid #45b65c; box-shadow: 0 0 0 2px rgba(69, 182, 92, .12); }
+.single-conversation-result-slot:disabled { cursor: wait; opacity: .72; }
+
+@media (max-width: 620px) {
+  .single-conversation-result-gallery.has-slots { grid-template-columns: minmax(0, 1fr) 48px; gap: 7px; }
+  .single-conversation-result-slot { width: 48px; height: 48px; }
+}

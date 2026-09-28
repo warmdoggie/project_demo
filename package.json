@@ -1,5 +1,6 @@
 {
   "scripts": {
+    "verify:single-conversation-multi-output": "node server/scripts/verifySingleConversationMultiOutput.js",
     "verify:suite-studio": "node server/scripts/verifySuiteStudio.js",
     "verify:suite-studio-v2": "node server/scripts/verifySuiteStudioV2.js",
     "start": "node server/index.js",
