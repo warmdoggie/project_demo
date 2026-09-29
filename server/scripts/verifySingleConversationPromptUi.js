@@ -43,5 +43,9 @@ assert.match(styles, /\.single-conversation-composer textarea[^\{]*\{[^}]*max-he
   "The conversation prompt CSS must cap the field at twelve lines");
 assert.match(styles, /\.single-conversation-composer textarea[^\{]*\{[^}]*resize:\s*none/s,
   "The conversation prompt CSS must keep the twelve-line height fixed");
+assert.match(styles, /\.single-conversation-message\.result\s*>\s*div\s*\{[^}]*min-width:\s*0/s,
+  "A single-image result card must let its content shrink beside the avatar");
+assert.match(styles, /\.single-conversation-result-primary img[^\{]*\{[^}]*max-width:\s*100%/s,
+  "A single-image preview must not grow beyond its result card");
 
 console.log(JSON.stringify({ ok: true, cases: 2 }, null, 2));
