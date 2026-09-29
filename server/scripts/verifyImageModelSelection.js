@@ -34,18 +34,20 @@ function verifyCatalog() {
   const gemini = "gemini-3-pro-image-preview-official";
   const gpt = "gpt-image-2";
   const tosGpt = "tos:gpt-image-2";
+  const tosGptFlare = "tos:gpt-image-2.5-flare";
 
-  assert.deepEqual([...LEGACY_SUITE_IMAGE_MODEL_IDS], [gpt, "gpt-image-2.5-flare", tosGpt],
+  assert.deepEqual([...LEGACY_SUITE_IMAGE_MODEL_IDS], [gpt, "gpt-image-2.5-flare", tosGpt, tosGptFlare],
     "legacy Prompt suites accept the reviewed GPT Image 2 family routes");
   assert.equal(LEGACY_SUITE_IMAGE_MODEL_IDS.includes(gemini), false,
     "legacy Prompt suites keep rejecting Nano Banana, whose request contract differs");
 
-  assert.equal(DEFAULT_IMAGE_MODEL_ID, tosGpt, "TOS GPT Image 2 is the system default when tos.run is configured");
+  assert.equal(DEFAULT_IMAGE_MODEL_ID, tosGptFlare, "TOS GPT Image 2.5 Flare is the system default when tos.run is configured");
   assert.deepEqual(listPublicImageModels(), [
     { id: gemini, label: "Nano Banana Pro", provider: "apimart", supportsTransparentBackground: false },
     { id: gpt, label: "GPT Image 2", provider: "apimart", supportsTransparentBackground: true },
     { id: "gpt-image-2.5-flare", label: "GPT Image 2.5 Flare", provider: "apimart", supportsTransparentBackground: true },
     { id: "tos:gpt-image-2", label: "GPT Image 2 · tos.run", provider: "tos", supportsTransparentBackground: true },
+    { id: tosGptFlare, label: "GPT Image 2.5 Flare · tos.run", provider: "tos", supportsTransparentBackground: true },
     { id: "tos:gemini-3.1-flash-image", label: "Nano Banana 2 · tos.run", provider: "tos", supportsTransparentBackground: false },
     { id: "tos:gemini-3-pro-image", label: "Nano Banana Pro · tos.run", provider: "tos", supportsTransparentBackground: false },
     { id: "tos:gemini-3.1-flash-lite-image", label: "Nano Banana 2 Lite · tos.run", provider: "tos", supportsTransparentBackground: false }
@@ -54,6 +56,7 @@ function verifyCatalog() {
   assert.equal(assertSelectableImageModel({ provider: "apimart", model: gpt }).id, gpt);
   assert.equal(assertSelectableImageModel({ provider: "apimart", model: "gpt-image-2.5-flare" }).label, "GPT Image 2.5 Flare");
   assert.equal(assertSelectableImageModel({ provider: "tos", model: "tos:gpt-image-2" }).provider, "tos");
+  assert.equal(assertSelectableImageModel({ provider: "tos", model: tosGptFlare }).provider, "tos");
   assert.throws(
     () => assertSelectableImageModel({ provider: "apimart", model: gemini, background: "transparent" }),
     (error) => error.status === 400 && error.code === "IMAGE_MODEL_OPTION_UNSUPPORTED",
@@ -92,6 +95,7 @@ async function verifyPreferences() {
   const actor = { id: "designer-image-model", role: "designer" };
   const gpt = "gpt-image-2";
   const tosGpt = "tos:gpt-image-2";
+  const tosGptFlare = "tos:gpt-image-2.5-flare";
   await writeDatabase({
     users: [{
       ...actor,
@@ -126,7 +130,7 @@ async function verifyPreferences() {
   await writeDatabase({ users: [{ ...storedUser, preferences: { ...storedUser.preferences, imageModelId: "retired-model" } }] });
   assert.deepEqual(
     await preferenceService.getImageModelPreferences(actor),
-    { defaultModelId: tosGpt },
+    { defaultModelId: tosGptFlare },
     "a stale stored preference falls back without breaking catalog reads"
   );
   await assert.rejects(
@@ -161,11 +165,12 @@ async function verifyHttp() {
         { id: "gpt-image-2", label: "GPT Image 2", provider: "apimart", supportsTransparentBackground: true },
         { id: "gpt-image-2.5-flare", label: "GPT Image 2.5 Flare", provider: "apimart", supportsTransparentBackground: true },
         { id: "tos:gpt-image-2", label: "GPT Image 2 · tos.run", provider: "tos", supportsTransparentBackground: true },
+        { id: "tos:gpt-image-2.5-flare", label: "GPT Image 2.5 Flare · tos.run", provider: "tos", supportsTransparentBackground: true },
         { id: "tos:gemini-3.1-flash-image", label: "Nano Banana 2 · tos.run", provider: "tos", supportsTransparentBackground: false },
         { id: "tos:gemini-3-pro-image", label: "Nano Banana Pro · tos.run", provider: "tos", supportsTransparentBackground: false },
         { id: "tos:gemini-3.1-flash-lite-image", label: "Nano Banana 2 Lite · tos.run", provider: "tos", supportsTransparentBackground: false }
       ],
-      defaultModelId: "tos:gpt-image-2"
+      defaultModelId: "tos:gpt-image-2.5-flare"
     });
     const invalid = await request(baseUrl, "/api/image-model-preferences", {
       method: "PUT",

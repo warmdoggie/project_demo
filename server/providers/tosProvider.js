@@ -3,6 +3,7 @@ const { normalizeImageSize } = require("./gptImageRequestCompiler");
 
 const MODEL_ALIASES = Object.freeze({
   "tos:gpt-image-2": "gpt-image-2",
+  "tos:gpt-image-2.5-flare": "gpt-image-2.5-flare",
   "tos:gemini-3.1-flash-image": "gemini-3.1-flash-image",
   "tos:gemini-3-pro-image": "gemini-3-pro-image",
   "tos:gemini-3.1-flash-lite-image": "gemini-3.1-flash-lite-image"

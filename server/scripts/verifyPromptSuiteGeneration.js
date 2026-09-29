@@ -272,8 +272,8 @@ async function main() {
   const result = await startPromptSuiteGeneration(created.plan.id, {}, "designer_1");
   expect(result.jobs.length === 6, "Confirmed suite must start six jobs");
   expect(result.jobs.every((entry) => entry.job.modelConfig.provider === "tos"
-    && entry.job.modelConfig.model === "tos:gpt-image-2"),
-  "Legacy Prompt suite jobs use TOS GPT Image 2 by default when tos.run is configured");
+    && entry.job.modelConfig.model === "tos:gpt-image-2.5-flare"),
+  "Legacy Prompt suite jobs use TOS GPT Image 2.5 Flare by default when tos.run is configured");
   expect(result.jobs.every((entry) => entry.job.requestedCount === 1), "Each slot job must request exactly one output");
   expect(new Set(result.jobs.map((entry) => entry.job.id)).size === 6, "Slots must not share a Generation Job");
   expect(new Set(result.jobs.map((entry) => entry.job.canvasSlotId)).size === 6, "Jobs must bind to distinct slot instances");

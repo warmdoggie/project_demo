@@ -20,7 +20,7 @@ function loadSelectionController(catalog) {
     document: { createElement: () => ({ value: "", textContent: "", disabled: false }) }
   }, { filename: "imageModelSelection.js" });
   return window.FrameImageModelSelection.create({
-    request: async () => ({ models: catalog, defaultModelId: "gpt-image-2" }),
+    request: async () => ({ models: catalog, defaultModelId: "tos:gpt-image-2.5-flare" }),
     getCurrentUser: () => ({ id: "tos-contract-user", isLocalDemo: true })
   });
 }
@@ -43,6 +43,7 @@ async function main() {
     ], "existing APIMart choices and their order remain unchanged");
     assert.deepEqual(catalog.slice(3), [
       { id: "tos:gpt-image-2", label: "GPT Image 2 · tos.run", provider: "tos", supportsTransparentBackground: true },
+      { id: "tos:gpt-image-2.5-flare", label: "GPT Image 2.5 Flare · tos.run", provider: "tos", supportsTransparentBackground: true },
       { id: "tos:gemini-3.1-flash-image", label: "Nano Banana 2 · tos.run", provider: "tos", supportsTransparentBackground: false },
       { id: "tos:gemini-3-pro-image", label: "Nano Banana Pro · tos.run", provider: "tos", supportsTransparentBackground: false },
       { id: "tos:gemini-3.1-flash-lite-image", label: "Nano Banana 2 Lite · tos.run", provider: "tos", supportsTransparentBackground: false }
@@ -69,6 +70,8 @@ async function main() {
 
     const controller = loadSelectionController(catalog);
     await controller.load();
+    assert.equal(controller.getDefaultModelId(), "tos:gpt-image-2.5-flare",
+      "the browser adopts TOS GPT Image 2.5 Flare as the configured default");
     assert.equal(
       JSON.stringify(controller.resolveModelConfig("tos:gpt-image-2")),
       JSON.stringify({ provider: "tos", model: "tos:gpt-image-2" }),
@@ -83,6 +86,11 @@ async function main() {
       JSON.stringify(controller.resolveModelConfig("tos:gpt-image-2", "legacy_v5")),
       JSON.stringify({ provider: "tos", model: "tos:gpt-image-2" }),
       "the legacy pipeline submits TOS GPT Image 2 when selected"
+    );
+    assert.equal(
+      JSON.stringify(controller.resolveModelConfig("tos:gpt-image-2.5-flare", "legacy_v5")),
+      JSON.stringify({ provider: "tos", model: "tos:gpt-image-2.5-flare" }),
+      "the legacy pipeline submits TOS GPT Image 2.5 Flare when selected"
     );
     assert.equal(
       JSON.stringify(controller.resolveModelConfig("tos:gpt-image-2", "identity_creative_v1")),
@@ -114,6 +122,22 @@ async function main() {
     });
     assert.equal(generated.outputs[0].metadata.provider, "tos");
     assert.equal(generated.outputs[0].metadata.model, "gpt-image-2");
+
+    requests.length = 0;
+    await generationProvider.generate({
+      requestedCount: 1,
+      prompt: { userPrompt: "cinematic product image", renderedPromptText: "cinematic product image" },
+      modelConfig: { provider: "tos", model: "tos:gpt-image-2.5-flare", size: "16:9", quality: "high" }
+    });
+    assert.equal(requests.length, 1);
+    assert.equal(requests[0].url, "https://api.tos.run/v1/images/generations");
+    assert.deepEqual(requests[0].body, {
+      model: "gpt-image-2.5-flare",
+      prompt: "cinematic product image",
+      n: 1,
+      quality: "high",
+      size: "1536x1024"
+    }, "TOS GPT Image 2.5 Flare uses the GPT Image generation contract");
 
     requests.length = 0;
     const referenceUrl = `data:image/png;base64,${Buffer.from("reference").toString("base64")}`;
