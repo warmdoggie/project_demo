@@ -440,7 +440,7 @@ async function main() {
     forbid: FORBID,
     productAssetIds: ["asset_p_1", "asset_p_1", ""],
     referenceAssetIds: ["asset_r_1"],
-    modelConfig: { provider: "apimart", model: "gpt-image-2.5-flare", resolution: "4K" }
+    modelConfig: { provider: "apimart", model: "gpt-image-2.5-flare", resolution: "4K", size: "4:5" }
   };
   const body = studio.buildSuiteGeneratePayload(valid);
   deep(Object.keys(body),
@@ -456,10 +456,12 @@ async function main() {
   deep(body.forbid, ["真人模特", "促销角标"], "forbid is split one entry per line");
   deep(body.productAssetIds, ["asset_p_1"], "product asset ids are de-duplicated and never blank");
   deep(body.referenceAssetIds, ["asset_r_1"]);
-  deep(body.modelConfig, { provider: "apimart", model: "gpt-image-2.5-flare", resolution: "4K" },
+  deep(body.modelConfig, { provider: "apimart", model: "gpt-image-2.5-flare", resolution: "4K", size: "4:5" },
     "the selected image provider and model reach the suite generation request");
   eq("volume" in body, false, "a blank volume is omitted rather than sent empty");
   eq("slotIds" in body, false, "slotIds is omitted so the server returns the full six-slot suite");
+  eq(studio.buildSuiteGeneratePayload({ ...valid, modelConfig: { provider: "apimart", model: "gpt-image-2.5-flare" } }).modelConfig.size,
+    "1:1", "a suite generation defaults to square output");
   eq(studio.buildSuiteGeneratePayload({ ...valid, modelConfig: { provider: "apimart", model: "gpt-image-2.5-flare" } }).modelConfig.resolution,
     "2K", "a suite generation defaults to the middle output resolution");
   eq(studio.buildSuiteGeneratePayload({ ...valid, modelConfig: { provider: "apimart", model: "gpt-image-2.5-flare", resolution: "invalid" } }).modelConfig.resolution,
@@ -495,6 +497,7 @@ async function main() {
     provider: "apimart",
     model: "gpt-image-2.5-flare",
     resolution: "2K",
+    size: "1:1",
     outputFormat: "png",
     background: "transparent"
   }, "transparent output stays opt-in in the suite generation payload");
@@ -912,7 +915,7 @@ async function main() {
     deep(calls[3].json.forbid, ["真人模特", "促销角标"]);
     deep(calls[3].json.productAssetIds, ["asset_p_1"], "uploaded product asset ids are forwarded");
     deep(calls[3].json.referenceAssetIds, ["asset_r_1"], "uploaded reference asset ids are forwarded");
-    deep(calls[3].json.modelConfig, { provider: "apimart", model: "gpt-image-2.5-flare", resolution: "2K" },
+    deep(calls[3].json.modelConfig, { provider: "apimart", model: "gpt-image-2.5-flare", resolution: "2K", size: "1:1" },
       "the chosen APIMart model is forwarded to all suite jobs");
     eq("slotIds" in calls[3].json, false, "slotIds stays omitted so the server returns six slots");
 
@@ -1132,6 +1135,10 @@ async function main() {
       { pollIntervalMs: 25 });
     await stubAssetImages(failed);
     await driveToDelivery(failed);
+    eq(await failed.locator("[data-suite-image-ratio]").count(), 1,
+      "the delivery step exposes one aspect-ratio selector");
+    deep(await failed.locator("[data-suite-image-ratio] option").evaluateAll((options) => options.map((option) => option.value)),
+      ["1:1", "4:5", "3:4", "16:9", "9:16"], "the aspect-ratio selector offers common suite ratios");
     eq(await failed.locator("[data-suite-image-resolution]").count(), 1,
       "the delivery step exposes one output resolution selector");
     deep(await failed.locator("[data-suite-image-resolution] option").evaluateAll((options) => options.map((option) => option.value)),
@@ -1139,6 +1146,7 @@ async function main() {
     eq(await failed.locator("[data-suite-transparent-background]").count(), 1,
       "single mode exposes an optional transparent background toggle");
     await failed.locator("[data-suite-transparent-background]").check();
+    await failed.locator("[data-suite-image-ratio]").selectOption("4:5");
     await failed.locator("[data-suite-image-resolution]").selectOption("4K");
     await failed.locator("[data-suite-generate]").click();
     await failed.waitForFunction(() => document.querySelector("[data-suite-overall-percent]")?.textContent === "100%");
@@ -1159,6 +1167,7 @@ async function main() {
       "失败的那一格说明这一张没成，而不是空着");
     eq(await failed.locator("[data-suite-result] [data-suite-slot-image]").count(), 5, "成功的那五张照样显示出来");
     const failedGenerateCall = await failed.evaluate(() => window.__calls.find((call) => call.url === "/api/suite-studio/generate"));
+    eq(failedGenerateCall.json.modelConfig.size, "4:5", "the selected aspect ratio reaches the suite request");
     eq(failedGenerateCall.json.modelConfig.resolution, "4K", "the selected output resolution reaches the suite request");
     deep({
       outputFormat: failedGenerateCall.json.modelConfig.outputFormat,

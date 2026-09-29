@@ -223,6 +223,7 @@ for (const stage of ["facts", "prompts", "results"]) {
   expect(html.includes(`data-temu-stage-panel="${stage}"`), `Unified workspace exposes ${stage} panel`);
 }
 expect(html.includes('id="temuSuiteResults"'), "Unified workspace keeps a persistent suite result pane");
+expect(html.includes('id="temuSuiteRatio"'), "Unified workspace exposes a suite aspect-ratio selector");
 expect(html.includes('<span>生成流程</span>'), "Suite pipeline selector is distinguished from the image provider selector");
 expect(html.includes('value="legacy_v5" selected>传统套图 · GPT Image 2</option>'), "Legacy suite pipeline has an explicit workflow label");
 expect(html.includes('value="identity_creative_v1">身份创意 · Nano Banana Pro</option>'), "Identity suite pipeline has an explicit workflow label");
@@ -1917,6 +1918,31 @@ async function verifySuiteGenerationShowsLocalPendingFeedback() {
   assert.equal(harness.byId("temuSuiteProgress").dataset.tone, "error");
 }
 
+async function verifySuiteGenerationUsesSelectedAspectRatio() {
+  const requests = [];
+  const item = promptItemFor("task_suite_ratio");
+  const plan = { ...planResultFor("task_suite_ratio", "Suite ratio"), status: "confirmed" };
+  const harness = createWorkspaceBehaviorHarness({ promptCards: [promptCardFor(item)] });
+  const workspaceApi = harness.mount({
+    request: async (apiPath, options) => {
+      requests.push({ apiPath, options });
+      return apiPath.endsWith("/generate-suite")
+        ? { jobs: [] }
+        : { assets: [] };
+    }
+  });
+  await workspaceApi.openServerTask(taskDetailFor("task_suite_ratio", "Suite Ratio Product", { plan, items: [item] }), {
+    workspaceRef: { source: "server-task", id: "task_suite_ratio" }
+  });
+
+  harness.byId("temuSuiteRatio").value = "4:5";
+  await workspaceApi.generatePromptSuite();
+
+  const generationRequest = requests.find((request) => request.apiPath.endsWith("/generate-suite"));
+  assert.equal(generationRequest.options.body.modelConfig.size, "4:5",
+    "The selected suite aspect ratio reaches the suite generation request");
+}
+
 async function verifyCompletedSuiteClickRegeneratesEveryCurrentSlot() {
   const requests = [];
   const item = promptItemFor("task_completed_suite");
@@ -2893,6 +2919,7 @@ async function verifyPromptExecutionLogSeparatesLatestFromHistory() {
     verifyManualStyleCorrectionErrorIsActionable,
     verifyApprovalShowsLocalPendingFeedback,
     verifySuiteGenerationShowsLocalPendingFeedback,
+    verifySuiteGenerationUsesSelectedAspectRatio,
     verifyCompletedSuiteClickRegeneratesEveryCurrentSlot,
     verifyGeneratedPromptsCanReturnToSavedAnalysis,
     verifyDelayedSaveStaysWithOrigin,
@@ -2912,7 +2939,7 @@ async function verifyPromptExecutionLogSeparatesLatestFromHistory() {
   }
   if (failures.length) throw new AggregateError(failures, `${failures.length} prompt workspace behavior cases failed`);
 })()
-  .then(() => console.log(JSON.stringify({ ok: true, cases: 217 }, null, 2)))
+  .then(() => console.log(JSON.stringify({ ok: true, cases: 218 }, null, 2)))
   .catch((error) => {
     console.error(error);
     process.exit(1);

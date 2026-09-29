@@ -1507,6 +1507,7 @@ async function main() {
     const gptReferenceCalls = [];
     const gptReferenceUploadCalls = [];
     process.env.APIMART_IMAGE_MODEL = "gpt-image-2.5-flare";
+    process.env.APIMART_IMAGE_SIZE_PARAMETER = "aspect_ratio";
     global.fetch = async (url, options) => {
       gptReferenceCalls.push({ url, options });
       if (String(url).endsWith("/uploads/images")) {
@@ -1540,8 +1541,8 @@ async function main() {
       "GPT reference uploads must send a multipart FormData body");
     expect(gptReferenceCalls[0]?.url.endsWith("/images/generations"),
       "GPT reference generation should happen after upload");
-    expect(apimartRequest.body.size === undefined && apimartRequest.body.resolution === "2k",
-      "GPT image-to-image should let resolution determine output size instead of forcing size");
+    expect(apimartRequest.body.aspect_ratio === "9:16" && apimartRequest.body.size === undefined && apimartRequest.body.resolution === "2k",
+      "GPT image-to-image should preserve the selected aspect ratio with the configured APIMart field");
     expect(apimartRequest.body.image_urls[0] === "https://upload.apimart.test/reference.png",
       "GPT image-to-image should send the uploaded public reference URL");
     process.env.APIMART_IMAGE_MODEL = "gemini-3-pro-image-preview";

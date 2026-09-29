@@ -298,6 +298,7 @@
             <div class="temu-section-heading"><span>01</span><div><h3>产品图与创意参考</h3><p>产品身份严格锁定，场景、镜头、光影和排版开放创意。</p></div></div>
             <label class="temu-pipeline-mode"><span>生成流程</span><select id="temuPromptPipelineVersion"><option value="legacy_v5" selected>传统套图 · GPT Image 2</option><option value="identity_creative_v1">身份创意 · Nano Banana Pro</option></select><small id="temuPipelineModeHint">GPT Image 2：使用原提示词链路与产品事实输入。</small></label>
             <label class="temu-pipeline-mode"><span>生图模型</span><select id="temuImageModelSelect" aria-describedby="temuImageModelCompatibility"></select><small id="temuImageModelCompatibility" hidden>Nano Banana Pro</small></label>
+            <label class="temu-pipeline-mode"><span>画面比例</span><select id="temuSuiteRatio" aria-label="套图画面比例"><option value="1:1" selected>1 : 1</option><option value="4:5">4 : 5</option><option value="3:4">3 : 4</option><option value="16:9">16 : 9</option></select><small>整套套图和单张重生成都会使用此比例。</small></label>
             <div class="product-card-fill-tools">
               <button type="button" class="secondary-button" data-product-card-workflow="promptOptimization">从商品卡填充</button>
               <span class="product-card-source-badge" id="promptOptimizationProductCardSource" hidden></span>

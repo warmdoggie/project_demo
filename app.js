@@ -3715,7 +3715,7 @@ function renderSuiteJob(detail) {
         try {
           await apiRequest(`/api/prompt-optimization-items/${slot.promptOptimizationItemId}/regenerate`, {
             method: "POST",
-            body: { modelConfig: { ...selectedImageModelConfig("temuImageModelSelect", job.pipelineVersion), size: "1:1", quality: "high" } }
+            body: { modelConfig: { ...selectedImageModelConfig("temuImageModelSelect", job.pipelineVersion), size: document.querySelector("#temuSuiteRatio")?.value || "1:1", quality: "high" } }
           });
           Promise.resolve(generationWorkspaceTaskList?.refresh?.()).catch(() => {});
           if (!suiteOperationIsCurrent(operation)) return;

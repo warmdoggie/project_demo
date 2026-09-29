@@ -95,7 +95,7 @@ if (typeof document !== "undefined") (function definePromptOptimizationWorkspace
   const workspaceFieldIds = [
     "temuProductName", "temuBrand", "temuDimensions", "temuPackageText", "temuSkus",
     "temuClaims", "temuUsageAdvice", "temuModelProfile", "temuVisualStyle",
-    "temuPromptPipelineVersion", "temuCreativeInputMode", "temuCreativeDirection",
+    "temuPromptPipelineVersion", "temuSuiteRatio", "temuCreativeInputMode", "temuCreativeDirection",
     "temuSuiteTemplateId", "temuSuiteTemplateMarket", "temuSuiteTemplateImageCount",
     "temuSuiteTemplateShadeCount", "temuSuiteTemplateCustomDetails", "temuSuiteTemplateDraft"
   ];
@@ -110,7 +110,7 @@ if (typeof document !== "undefined") (function definePromptOptimizationWorkspace
   const readOnlyControlIds = [
     "temuCreatePlan", "temuApproveAnalysis", "temuGenerateSuite",
     "temuReturnToAnalysis",
-    "temuAddSuiteSlot", "temuProductIdentityFiles", "temuCreativeReferenceFiles", "temuPromptPipelineVersion", "temuCreativeDirection",
+    "temuAddSuiteSlot", "temuProductIdentityFiles", "temuCreativeReferenceFiles", "temuPromptPipelineVersion", "temuSuiteRatio", "temuCreativeDirection",
     "temuCreativeInputMode", "temuSuiteTemplateId", "temuSuiteTemplateMarket", "temuSuiteTemplateImageCount",
     "temuSuiteTemplateShadeCount", "temuSuiteTemplateCustomDetails", "temuSuiteTemplateDraft", "temuApplySuiteTemplate",
     "temuReplanDirection", "temuReplanCreative", "temuProductObservationsInput", "temuStyleObservationsInput"
@@ -408,6 +408,11 @@ if (typeof document !== "undefined") (function definePromptOptimizationWorkspace
 
   function value(id) {
     return document.querySelector(`#${id}`)?.value.trim() || "";
+  }
+
+  function selectedSuiteRatio() {
+    const ratio = value("temuSuiteRatio");
+    return new Set(["1:1", "4:5", "3:4", "16:9"]).has(ratio) ? ratio : "1:1";
   }
 
   function lines(id) {
@@ -1713,7 +1718,7 @@ if (typeof document !== "undefined") (function definePromptOptimizationWorkspace
     updateOperationActivity(operation, { generating: true, generatingItemId: itemId, message: "正在启动生成…", tone: "working" });
     try {
       const started = await apiRequest(`/api/prompt-optimization-items/${itemId}/${actionPath}`, {
-        method: "POST", body: { modelConfig: { ...selectedModelConfig(snapshot.plan?.pipelineVersion), size: "1:1", quality: "high" } }
+        method: "POST", body: { modelConfig: { ...selectedModelConfig(snapshot.plan?.pipelineVersion), size: selectedSuiteRatio(), quality: "high" } }
       });
       const startedJob = started.job || started;
       updateSuiteOperation(operation, (current) => ({
@@ -1764,7 +1769,7 @@ if (typeof document !== "undefined") (function definePromptOptimizationWorkspace
       const started = await apiRequest(`/api/prompt-optimizations/${plan.id}/generate-suite`, {
         method: "POST",
         body: {
-          modelConfig: { ...selectedModelConfig(plan.pipelineVersion), size: "1:1", quality: "high" },
+          modelConfig: { ...selectedModelConfig(plan.pipelineVersion), size: selectedSuiteRatio(), quality: "high" },
           ...(regenerateSlotIds.length ? { regenerateSlotIds } : {})
         }
       });
@@ -1978,6 +1983,7 @@ if (typeof document !== "undefined") (function definePromptOptimizationWorkspace
     if (state.plan) invalidateCurrentPlan();
     captureDraft();
   });
+  document.querySelector("#temuSuiteRatio")?.addEventListener("change", captureDraft);
   document.querySelector("#temuCreativeInputMode")?.addEventListener("change", () => {
     syncCreativeInputModeUi();
     if (value("temuCreativeInputMode") === "curated_template" && !value("temuSuiteTemplateDraft")) {

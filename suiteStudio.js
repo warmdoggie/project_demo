@@ -24,6 +24,8 @@
   const UPLOAD_CHUNK = 8;
   const IMAGE_RESOLUTIONS = Object.freeze(["1K", "2K", "4K"]);
   const DEFAULT_IMAGE_RESOLUTION = "2K";
+  const IMAGE_RATIOS = Object.freeze(["1:1", "4:5", "3:4", "16:9", "9:16"]);
+  const DEFAULT_IMAGE_RATIO = "1:1";
 
   // Server-facing asset types. `product_white_bg` is the existing product-identity type for the
   // suite workflow (app.js uploadAssetContext) and `reference_layout` is the existing style type.
@@ -224,6 +226,11 @@
     return IMAGE_RESOLUTIONS.includes(normalized) ? normalized : DEFAULT_IMAGE_RESOLUTION;
   }
 
+  function normalizeImageRatio(value) {
+    const normalized = String(value ?? "").trim();
+    return IMAGE_RATIOS.includes(normalized) ? normalized : DEFAULT_IMAGE_RATIO;
+  }
+
   function formatStyleSummary(value) {
     if (typeof value === "string") return value.trim();
     if (!value || typeof value !== "object" || Array.isArray(value)) return "";
@@ -290,6 +297,7 @@
     const modelProvider = String(input.modelConfig?.provider ?? "").trim();
     const model = String(input.modelConfig?.model ?? "").trim();
     const resolution = normalizeImageResolution(input.modelConfig?.resolution);
+    const size = normalizeImageRatio(input.modelConfig?.size);
 
     if (!taskId) throw new Error("缺少套图任务，请重新进入本页再试。");
     if (!productName) throw new Error("请先填写产品名称。");
@@ -317,6 +325,7 @@
         provider: modelProvider,
         model,
         resolution,
+        size,
         ...(new Set(["png", "jpeg", "webp"]).has(outputFormat) ? { outputFormat } : {}),
         ...(new Set(["transparent", "opaque", "auto"]).has(background) ? { background } : {})
       };
@@ -718,6 +727,7 @@
     const generations = new Map();
     const selectedImageModels = new Map();
     const selectedImageResolutions = new Map();
+    const selectedImageRatios = new Map();
     const selectedTransparentBackgrounds = new Map();
     const persistence = injectedPersistence || (globalThis.indexedDB?.open
       ? createSuiteStudioPersistence({ indexedDB: globalThis.indexedDB })
@@ -770,6 +780,7 @@
           generation: generations.get(id) || { status: "idle" },
           selectedImageModelId: selectedImageModels.get(id) || "",
           selectedImageResolution: selectedImageResolutions.get(id) || DEFAULT_IMAGE_RESOLUTION,
+          selectedImageRatio: selectedImageRatios.get(id) || DEFAULT_IMAGE_RATIO,
           transparentBackground: selectedTransparentBackgrounds.get(id) === true
         }))
       };
@@ -810,6 +821,7 @@
         generations.set(id, generation);
         selectedImageModels.set(id, String(record.selectedImageModelId || ""));
         selectedImageResolutions.set(id, normalizeImageResolution(record.selectedImageResolution));
+        selectedImageRatios.set(id, normalizeImageRatio(record.selectedImageRatio));
         selectedTransparentBackgrounds.set(id, record.transparentBackground === true);
       });
       if (!taskIds.length) return false;
@@ -1594,6 +1606,7 @@
     function renderGenerateBar(gen, task) {
       const running = ["running", "cancelling", "interrupted"].includes(gen.status);
       const resolution = normalizeImageResolution(selectedImageResolutions.get(activeTaskId));
+      const ratio = normalizeImageRatio(selectedImageRatios.get(activeTaskId));
       const transparentOption = task?.mode === "single"
         ? `<label class="image-model-control suite-studio-transparent-control"><input type="checkbox" data-suite-transparent-background${selectedTransparentBackgrounds.get(activeTaskId) === true ? " checked" : ""}${running ? " disabled" : ""}><span>&#x900f;&#x660e;&#x80cc;&#x666f;</span></label>`
         : "";
@@ -1606,6 +1619,12 @@
             <span>生成尺寸</span>
             <select data-suite-image-resolution aria-label="本次套图生成尺寸"${running ? " disabled" : ""}>
               ${IMAGE_RESOLUTIONS.map((item) => `<option value="${item}"${item === resolution ? " selected" : ""}>${item}</option>`).join("")}
+            </select>
+          </label>
+          <label class="image-model-control suite-studio-image-ratio-control">
+            <span>画面比例</span>
+            <select data-suite-image-ratio aria-label="本次套图画面比例"${running ? " disabled" : ""}>
+              ${IMAGE_RATIOS.map((item) => `<option value="${item}"${item === ratio ? " selected" : ""}>${item}</option>`).join("")}
             </select>
           </label>
           ${transparentOption}
@@ -1964,6 +1983,7 @@
           modelConfig: selectedModelConfig && {
             ...selectedModelConfig,
             resolution: normalizeImageResolution(root.querySelector("[data-suite-image-resolution]")?.value),
+            size: normalizeImageRatio(root.querySelector("[data-suite-image-ratio]")?.value),
             ...(transparentBackground
               ? { outputFormat: "png", background: "transparent" }
               : {})
@@ -2407,6 +2427,12 @@
         scheduleWorkspaceSave();
         return;
       }
+      const ratioSelect = event.target.closest?.("[data-suite-image-ratio]");
+      if (ratioSelect) {
+        selectedImageRatios.set(activeTaskId, normalizeImageRatio(ratioSelect.value));
+        scheduleWorkspaceSave();
+        return;
+      }
       const transparentBackground = event.target.closest?.("[data-suite-transparent-background]");
       if (transparentBackground) {
         selectedTransparentBackgrounds.set(activeTaskId, transparentBackground.checked === true);
@@ -2517,6 +2543,8 @@
     IMAGE_LIMITS,
     IMAGE_RESOLUTIONS,
     DEFAULT_IMAGE_RESOLUTION,
+    IMAGE_RATIOS,
+    DEFAULT_IMAGE_RATIO,
     PRODUCT_ASSET_TYPE,
     PROMPT_LIMIT,
     REFERENCE_ASSET_TYPE,
@@ -2536,6 +2564,7 @@
     mount,
     parseLineList,
     normalizeImageResolution,
+    normalizeImageRatio,
     slotLabel,
     slotStatusLabel,
     suiteFailedCount,

@@ -50,12 +50,14 @@ function isGptImageModel(model) {
 function buildGptImageFields(input, imageSizeParameter, context = {}) {
   // APIMart ignores resolution when size is an exact pixel value. GPT Image
   // text-to-image requests therefore use the aspect-ratio form of size.
-  // For image-to-image, APIMart recommends omitting size so it can derive the
-  // output dimensions from the reference image and the requested resolution.
-  const size = Array.isArray(context.referenceImageUrls) && context.referenceImageUrls.length
-    ? {}
-    : { size: normalizeAspectRatio(input.modelConfig?.size) };
-  return { ...size, resolution: normalizedResolution(input.modelConfig?.resolution).toLowerCase() };
+  // The suite UI allows the user to choose the output ratio even when product
+  // references are uploaded, so never let reference-image inference override
+  // that explicit selection.
+  const ratioField = imageSizeParameter === "aspect_ratio" ? "aspect_ratio" : "size";
+  return {
+    [ratioField]: normalizeAspectRatio(input.modelConfig?.size),
+    resolution: normalizedResolution(input.modelConfig?.resolution).toLowerCase()
+  };
 }
 
 async function generate(input, dependencies = {}) {
