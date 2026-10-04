@@ -1,5 +1,5 @@
 const express = require("express");
-const { listPublicImageModels } = require("../config/imageModelCatalog");
+const { listPublicImageModels, listPublicImageProviders } = require("../config/imageModelCatalog");
 const imageModelPreferenceService = require("../services/imageModelPreferenceService");
 const { createHttpError } = require("../utils/errors");
 const { sendSuccess } = require("../utils/response");
@@ -9,7 +9,12 @@ const router = express.Router();
 router.get("/image-models", async (req, res, next) => {
   try {
     const preferences = await imageModelPreferenceService.getImageModelPreferences(req.currentUser);
-    sendSuccess(res, { models: listPublicImageModels(), ...preferences });
+    sendSuccess(res, {
+      models: listPublicImageModels(),
+      providers: listPublicImageProviders(),
+      activeProvider: String(process.env.AI_PROVIDER || "apimart").trim().toLowerCase(),
+      ...preferences
+    });
   } catch (error) {
     next(error);
   }

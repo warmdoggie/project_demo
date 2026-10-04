@@ -1264,6 +1264,7 @@ function showView(requestedName) {
       root: views.singleConversation.el,
       request: apiRequest,
       openImage: showImageLightbox,
+      imageModelSelection,
       getDraftHandle: (workspaceRef) => window.FrameGenerationWorkspace?.captureDraftHandle?.(workspaceRef),
       pollJob: ({ jobId, onUpdate }) => GenerationLifecycle.pollJob({
         jobId,
@@ -6399,7 +6400,7 @@ document.querySelectorAll("[data-decision]").forEach((button) => {
 
 function selectedImageModelConfig(selectId, pipelineVersion) {
   return imageModelSelection?.resolveModelConfig(document.getElementById(selectId), pipelineVersion)
-    || { provider: "apimart", model: "gemini-3-pro-image-preview-official" };
+    || { provider: "apimart", model: "gpt-image-2.5-flare" };
 }
 
 function showImageModelFeedback(message) {
@@ -6410,6 +6411,7 @@ function showImageModelFeedback(message) {
 }
 
 function mountImageModelControls() {
+  imageModelSelection.mountProviderSelector(document.querySelector("#imageProviderSelect"));
   const defaultSelector = document.querySelector("#imageModelDefaultSelect");
   const selectors = [
     [defaultSelector, { includeFollowDefault: false, useDefaultModel: true }],

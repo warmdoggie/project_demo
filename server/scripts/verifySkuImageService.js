@@ -6,7 +6,7 @@ const assert = require("node:assert/strict");
 async function main() {
   process.env.STORAGE_DIR = await fs.mkdtemp(path.join(os.tmpdir(), "frame-sku-image-service-"));
   process.env.STORAGE_DRIVER = "json";
-  process.env.AI_PROVIDER = "mock";
+  process.env.AI_PROVIDER = "apimart";
   process.env.VISUAL_ANALYZER_PROVIDER = "mock";
   const uploadsDir = path.join(process.env.STORAGE_DIR, "uploads");
   await fs.mkdir(uploadsDir, { recursive: true });
@@ -19,7 +19,7 @@ async function main() {
     "fallback.png"
   ].map((fileName) => fs.writeFile(path.join(uploadsDir, fileName), "fixture")));
   const apimartProvider = require("../providers/apimartProvider");
-  const mockProvider = require("../providers/mockProvider");
+  const mockProvider = require("./testImageGenerationFixture");
   apimartProvider.generate = mockProvider.generate;
   const taskService = require("../services/taskService");
   const assetService = require("../services/assetService");
@@ -73,7 +73,7 @@ async function main() {
       idempotencyKey: "sku-provider-default"
     }, actor);
     assert.equal(providerDefault.job.modelConfig.provider, "apimart");
-    assert.equal(providerDefault.job.modelConfig.model, "gpt-image-2");
+    assert.equal(providerDefault.job.modelConfig.model, "gpt-image-2.5-flare");
   } finally {
     if (previousProvider === undefined) delete process.env.AI_PROVIDER;
     else process.env.AI_PROVIDER = previousProvider;

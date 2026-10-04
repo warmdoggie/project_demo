@@ -137,7 +137,7 @@ async function runHttpScenario() {
   process.env.DEFAULT_ADMIN_NAME = "Visual Workbench Admin";
   assert.ok(process.env.VISUAL_PILOT_APPROVAL_KEY_ID, "VISUAL_PILOT_APPROVAL_KEY_ID is required");
   assert.ok(process.env.VISUAL_PILOT_APPROVAL_SECRET, "VISUAL_PILOT_APPROVAL_SECRET is required");
-  process.env.AI_PROVIDER = "mock";
+  process.env.AI_PROVIDER = "apimart";
   process.env.VISUAL_ANALYZER_PROVIDER = "mock";
   process.env.CREATIVE_PLANNER_PROVIDER = "mock";
   process.env.COPY_AGENT_PROVIDER = "mock";

@@ -271,10 +271,14 @@ async function setupPage(browser, generateConfig = {}, mountOptions = {}) {
     const models = [
       { id: "gpt-image-2", label: "GPT Image 2", provider: "apimart" },
       { id: "gpt-image-2.5-flare", label: "GPT Image 2.5 Flare", provider: "apimart" },
-      { id: "tos:gpt-image-2", label: "GPT Image 2 · tos.run", provider: "tos" }
     ];
     const imageModelSelection = window.FrameImageModelSelection.create({
-      request: async () => ({ models, defaultModelId: "gpt-image-2" }),
+      request: async () => ({
+        models,
+        providers: [{ id: "apimart", label: "APIMart" }, { id: "pixai", label: "PixAI" }],
+        activeProvider: "apimart",
+        defaultModelId: "gpt-image-2.5-flare"
+      }),
       getCurrentUser: () => ({ id: "suite-designer", isLocalDemo: false })
     });
     await imageModelSelection.load();
@@ -763,9 +767,18 @@ async function main() {
     eq(await page.locator('[data-suite-identity="productName"]').count(), 0, "产品名称不会在交付阶段重复填写");
     eq(await page.locator("[data-suite-image-model]").count(), 1,
       "delivery exposes a per-suite image model selector");
+    eq(await page.locator("[data-suite-image-provider]").count(), 1,
+      "delivery exposes a per-suite image provider selector");
+    eq(await page.locator("[data-suite-image-provider]").inputValue(), "apimart",
+      "the suite defaults to the active APIMart provider");
+    deep(await page.locator("[data-suite-image-provider] option").evaluateAll((options) => options.map((option) => option.value)),
+      ["apimart", "pixai"],
+      "the suite provider selector offers the configured image providers");
     deep(await page.locator("[data-suite-image-model] option").evaluateAll((options) => options.map((option) => option.value)),
-      ["", "gpt-image-2", "gpt-image-2.5-flare", "tos:gpt-image-2"],
-      "the suite selector offers the reviewed APIMart and TOS GPT Image routes");
+      ["", "gpt-image-2", "gpt-image-2.5-flare"],
+      "the suite selector offers the reviewed APIMart GPT Image routes");
+    ok(await page.locator("[data-suite-image-model] option").first().innerText() === "跟随默认（GPT Image 2.5 Flare）",
+      "the suite selector follows the APIMart GPT Image 2.5 Flare default");
     await page.locator("[data-suite-image-model]").selectOption("gpt-image-2.5-flare");
     eq(await submissionCalls(page), 0, "nothing is submitted before the user asks to generate");
 

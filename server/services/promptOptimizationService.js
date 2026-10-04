@@ -48,8 +48,6 @@ const {
   GPT_IMAGE_MODEL_ID,
   LEGACY_SUITE_IMAGE_MODEL_IDS,
   NANO_BANANA_MODEL_ID,
-  TOS_GPT_IMAGE_MODEL_ID,
-  TOS_GPT_IMAGE_25_MODEL_ID,
   assertSelectableImageModel
 } = require("../config/imageModelCatalog");
 const { assertCanonicalIdentityPromptItem, compileIdentityExecutionPackage } = require("./canonicalIdentityExecutionPackage");
@@ -1677,7 +1675,7 @@ async function startLegacyItemGeneration({ itemId, input = {}, actorInput }) {
     provider: requestedProvider || undefined,
     model: input.modelConfig?.model || (requestedProvider === "apimart"
       ? GPT_IMAGE_MODEL_ID
-      : requestedProvider === "tos" ? TOS_GPT_IMAGE_25_MODEL_ID : DEFAULT_IMAGE_MODEL_ID)
+      : DEFAULT_IMAGE_MODEL_ID)
   });
   if (!LEGACY_SUITE_IMAGE_MODEL_IDS.includes(selectedModel.id)) {
     throw createHttpError(409, "IMAGE_MODEL_WORKFLOW_UNSUPPORTED", "legacy_v5 Prompt suites require a reviewed GPT Image 2 route");

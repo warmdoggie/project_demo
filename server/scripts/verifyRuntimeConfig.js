@@ -1,7 +1,6 @@
 const { validateRuntimeConfig: validateRuntimeConfigRaw } = require("../config/validateRuntimeConfig");
 const { assertPromptAgentReady, getPromptAgentReadiness } = require("../config/providerReadiness");
 const { getPromptRoleConfig, getPromptRoleReadiness } = require("../config/promptModelRoles");
-const { resolveGeminiImageModel } = require("../providers/geminiProvider");
 
 function expect(condition, message) {
   if (!condition) throw new Error(message);
@@ -11,6 +10,10 @@ const TEST_DATABASE_URL = "postgresql://frame:frame_dev_password@127.0.0.1:5432/
 
 function validateRuntimeConfig(env = {}) {
   return validateRuntimeConfigRaw({
+    AI_PROVIDER: "apimart",
+    APIMART_API_KEY: "test-key",
+    APIMART_BASE_URL: "https://api.example.test/v1",
+    APIMART_IMAGE_MODEL: "test-image-model",
     ...env,
     STORAGE_DRIVER: "postgres",
     DATABASE_URL: env.DATABASE_URL || TEST_DATABASE_URL
@@ -21,20 +24,28 @@ function verify() {
   const development = validateRuntimeConfig({
     NODE_ENV: "development",
     STORAGE_DRIVER: "sqlite",
-    AI_PROVIDER: "mock"
+    AI_PROVIDER: "apimart"
   });
   expect(development.errors.length === 0, "Development mock configuration should be valid");
 
+  const pixai = validateRuntimeConfig({
+    NODE_ENV: "development",
+    AI_PROVIDER: "pixai",
+    PIXAI_API_KEY: "test-pixai-key",
+    PIXAI_IMAGE_MODEL: "gpt-image-2"
+  });
+  expect(pixai.errors.length === 0, `PixAI configuration should be valid: ${pixai.errors.join(", ")}`);
+
   const safePipelineDefaults = validateRuntimeConfig({
     NODE_ENV: "development",
-    AI_PROVIDER: "mock",
+    AI_PROVIDER: "apimart",
     PROMPT_PIPELINE_DEFAULT: "legacy_v5",
     PROMPT_PIPELINE_IDENTITY_CREATIVE_ENABLED: "false"
   });
   expect(safePipelineDefaults.errors.length === 0, "Safe prompt pipeline defaults should be valid");
   const unsupportedPipelineDefault = validateRuntimeConfig({
     NODE_ENV: "development",
-    AI_PROVIDER: "mock",
+    AI_PROVIDER: "apimart",
     PROMPT_PIPELINE_DEFAULT: "unknown_pipeline"
   });
   expect(unsupportedPipelineDefault.errors.includes(
@@ -44,14 +55,14 @@ function verify() {
   const retiredStorage = validateRuntimeConfigRaw({
     NODE_ENV: "development",
     STORAGE_DRIVER: "sqlite",
-    AI_PROVIDER: "mock"
+    AI_PROVIDER: "apimart"
   });
   expect(retiredStorage.errors.some((message) => message.includes("STORAGE_DRIVER must be one of: postgres")), "SQLite runtime storage should be rejected");
 
   const postgresWithoutUrl = validateRuntimeConfigRaw({
     NODE_ENV: "development",
     STORAGE_DRIVER: "postgres",
-    AI_PROVIDER: "mock"
+    AI_PROVIDER: "apimart"
   });
   expect(postgresWithoutUrl.errors.some((message) => message.includes("DATABASE_URL")), "PostgreSQL should require DATABASE_URL");
 
@@ -59,16 +70,16 @@ function verify() {
     NODE_ENV: "development",
     STORAGE_DRIVER: "postgres",
     DATABASE_URL: "postgresql://frame:frame_dev_password@127.0.0.1:5432/frame",
-    AI_PROVIDER: "mock"
+    AI_PROVIDER: "apimart"
   });
   expect(postgresDevelopment.errors.length === 0, `Expected valid PostgreSQL config: ${postgresDevelopment.errors.join(", ")}`);
 
   const production = validateRuntimeConfig({
     NODE_ENV: "production",
     STORAGE_DRIVER: "json",
-    AI_PROVIDER: "openai"
+    AI_PROVIDER: "unsupported"
   });
-  for (const expected of ["OPENAI_API_KEY", "SESSION_SECRET", "ALLOWED_ORIGINS", "AUTH_REQUIRED"]) {
+  for (const expected of ["AI_PROVIDER must be one of: apimart", "SESSION_SECRET", "ALLOWED_ORIGINS", "AUTH_REQUIRED"]) {
     expect(production.errors.some((message) => message.includes(expected)), `Expected production error for ${expected}`);
   }
 
@@ -288,7 +299,7 @@ function verify() {
   expect(supportedPrecisionModel.errors.length === 0, `Expected valid precision model config: ${supportedPrecisionModel.errors.join(", ")}`);
 
   const missingPromptAgent = validateRuntimeConfig({
-    NODE_ENV: "development", STORAGE_DRIVER: "sqlite", AI_PROVIDER: "mock"
+    NODE_ENV: "development", STORAGE_DRIVER: "sqlite", AI_PROVIDER: "apimart"
   });
   expect(!missingPromptAgent.errors.some((item) => item.includes("PROMPT_PROVIDER_")), "Prompt configuration must not stop unrelated modules at startup");
   const promptReadiness = getPromptAgentReadiness({});
@@ -366,14 +377,6 @@ function verify() {
   }
   expect(removedRoleError?.code === "CONFIGURATION_ERROR", "Unused patch role is removed");
 
-  const retired = validateRuntimeConfig({
-    STORAGE_DRIVER: "json",
-    AI_PROVIDER: "gemini",
-    GEMINI_API_KEY: "secret",
-    GEMINI_IMAGE_MODEL: "gemini-3-pro-image-preview"
-  });
-  expect(retired.errors.some((item) => item.includes("retired preview image model")), "Retired preview is blocked");
-
   const apimartPreviewModel = validateRuntimeConfig({
     STORAGE_DRIVER: "json",
     AI_PROVIDER: "apimart",
@@ -383,48 +386,45 @@ function verify() {
     FIDELITY_PROVIDER: "apimart",
     FIDELITY_MODEL: "vision-model"
   });
-  expect(!apimartPreviewModel.errors.some((item) => item.includes("APIMART_IMAGE_MODEL uses a retired preview image model")), "APIMart gateway model names are not rejected by direct Gemini retirement rules");
-  expect(resolveGeminiImageModel({ modelConfig: { quality: "preview" } }, { PREVIEW_IMAGE_MODEL: "gemini-preview-ga" }) === "gemini-preview-ga", "Preview generation uses its role model");
-  expect(resolveGeminiImageModel({ modelConfig: { quality: "final" } }, { FINAL_IMAGE_MODEL: "gemini-final-ga" }) === "gemini-final-ga", "Final generation uses its role model");
-  expect(resolveGeminiImageModel({}, {}) === "gemini-3.1-flash-image", "Direct Gemini fallback uses a GA model");
+  expect(!apimartPreviewModel.errors.some((item) => item.includes("retired preview image model")), "APIMart gateway model names are not rejected by direct-provider retirement rules");
 
   const invalidFidelity = validateRuntimeConfig({
-    NODE_ENV: "development", STORAGE_DRIVER: "sqlite", AI_PROVIDER: "mock",
+    NODE_ENV: "development", STORAGE_DRIVER: "sqlite", AI_PROVIDER: "apimart",
     FIDELITY_VERIFICATION_ENABLED: "true", FIDELITY_PROVIDER: "mock", FIDELITY_SCORE_THRESHOLD: "1.2"
   });
   expect(invalidFidelity.errors.some((item) => item.includes("FIDELITY_SCORE_THRESHOLD")), "Fidelity threshold must stay between zero and one");
 
   const invalidPromptPreview = validateRuntimeConfig({
-    NODE_ENV: "development", STORAGE_DRIVER: "sqlite", AI_PROVIDER: "mock", PROMPT_RESPONSE_PREVIEW_MAX_CHARS: "0"
+    NODE_ENV: "development", STORAGE_DRIVER: "sqlite", AI_PROVIDER: "apimart", PROMPT_RESPONSE_PREVIEW_MAX_CHARS: "0"
   });
   expect(invalidPromptPreview.errors.some((item) => item.includes("PROMPT_RESPONSE_PREVIEW_MAX_CHARS")), "Prompt response preview limit must be positive");
   expect(validateRuntimeConfig({
-    NODE_ENV: "development", STORAGE_DRIVER: "sqlite", AI_PROVIDER: "mock", PROMPT_RESPONSE_PREVIEW_MAX_CHARS: "4001"
+    NODE_ENV: "development", STORAGE_DRIVER: "sqlite", AI_PROVIDER: "apimart", PROMPT_RESPONSE_PREVIEW_MAX_CHARS: "4001"
   }).errors.some((item) => item.includes("must be at most 4000")), "Prompt response preview limit has a hard maximum");
   const invalidRepairAttempts = validateRuntimeConfig({
-    NODE_ENV: "development", STORAGE_DRIVER: "sqlite", AI_PROVIDER: "mock", PROMPT_SCHEMA_REPAIR_ATTEMPTS: "2"
+    NODE_ENV: "development", STORAGE_DRIVER: "sqlite", AI_PROVIDER: "apimart", PROMPT_SCHEMA_REPAIR_ATTEMPTS: "2"
   });
   expect(invalidRepairAttempts.errors.some((item) => item.includes("PROMPT_SCHEMA_REPAIR_ATTEMPTS must equal 1")), "Prompt schema repair is capped at one attempt");
   expect(validateRuntimeConfig({
-    NODE_ENV: "development", STORAGE_DRIVER: "sqlite", AI_PROVIDER: "mock",
+    NODE_ENV: "development", STORAGE_DRIVER: "sqlite", AI_PROVIDER: "apimart",
     PROMPT_RESPONSE_PREVIEW_MAX_CHARS: "4000", PROMPT_SCHEMA_REPAIR_ATTEMPTS: "1"
   }).errors.length === 0, "Supported prompt audit limits are valid");
 
   expect(validateRuntimeConfig({
-    NODE_ENV: "development", AI_PROVIDER: "mock", BACKGROUND_REMOVAL_ENABLED: "true",
+    NODE_ENV: "development", AI_PROVIDER: "apimart", BACKGROUND_REMOVAL_ENABLED: "true",
     BACKGROUND_REMOVAL_URL: "not-a-url"
   }).errors.some((item) => item.includes("BACKGROUND_REMOVAL_URL")), "Enabled background removal requires an HTTP URL");
   expect(validateRuntimeConfig({
-    NODE_ENV: "development", AI_PROVIDER: "mock", BACKGROUND_REMOVAL_ENABLED: "true",
+    NODE_ENV: "development", AI_PROVIDER: "apimart", BACKGROUND_REMOVAL_ENABLED: "true",
     BACKGROUND_REMOVAL_URL: "http://127.0.0.1:8001", BACKGROUND_REMOVAL_TIMEOUT_MS: "0"
   }).errors.some((item) => item.includes("BACKGROUND_REMOVAL_TIMEOUT_MS")), "Background removal timeout must be positive");
   expect(validateRuntimeConfig({
-    NODE_ENV: "production", AI_PROVIDER: "mock", BACKGROUND_REMOVAL_ENABLED: "true",
+    NODE_ENV: "production", AI_PROVIDER: "apimart", BACKGROUND_REMOVAL_ENABLED: "true",
     BACKGROUND_REMOVAL_URL: "http://background-removal:8001",
     SESSION_SECRET: "production-session-secret", ALLOWED_ORIGINS: "https://frame.example.com", AUTH_REQUIRED: "true"
   }).errors.some((item) => item.includes("BACKGROUND_REMOVAL_SERVICE_TOKEN")), "Production background removal requires a service token");
   expect(validateRuntimeConfig({
-    NODE_ENV: "development", AI_PROVIDER: "mock", BACKGROUND_REMOVAL_ENABLED: "true",
+    NODE_ENV: "development", AI_PROVIDER: "apimart", BACKGROUND_REMOVAL_ENABLED: "true",
     BACKGROUND_REMOVAL_URL: "http://127.0.0.1:8001", BACKGROUND_REMOVAL_TIMEOUT_MS: "120000",
     BACKGROUND_REMOVAL_CONCURRENCY: "1", BACKGROUND_REMOVAL_RESULT_MAX_BYTES: "31457280"
   }).errors.length === 0, "Valid local background removal configuration passes");

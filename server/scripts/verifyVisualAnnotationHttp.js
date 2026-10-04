@@ -172,7 +172,7 @@ async function main() {
   process.env.DEFAULT_ADMIN_NAME = "Visual HTTP Admin";
   process.env.VISUAL_PILOT_APPROVAL_KEY_ID = "visual-http-key";
   process.env.VISUAL_PILOT_APPROVAL_SECRET = "visual-http-signing-secret";
-  process.env.AI_PROVIDER = "mock";
+  process.env.AI_PROVIDER = "apimart";
   process.env.VISUAL_ANALYZER_PROVIDER = "mock";
   process.env.CREATIVE_PLANNER_PROVIDER = "mock";
   process.env.COPY_AGENT_PROVIDER = "mock";

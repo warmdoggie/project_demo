@@ -422,6 +422,7 @@ async function verifyGeneratedConversationImageOpensPreview() {
 
     await elements.singleConversationForm.dispatch("submit", { preventDefault() {} });
     assert.deepEqual(submittedGenerationConfigs[0].modelConfig, {
+      provider: "apimart",
       size: "9:16",
       quality: "high",
       model: "gpt-image-2",
@@ -440,6 +441,7 @@ async function verifyGeneratedConversationImageOpensPreview() {
     elements.singleConversationTransparentBackground.checked = true;
     await elements.singleConversationForm.dispatch("submit", { preventDefault() {} });
     assert.deepEqual(submittedGenerationConfigs[1].modelConfig, {
+      provider: "apimart",
       model: "gpt-image-2",
       quality: "high",
       size: "9:16",

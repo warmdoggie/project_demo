@@ -33,6 +33,4 @@ async function generate(input) {
   };
 }
 
-module.exports = {
-  generate
-};
+module.exports = { generate };

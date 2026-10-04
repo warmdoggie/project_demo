@@ -19,6 +19,8 @@ async function main() {
   } = require("../providers/precisionProviderCapabilities");
   const { buildApimartGuidedEditFields } = require("../providers/apimartPrecisionContract");
   const generationProvider = require("../providers/generationProvider");
+  const apimartProvider = require("../providers/apimartProvider");
+  const testImageGenerationFixture = require("./testImageGenerationFixture");
   const { assertLivePrecisionReady } = require("./smokePrecisionProviderLive");
 
   assert.deepEqual(
@@ -42,7 +44,7 @@ async function main() {
     (error) => error.code === "VALIDATION_ERROR"
   );
 
-  process.env.AI_PROVIDER = "mock";
+  process.env.AI_PROVIDER = "apimart";
   assert.equal(generationProvider.resolveProviderName({
     operationMode: "guided_edit",
     modelConfig: { provider: "apimart" }
@@ -133,9 +135,12 @@ async function main() {
     (error) => error.code === "PROVIDER_CAPABILITY_UNSUPPORTED"
   );
 
+  process.env.APIMART_EXACT_EDIT_ENABLED = "true";
+  process.env.APIMART_IMAGE_MODEL = "wan2.7-image";
+  apimartProvider.generate = testImageGenerationFixture.generate;
   const mock = await generationProvider.generate({
     operationMode: "exact_edit",
-    modelConfig: { provider: "mock", size: "1:1" },
+    modelConfig: { provider: "apimart", model: "wan2.7-image", size: "1:1" },
     requestedCount: 1,
     slotIndex: 1,
     prompt: { userPrompt: "只替换苹果" },

@@ -5,11 +5,11 @@ const path = require("path");
 async function main() {
   process.env.STORAGE_DRIVER = "sqlite";
   process.env.STORAGE_DIR = await fs.mkdtemp(path.join(os.tmpdir(), "frame-backend-phase4-"));
-  process.env.AI_PROVIDER = "mock";
+  process.env.AI_PROVIDER = "apimart";
   process.env.DEFAULT_ADMIN_EMAIL = "admin@example.com";
   process.env.DEFAULT_ADMIN_PASSWORD = "admin123";
   const apimartProvider = require("../providers/apimartProvider");
-  const mockProvider = require("../providers/mockProvider");
+  const mockProvider = require("./testImageGenerationFixture");
   apimartProvider.generate = mockProvider.generate;
 
   const { ensureDatabase, getStorageDriverName, readDatabase } = require("../repositories/storageRepository");

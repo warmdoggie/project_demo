@@ -61,7 +61,7 @@ if (typeof document !== "undefined") (function definePromptOptimizationWorkspace
   const apiRequest = request;
   const selectedModelConfig = (pipelineVersion = selectedPipelineVersion()) => (
     imageModelSelection?.resolveModelConfig(document.querySelector("#temuImageModelSelect"), pipelineVersion)
-    || { provider: "apimart", model: "gemini-3-pro-image-preview-official" }
+    || { provider: "apimart", model: "gpt-image-2.5-flare" }
   );
   const unifiedWorkspace = root.querySelector(".temu-unified-workspace");
   const workspaceScrollColumn = root.querySelector(".temu-stage-column");

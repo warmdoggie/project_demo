@@ -107,7 +107,6 @@ async function main() {
     );
 
     const generationProvider = require("../providers/generationProvider");
-    const geminiProvider = require("../providers/geminiProvider");
     const apimartProvider = require("../providers/apimartProvider");
     const { downloadGeneratedImage, generateWithConfig } = require("../providers/openaiCompatibleProvider");
     const { compileGptImageRequest } = require("../providers/gptImageRequestCompiler");
@@ -1012,7 +1011,6 @@ async function main() {
       };
       for (const requestedCount of [0, 1.5, "invalid", true, [2], {}, "2"]) {
         const checks = [
-          ["gemini", () => geminiProvider.generate({ prompt: { userPrompt: "invalid count" }, modelConfig: {}, requestedCount })],
           ["openai-compatible", () => generateWithConfig({ prompt: { userPrompt: "invalid count" }, modelConfig: {}, requestedCount }, {
             apiKey: "contract-key", baseURL: "https://api.example.test/v1", imageModel: "contract-image-model",
             imageGenerationPath: "/images/generations", providerLabel: "invalid-count-contract", useFetch: true
@@ -1036,19 +1034,14 @@ async function main() {
     expect(invalidProviderCounts.length === 0 && invalidCountUpstreamCalls === 0,
       `Providers should reject invalid requestedCount before upstream calls: ${invalidProviderCounts.join(", ")}; calls=${invalidCountUpstreamCalls}`);
 
-    process.env.AI_PROVIDER = "mock";
+    process.env.AI_PROVIDER = "apimart";
     expect(generationProvider.resolveProviderName({
       operationMode: "generate",
       upstreamTaskId: "task_persisted_apimart",
       modelConfig: { provider: "apimart" }
     }) === "apimart", "An accepted task must resume with its persisted Job provider");
-    const mockResult = await generationProvider.generate({
-      requestedCount: 2,
-      imageType: "main",
-      prompt: { userPrompt: "contract test" },
-      modelConfig: { size: "1:1", resolution: "2K" }
-    });
-    expect(mockResult.outputs.length === 2, "Mock provider should honor requestedCount");
+    expect(generationProvider.resolveProviderName({}) === "apimart",
+      "Image generation defaults to APIMart");
 
     process.env.AI_PROVIDER = "unsupported";
     await generationProvider.generate({}).then(
@@ -1056,79 +1049,10 @@ async function main() {
       (error) => expect(error.code === "VALIDATION_ERROR" && error.status === 400, "Unsupported provider should return a validation error")
     );
 
-    process.env.AI_PROVIDER = "gemini";
-    delete process.env.GEMINI_API_KEY;
-    delete process.env.GOOGLE_API_KEY;
-    await geminiProvider.generate({ modelConfig: {}, prompt: {} }).then(
-      () => { throw new Error("Gemini without a key should fail"); },
-      (error) => expect(error.message.includes("GEMINI_API_KEY"), "Gemini should explain the missing key")
-    );
-
-    let geminiRequest;
-    process.env.GEMINI_API_KEY = "contract-key";
-    process.env.GEMINI_BASE_URL = "https://gemini.example.test/v1beta";
-    global.fetch = async (url, options) => {
-      geminiRequest = { url, options, body: JSON.parse(options.body) };
-      return jsonResponse({
-        candidates: [{ content: { parts: [{ inlineData: { mimeType: "image/png", data: Buffer.from("png").toString("base64") } }] } }]
-      });
-    };
-    const geminiResult = await geminiProvider.generate({
-      task: { productName: "Contract Product" },
-      imageType: "main",
-      requestedCount: 1,
-      prompt: { userPrompt: "Keep the package recognizable" },
-      modelConfig: { model: "contract-image-model" }
-    });
-    expect(geminiRequest.url.includes("contract-image-model:generateContent"), "Gemini should address the selected model");
-    expect(geminiRequest.body.contents[0].parts[0].text.includes("Contract Product"), "Gemini prompt should include product context");
-    expect(Buffer.isBuffer(geminiResult.outputs[0].body), "Gemini base64 output should return bytes to the persistence layer");
-    expect(geminiResult.outputs[0].url === undefined, "Gemini must not return a permanent /uploads URL");
-
-    const geminiOversizedBase64 = "C".repeat(12);
-    const geminiMaxBytesBeforePreflight = process.env.GENERATED_IMAGE_MAX_BYTES;
-    const bufferFromBeforeGeminiPreflight = Buffer.from;
-    let geminiOversizedDecodeCalls = 0;
-    process.env.GENERATED_IMAGE_MAX_BYTES = "4";
-    Buffer.from = function observedGeminiBufferFrom(value, ...args) {
-      if (value === geminiOversizedBase64 && args[0] === "base64") geminiOversizedDecodeCalls += 1;
-      return bufferFromBeforeGeminiPreflight.call(Buffer, value, ...args);
-    };
-    global.fetch = async () => jsonResponse({
-      candidates: [{ content: { parts: [{ inlineData: { mimeType: "image/png", data: geminiOversizedBase64 } }] } }]
-    });
-    const geminiPreflightError = await captureError(geminiProvider.generate({
-      prompt: { userPrompt: "reject oversized Gemini bytes before decode" }, modelConfig: { model: "contract-image-model" }
-    }));
-    Buffer.from = bufferFromBeforeGeminiPreflight;
-    if (geminiMaxBytesBeforePreflight === undefined) delete process.env.GENERATED_IMAGE_MAX_BYTES;
-    else process.env.GENERATED_IMAGE_MAX_BYTES = geminiMaxBytesBeforePreflight;
-    expect(geminiPreflightError?.message.includes("size limit") && geminiOversizedDecodeCalls === 0,
-      "Gemini should reject oversized base64 before Buffer decoding");
-
-    const geminiMaxOutputsBeforeLimit = process.env.GENERATED_IMAGE_MAX_OUTPUTS;
-    process.env.GENERATED_IMAGE_MAX_OUTPUTS = "2";
-    global.fetch = async () => jsonResponse({
-      candidates: [{ content: { parts: Array.from({ length: 40 }, () => ({
-        inlineData: { mimeType: "image/png", data: Buffer.from("png").toString("base64") }
-      })) } }]
-    });
-    const limitedGeminiResult = await geminiProvider.generate({
-      prompt: { userPrompt: "limit extra Gemini images" },
-      modelConfig: { model: "contract-image-model" },
-      requestedCount: 2
-    });
-    if (geminiMaxOutputsBeforeLimit === undefined) delete process.env.GENERATED_IMAGE_MAX_OUTPUTS;
-    else process.env.GENERATED_IMAGE_MAX_OUTPUTS = geminiMaxOutputsBeforeLimit;
-    expect(limitedGeminiResult.outputs.length === 2,
-      "Gemini should crop upstream extras to the configured output limit before decoding");
-
     let apimartRequest;
     process.env.APIMART_API_KEY = "contract-key";
     process.env.APIMART_BASE_URL = "https://api.example.test/v1";
     process.env.APIMART_IMAGE_MODEL = "gemini-3-pro-image-preview";
-    process.env.PREVIEW_IMAGE_MODEL = "gemini-preview-image-model";
-    process.env.FINAL_IMAGE_MODEL = "gemini-final-image-model";
     delete process.env.APIMART_TIMEOUT_MS;
     delete process.env.OPENAI_TIMEOUT_MS;
     delete process.env.APIMART_IMAGE_SIZE_PARAMETER;

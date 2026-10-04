@@ -133,7 +133,7 @@ async function main() {
   process.env.DEFAULT_ADMIN_EMAIL = "product-card-admin@example.com";
   process.env.DEFAULT_ADMIN_PASSWORD = "ProductCardAdmin-2026!";
   process.env.DEFAULT_ADMIN_NAME = "Product Card Admin";
-  process.env.AI_PROVIDER = "mock";
+  process.env.AI_PROVIDER = "apimart";
   process.env.VISUAL_ANALYZER_PROVIDER = "mock";
   process.env.CREATIVE_PLANNER_PROVIDER = "mock";
   process.env.COPY_AGENT_PROVIDER = "mock";

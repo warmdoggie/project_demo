@@ -6,37 +6,28 @@
   const NANO_MODEL_ID = "gemini-3-pro-image-preview-official";
   const GPT_MODEL_ID = "gpt-image-2";
   const GPT_IMAGE_25_MODEL_ID = "gpt-image-2.5-flare";
-  const TOS_GPT_MODEL_ID = "tos:gpt-image-2";
-  const TOS_GPT_IMAGE_25_MODEL_ID = "tos:gpt-image-2.5-flare";
-  const TOS_NANO_MODEL_IDS = Object.freeze([
-    "tos:gemini-3.1-flash-image",
-    "tos:gemini-3-pro-image",
-    "tos:gemini-3.1-flash-lite-image"
-  ]);
   const TRANSPARENT_BACKGROUND_MODEL_IDS = new Set([
     GPT_MODEL_ID,
-    GPT_IMAGE_25_MODEL_ID,
-    TOS_GPT_MODEL_ID,
-    TOS_GPT_IMAGE_25_MODEL_ID
+    GPT_IMAGE_25_MODEL_ID
   ]);
-  const DEFAULT_MODEL_ID = GPT_MODEL_ID;
+  const DEFAULT_MODEL_ID = GPT_IMAGE_25_MODEL_ID;
+  const DEFAULT_PROVIDER_ID = "apimart";
+  const REVIEWED_PROVIDERS = Object.freeze([
+    Object.freeze({ id: "apimart", label: "APIMart" }),
+    Object.freeze({ id: "pixai", label: "PixAI" })
+  ]);
   const PIPELINE_MODEL_IDS = Object.freeze({
     identity_creative_v1: NANO_MODEL_ID
   });
   const PIPELINE_ALLOWED_MODEL_IDS = Object.freeze({
-    legacy_v5: Object.freeze([GPT_MODEL_ID, GPT_IMAGE_25_MODEL_ID, TOS_GPT_MODEL_ID, TOS_GPT_IMAGE_25_MODEL_ID])
+    legacy_v5: Object.freeze([GPT_MODEL_ID, GPT_IMAGE_25_MODEL_ID])
   });
   const REVIEWED_MODELS = Object.freeze([
-    Object.freeze({ id: NANO_MODEL_ID, label: "Nano Banana Pro", provider: "apimart" }),
-    Object.freeze({ id: GPT_MODEL_ID, label: "GPT Image 2", provider: "apimart" }),
-    Object.freeze({ id: GPT_IMAGE_25_MODEL_ID, label: "GPT Image 2.5 Flare", provider: "apimart" }),
-    Object.freeze({ id: TOS_GPT_MODEL_ID, label: "GPT Image 2 · tos.run", provider: "tos" }),
-    Object.freeze({ id: TOS_GPT_IMAGE_25_MODEL_ID, label: "GPT Image 2.5 Flare · tos.run", provider: "tos" }),
-    Object.freeze({ id: TOS_NANO_MODEL_IDS[0], label: "Nano Banana 2 · tos.run", provider: "tos" }),
-    Object.freeze({ id: TOS_NANO_MODEL_IDS[1], label: "Nano Banana Pro · tos.run", provider: "tos" }),
-    Object.freeze({ id: TOS_NANO_MODEL_IDS[2], label: "Nano Banana 2 Lite · tos.run", provider: "tos" })
+    Object.freeze({ id: NANO_MODEL_ID, label: "Nano Banana Pro", provider: "apimart", providers: Object.freeze(["apimart"]) }),
+    Object.freeze({ id: GPT_MODEL_ID, label: "GPT Image 2", provider: "apimart", providers: Object.freeze(["apimart", "pixai"]) }),
+    Object.freeze({ id: GPT_IMAGE_25_MODEL_ID, label: "GPT Image 2.5 Flare", provider: "apimart", providers: Object.freeze(["apimart", "pixai"]) })
   ]);
-  const DEGRADED_MODELS = Object.freeze(REVIEWED_MODELS.slice(0, 2));
+  const DEGRADED_MODELS = Object.freeze(REVIEWED_MODELS);
 
   function supportsTransparentBackground(modelOrId) {
     const modelId = typeof modelOrId === "string" ? modelOrId : modelOrId?.id;
@@ -46,25 +37,33 @@
   function create({ request, getCurrentUser = () => null, storage } = {}) {
     if (typeof request !== "function") throw new Error("Image model request client is required");
     let models = DEGRADED_MODELS.map((model) => ({ ...model }));
+    let providers = REVIEWED_PROVIDERS.map((provider) => ({ ...provider }));
+    let providerId = DEFAULT_PROVIDER_ID;
     let defaultModelId = DEFAULT_MODEL_ID;
     let loadEpoch = 0;
     const listeners = new Set();
     const mountedSelectors = new Map();
+    const mountedProviderSelectors = new Set();
     const isSelectable = (id) => models.some((model) => model.id === id);
+    const modelsForProvider = () => models.filter((model) => !Array.isArray(model.providers) || model.providers.includes(providerId));
     const modelsForPipeline = (pipelineVersion) => {
       const allowed = PIPELINE_ALLOWED_MODEL_IDS[pipelineVersion];
-      return allowed ? models.filter((model) => allowed.includes(model.id)) : models;
+      const available = modelsForProvider();
+      return allowed ? available.filter((model) => allowed.includes(model.id)) : available;
     };
     const pipelineDefaultModelId = (pipelineVersion) => {
       const available = modelsForPipeline(pipelineVersion);
       if (available.some((model) => model.id === defaultModelId)) return defaultModelId;
-      return available.find((model) => model.id === TOS_GPT_MODEL_ID)?.id || available[0]?.id || defaultModelId;
+      return available[0]?.id || defaultModelId;
     };
     const storageKey = (user = getCurrentUser()) => `frame-image-model-default:${user?.id || "guest"}`;
+    const providerStorageKey = (user = getCurrentUser()) => `frame-image-provider:${user?.id || "guest"}`;
     const listModels = () => models.map((model) => ({ ...model }));
+    const listProviders = () => providers.map((provider) => ({ ...provider }));
     const notify = () => {
       mountedSelectors.forEach((options, select) => renderSelector(select, options));
-      listeners.forEach((listener) => listener({ defaultModelId, models: listModels() }));
+      mountedProviderSelectors.forEach((select) => renderProviderSelector(select));
+      listeners.forEach((listener) => listener({ defaultModelId, models: listModels(), providerId, providers: listProviders() }));
     };
 
     function identityKey(user) {
@@ -72,8 +71,13 @@
     }
 
     function modelsFromCatalog(catalog) {
-      const ids = new Set(Array.isArray(catalog) ? catalog.map((model) => model?.id) : []);
-      const allowed = REVIEWED_MODELS.filter((model) => ids.has(model.id));
+      const catalogById = new Map(Array.isArray(catalog) ? catalog.map((model) => [model?.id, model]) : []);
+      const allowed = REVIEWED_MODELS.filter((model) => catalogById.has(model.id)).map((model) => ({
+        ...model,
+        provider: ["apimart", "pixai"].includes(catalogById.get(model.id)?.provider)
+          ? catalogById.get(model.id).provider
+          : model.provider
+      }));
       return (allowed.length ? allowed : DEGRADED_MODELS).map((model) => ({ ...model }));
     }
 
@@ -82,6 +86,23 @@
       item.value = value;
       item.textContent = label;
       return item;
+    }
+
+    function renderProviderSelector(select) {
+      if (!select) return select;
+      select.replaceChildren(...providers.map((provider) => option(provider.id, provider.label)));
+      select.value = providers.some((provider) => provider.id === providerId) ? providerId : DEFAULT_PROVIDER_ID;
+      return select;
+    }
+
+    function mountProviderSelector(select) {
+      if (!select) return select;
+      mountedProviderSelectors.add(select);
+      renderProviderSelector(select);
+      select.addEventListener?.("change", () => {
+        setProviderId(select.value).catch(() => renderProviderSelector(select));
+      });
+      return select;
     }
 
     function renderSelector(select, { pipelineVersion, includeFollowDefault = true, useDefaultModel = false } = {}) {
@@ -118,6 +139,14 @@
         const data = await request("/api/image-models", { method: "GET" });
         if (epoch !== loadEpoch || identityKey(getCurrentUser()) !== identity) return { models: listModels(), defaultModelId };
         models = modelsFromCatalog(data.models);
+        const configuredProviders = Array.isArray(data.providers) ? data.providers
+          .filter((provider) => ["apimart", "pixai"].includes(provider?.id))
+          .map((provider) => ({ id: provider.id, label: provider.label || provider.id })) : [];
+        providers = configuredProviders.length ? configuredProviders : REVIEWED_PROVIDERS.map((provider) => ({ ...provider }));
+        const storedProvider = !user || user.isLocalDemo ? storage?.getItem?.(providerStorageKey(user)) : null;
+        providerId = providers.some((provider) => provider.id === storedProvider)
+          ? storedProvider
+          : providers.some((provider) => provider.id === data.activeProvider) ? data.activeProvider : DEFAULT_PROVIDER_ID;
         const stored = !user || user.isLocalDemo ? storage?.getItem?.(storageKey(user)) : null;
         defaultModelId = isSelectable(stored) ? stored
           : isSelectable(data.defaultModelId) ? data.defaultModelId
@@ -127,10 +156,23 @@
       } catch (error) {
         if (epoch !== loadEpoch || identityKey(getCurrentUser()) !== identity) throw error;
         models = DEGRADED_MODELS.map((model) => ({ ...model }));
+        providers = REVIEWED_PROVIDERS.map((provider) => ({ ...provider }));
+        providerId = DEFAULT_PROVIDER_ID;
         defaultModelId = DEFAULT_MODEL_ID;
         notify();
         throw error;
       }
+    }
+
+    function setProviderId(nextProviderId) {
+      const normalized = String(nextProviderId || "").trim().toLowerCase();
+      if (!providers.some((provider) => provider.id === normalized)) {
+        throw new Error(`Image provider ${normalized || "(empty)"} is not selectable`);
+      }
+      providerId = normalized;
+      storage?.setItem?.(providerStorageKey(), providerId);
+      notify();
+      return providerId;
     }
 
     async function setDefaultModelId(modelId) {
@@ -161,14 +203,17 @@
     return {
       getDefaultModelId: () => defaultModelId,
       listModels,
+      listProviders,
       load,
+      getProviderId: () => providerId,
+      mountProviderSelector,
       mountSelector,
       resolveModelId,
       supportsTransparentBackground,
       resolveModelConfig: (select, pipelineVersion) => {
-        const model = models.find((item) => item.id === resolveModelId(select, pipelineVersion));
+        const model = modelsForPipeline(pipelineVersion).find((item) => item.id === resolveModelId(select, pipelineVersion));
         return {
-          provider: model?.provider || "apimart",
+          provider: providerId,
           model: model?.id || resolveModelId(select, pipelineVersion),
           ...(model?.version ? { version: model.version } : {})
         };

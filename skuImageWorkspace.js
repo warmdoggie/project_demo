@@ -68,7 +68,7 @@
     const createFormData = options.createFormData || (() => new FormData());
     const getModelConfig = options.getModelConfig || (() => (
       options.imageModelSelection?.resolveModelConfig(globalThis.document?.querySelector("#skuImageModelSelect"))
-      || { provider: "apimart", model: "gemini-3-pro-image-preview-official" }
+      || { provider: "apimart", model: "gpt-image-2.5-flare" }
     ));
     if (typeof request !== "function" || typeof pollJob !== "function") throw new Error("request and pollJob are required");
 

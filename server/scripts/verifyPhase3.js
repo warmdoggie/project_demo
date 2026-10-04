@@ -5,9 +5,9 @@ const path = require("path");
 async function main() {
   process.env.STORAGE_DIR = await fs.mkdtemp(path.join(os.tmpdir(), "frame-backend-verify-"));
   process.env.STORAGE_DRIVER = "sqlite";
-  process.env.AI_PROVIDER = "mock";
+  process.env.AI_PROVIDER = "apimart";
   const apimartProvider = require("../providers/apimartProvider");
-  const mockProvider = require("../providers/mockProvider");
+const mockProvider = require("./testImageGenerationFixture");
   apimartProvider.generate = mockProvider.generate;
 
   const taskService = require("../services/taskService");

@@ -104,7 +104,7 @@
     "verify:workspace-http": "node server/scripts/verifyWorkspaceIsolationHttp.js",
     "verify:multi-task-workspace-http": "node server/scripts/verifyMultiTaskWorkspaceHttp.js",
     "verify:workspace-isolation": "npm run verify:workspace-policy && npm run verify:workspace-roots && npm run verify:workspace-reads && npm run verify:workspace-writes && npm run verify:workspace-secondary && npm run verify:workspace-ui && npm run verify:workspace-migration && npm run verify:workspace-http",
-    "verify:providers": "node server/scripts/verifyProviderContracts.js && node server/scripts/verifyTosProvider.js",
+    "verify:providers": "node server/scripts/verifyProviderContracts.js && node server/scripts/verifyGenerationProviderCatalog.js && node server/scripts/verifyPixaiProvider.js",
     "verify:precision-provider": "node server/scripts/verifyPrecisionProvider.js",
     "verify:postgres": "node server/scripts/verifyPostgresStorage.js",
     "verify:postgres-sessions": "node server/scripts/verifyPostgresSessions.js",

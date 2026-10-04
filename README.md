@@ -11,7 +11,7 @@ FRAME 是一个面向公司内部图片制作流程的 Alpha 原型系统。当�
 创建任务
 登记素材
 提交生成任务
-后端通过 mock / OpenAI / Gemini / APIMart 生成版本
+后端通过 mock / APIMart / PixAI 生成版本
 前端展示结果
 返修或审核版本历史页从后端读取记录
 ```
@@ -67,7 +67,7 @@ PRECISION_FIDELITY_PROVIDER=mock
 Express 后端服务
 Task / Asset / GenerationJob / GeneratedVersion 基础对象
 mock 生成 provider
-OpenAI / Gemini / APIMart provider
+APIMart / PixAI provider
 历史记录接口
 前端套图生成接后端前端单张生成接后端后端静态托管前端页面API_BASE_URL 配置化CORS 基础配置
 生成失败状态落库JSON 存储损坏保护
@@ -92,7 +92,7 @@ PostgreSQL 持久化Session 登录、角色权限和审计日志
 Frontend: HTML / CSS / Vanilla JavaScript
 Backend: Node.js / Express
 Storage: PostgreSQL
-Generation: mock / OpenAI / Gemini / APIMart
+Generation: mock / APIMart / PixAI
 Segmentation: Python 3.12 / FastAPI / rembg / ONNX Runtime
 ```
 
@@ -168,7 +168,7 @@ STORAGE_DRIVER=postgres
 DATABASE_URL=postgresql://frame:frame_dev_password@127.0.0.1:5432/frame
 AUTH_REQUIRED=false
 SESSION_SECRET=change-this-session-secret
-AI_PROVIDER=mock
+AI_PROVIDER=apimart
 APIMART_EXACT_EDIT_ENABLED=false
 PRECISION_FIDELITY_PROVIDER=mock
 ALLOWED_ORIGINS=
@@ -179,7 +179,7 @@ JSON_BODY_LIMIT=1mb
 说明：
 ```text
 本地和生产运行时统一使用 PostgreSQL。`DATABASE_URL` 是必填配置；`npm run db:up` 可启动项目自带的本地 PostgreSQL 容器。生产环境必须配置 ALLOWED_ORIGINS、非默认 SESSION_SECRET，并设置 AUTH_REQUIRED=true
-AI_PROVIDER 使用真实服务时，必须配置对应 API Key、模型和服务地址
+生图仅使用 APIMart，必须配置 `APIMART_API_KEY`、`APIMART_BASE_URL` 和 `APIMART_IMAGE_MODEL`
 产品图标准化启用后，需另行启动 `services/background-removal`，并保证 Node 与Python 的服务令牌一致```
 
 ## 前端 API 地址配置
@@ -398,7 +398,7 @@ npm.cmd run verify:commerce
 配置、公开接口范围、指标口径和 live 上线门槛见[第一阶段验证记录](docs/verification/lingxing-temu-public-openapi-phase-one.md)。曝光、点击、访问、加购、转化和竞品表现当前不在领星公开 OpenAPI 返回范围内，界面不会伪造这些数值。
 ### 生图模型切换
 
-所有生图界面支持在 APIMart 的`gemini-3-pro-image-preview-official`、`gpt-image-2`、`gpt-image-2.5-flare`，以及 tos.run 的`tos:gpt-image-2`、`tos:gpt-image-2.5-flare`之间选择。顶部选择器保存用户默认模型，每个生图操作旁的选择器只覆盖本次生成；新建生成任务会持久化实际使用的允许模型。`APIMART_IMAGE_MODEL` 仍仅作为旧任务的服务端回退配置。`identity_creative_v1` 保真流程仍固定使用Gemini。
+所有生图界面支持通过 APIMart 或 PixAI 选择 `gemini-3-pro-image-preview-official`、`gpt-image-2` 和 `gpt-image-2.5-flare`，普通生图默认使用 APIMart 的 `gpt-image-2.5-flare`。顶部选择器保存用户默认模型，每个生图操作旁的选择器只覆盖本次生成；新建生成任务会持久化实际使用的允许模型。对应的 `APIMART_IMAGE_MODEL` 或 `PIXAI_IMAGE_MODEL` 作为服务端回退配置。`identity_creative_v1` 保真流程仍固定使用 APIMart 提供的 Nano Banana 模型。
 新增可选模型时必须成对修改：服务端权威清单 `server/config/imageModelCatalog.js`，以及前端镜像白名单 `imageModelSelection.js` 的`REVIEWED_MODELS`（`modelsFromCatalog` 会按它过滤服务端返回，漏改会导致新模型被静默丢弃）。
 模型目录与界面控制器可通过以下离线命令验证，不会调用真实Provider。
 ```bash

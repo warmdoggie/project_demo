@@ -1686,7 +1686,7 @@ async function main() {
   const detail = await getPromptOptimization(created.plan.id);
   expect(detail.items.length === 4 && detail.plan.status === "confirmed", "Plan detail is reloadable");
 
-  process.env.AI_PROVIDER = "gemini";
+  process.env.AI_PROVIDER = "apimart";
   const revisedGeneration = await startItemGeneration(revised.id, {}, "designer_1");
   expect(revisedGeneration.job.prompt.userPrompt.includes("增加柔和高光"), "Saved prompt revisions must reach image generation");
   expect((revisedGeneration.job.prompt.userPrompt.match(new RegExp(escapeRegExp(revised.englishAdCopy), "g")) || []).length === 1, "Single-item generation carries the edited English copy exactly once");

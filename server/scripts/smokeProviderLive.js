@@ -4,8 +4,7 @@ const path = require("path");
 
 async function main() {
   require("../config/env");
-  const provider = String(process.env.AI_PROVIDER || "mock").trim();
-  if (provider === "mock") throw new Error("AI_PROVIDER must select a real provider for the live smoke test");
+  const provider = String(process.env.AI_PROVIDER || "apimart").trim();
 
   process.env.STORAGE_DIR = await fs.mkdtemp(path.join(os.tmpdir(), "frame-provider-live-"));
   const reportPath = path.join(process.env.STORAGE_DIR, "smoke-report.json");

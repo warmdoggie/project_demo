@@ -52,7 +52,7 @@ function validateRuntimeConfig(env = {}) {
     NODE_ENV: "development",
     STORAGE_DRIVER: "postgres",
     DATABASE_URL: TEST_DATABASE_URL,
-    AI_PROVIDER: "mock",
+    AI_PROVIDER: "apimart",
     ...env
   });
 }
@@ -277,7 +277,7 @@ async function verifyRollbackExecutionBoundary() {
   process.env.STORAGE_DIR = await fs.mkdtemp(path.join(os.tmpdir(), "frame-identity-rollout-"));
   process.env.PROMPT_PIPELINE_DEFAULT = "identity_creative_v1";
   process.env.PROMPT_PIPELINE_IDENTITY_CREATIVE_ENABLED = "false";
-  process.env.AI_PROVIDER = "mock";
+  process.env.AI_PROVIDER = "apimart";
 
   let fetchCalls = 0;
   const originalFetch = global.fetch;

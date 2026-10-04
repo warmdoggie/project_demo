@@ -5,7 +5,7 @@ const path = require("path");
 const { GENERATION_TIMEOUT_MS } = require("../services/generationDeadline");
 
 process.env.STORAGE_DRIVER = "json";
-process.env.AI_PROVIDER = "mock";
+process.env.AI_PROVIDER = "apimart";
 process.env.MOCK_GENERATION_DELAY_MS = "80";
 process.env.GENERATION_GLOBAL_CONCURRENCY = "12";
 process.env.GENERATION_TASK_CONCURRENCY = "6";
@@ -38,7 +38,7 @@ function deferred() {
 async function main() {
   process.env.STORAGE_DIR = await fs.mkdtemp(path.join(os.tmpdir(), "frame-async-generation-"));
   const apimartProvider = require("../providers/apimartProvider");
-  const mockProvider = require("../providers/mockProvider");
+  const mockProvider = require("./testImageGenerationFixture");
   const originalApimartGenerate = apimartProvider.generate;
   apimartProvider.generate = mockProvider.generate;
   const taskService = require("../services/taskService");

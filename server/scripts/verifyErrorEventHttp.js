@@ -57,7 +57,7 @@ async function main() {
       DEFAULT_ADMIN_EMAIL: "error-event-admin@example.com",
       DEFAULT_ADMIN_PASSWORD: "ErrorEventAdminPassword-2026!",
       DEFAULT_ADMIN_NAME: "Error Event Admin",
-      AI_PROVIDER: "mock",
+      AI_PROVIDER: "apimart",
       PROMPT_PIPELINE_DEFAULT: "legacy_v5",
       PROMPT_PIPELINE_IDENTITY_CREATIVE_ENABLED: "false",
       FIDELITY_VERIFICATION_ENABLED: "false",

@@ -39,7 +39,7 @@ Express API + Session + 角色权限
 Repository：PostgreSQL（唯一运行时存储）
         │
         ▼
-Generation Provider：mock / OpenAI / Gemini / APIMart
+Generation Provider：APIMart / PixAI
 ```
 
 ## 主要模块

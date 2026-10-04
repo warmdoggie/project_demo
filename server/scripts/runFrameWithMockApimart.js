@@ -1,5 +1,5 @@
 const apimartProvider = require("../providers/apimartProvider");
-const mockProvider = require("../providers/mockProvider");
+const mockProvider = require("./testImageGenerationFixture");
 
 apimartProvider.generate = mockProvider.generate;
 const { app, ready } = require("../index");

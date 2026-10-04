@@ -402,7 +402,7 @@
     return { addFiles, clearEditRegion, getState: snapshot, removeFile, restore, selectVersion, setEditRegion, submit };
   }
 
-  function mount({ root, request, pollJob, openImage, getDraftHandle = () => null }) {
+  function mount({ root, request, pollJob, openImage, imageModelSelection, getDraftHandle = () => null }) {
     if (!root) throw new TypeError("Conversation workspace root is required");
     const legacyRef = { source: "local-draft", id: "legacy-current", workflowType: "single_conversation" };
     const workspaceStore = createWorkspaceStore();
@@ -419,7 +419,10 @@
     const form = root.querySelector("#singleConversationForm");
     const promptInput = root.querySelector("#singleConversationPrompt");
     const filesInput = root.querySelector("#singleConversationFiles");
+    const providerInput = root.querySelector("#singleConversationProvider");
     const modelInput = root.querySelector("#singleConversationModel");
+    imageModelSelection?.mountProviderSelector?.(providerInput);
+    imageModelSelection?.mountSelector?.(modelInput, {});
     const ratioInput = root.querySelector("#singleConversationRatio");
     const resolutionInput = root.querySelector("#singleConversationResolution");
     const transparentBackgroundInput = root.querySelector("#singleConversationTransparentBackground");
@@ -1035,6 +1038,7 @@
           prompt,
           requestedCount: operationRequestedCount,
           modelConfig: {
+            provider: imageModelSelection?.getProviderId?.() || "apimart",
             model: operationModel,
             size: operationRatio,
             resolution: operationResolution,

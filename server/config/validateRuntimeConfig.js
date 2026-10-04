@@ -1,5 +1,5 @@
 const SUPPORTED_STORAGE_DRIVERS = new Set(["postgres"]);
-const SUPPORTED_AI_PROVIDERS = new Set(["mock", "openai", "gemini", "apimart"]);
+const SUPPORTED_AI_PROVIDERS = new Set(["apimart", "pixai"]);
 const SUPPORTED_FIDELITY_PROVIDERS = new Set(["mock", "apimart", "openai-compatible"]);
 const RETIRED_IMAGE_MODELS = new Set(["gemini-2.5-flash-image-preview", "gemini-3-pro-image-preview", "gemini-3.1-flash-image-preview"]);
 const { resolveModelContract } = require("../providers/apimartPrecisionContract");
@@ -42,7 +42,7 @@ function validateRuntimeConfig(env = process.env) {
   const warnings = [];
   const isProduction = env.NODE_ENV === "production";
   const storageDriver = env.STORAGE_DRIVER || "postgres";
-  const aiProvider = env.AI_PROVIDER || "mock";
+  const aiProvider = env.AI_PROVIDER || "apimart";
   const fidelityProvider = env.FIDELITY_PROVIDER || "mock";
   const precisionFidelityProvider = env.PRECISION_FIDELITY_PROVIDER || "mock";
   const fidelityVerificationEnabled = isFidelityVerificationEnabled(env);
@@ -75,10 +75,6 @@ function validateRuntimeConfig(env = process.env) {
   if (generationConcurrencyError) errors.push(generationConcurrencyError);
   const generationTaskConcurrencyError = positiveInteger(env, "GENERATION_TASK_CONCURRENCY", 6, 1);
   if (generationTaskConcurrencyError) errors.push(generationTaskConcurrencyError);
-
-  for (const key of ["GEMINI_IMAGE_MODEL", "PREVIEW_IMAGE_MODEL", "FINAL_IMAGE_MODEL"]) {
-    if (RETIRED_IMAGE_MODELS.has(String(env[key] || "").trim())) errors.push(`${key} uses a retired preview image model`);
-  }
 
   if (!SUPPORTED_STORAGE_DRIVERS.has(storageDriver)) {
     errors.push(`STORAGE_DRIVER must be one of: ${[...SUPPORTED_STORAGE_DRIVERS].join(", ")}`);
@@ -148,7 +144,8 @@ function validateRuntimeConfig(env = process.env) {
   if (fidelityVerificationEnabled && !SUPPORTED_FIDELITY_PROVIDERS.has(fidelityProvider)) {
     errors.push(`FIDELITY_PROVIDER must be one of: ${[...SUPPORTED_FIDELITY_PROVIDERS].join(", ")}`);
   }
-  if (fidelityVerificationEnabled && aiProvider === "apimart" && fidelityProvider === "mock") {
+  if (fidelityVerificationEnabled && aiProvider === "apimart" && fidelityProvider === "mock"
+    && env.FRAME_APIMART_MOCK_FIXTURE !== "true") {
     errors.push("FIDELITY_PROVIDER must use a real vision provider when AI_PROVIDER=apimart");
   }
   if (fidelityVerificationEnabled && !SUPPORTED_FIDELITY_PROVIDERS.has(precisionFidelityProvider)) {
@@ -202,9 +199,8 @@ function validateRuntimeConfig(env = process.env) {
   }
 
   const requiredProviderKeys = {
-    openai: ["OPENAI_API_KEY"],
-    gemini: ["GEMINI_API_KEY"],
-    apimart: ["APIMART_API_KEY", "APIMART_BASE_URL", "APIMART_IMAGE_MODEL"]
+    apimart: ["APIMART_API_KEY", "APIMART_BASE_URL", "APIMART_IMAGE_MODEL"],
+    pixai: ["PIXAI_API_KEY", "PIXAI_IMAGE_MODEL"]
   };
   for (const key of requiredProviderKeys[aiProvider] || []) {
     if (!env[key]) errors.push(`${key} is required when AI_PROVIDER=${aiProvider}`);

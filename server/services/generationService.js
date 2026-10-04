@@ -519,7 +519,7 @@ function normalizeInput(task, input = {}) {
     modelConfig: {
       provider: operationMode === "exact_edit"
         ? "apimart"
-        : normalizeString(input.modelConfig?.provider) || "apimart",
+        : normalizeString(input.modelConfig?.provider) || normalizeString(process.env.AI_PROVIDER) || "apimart",
       model: operationMode === "exact_edit"
         ? normalizeString(process.env.APIMART_IMAGE_MODEL) || DEFAULT_IMAGE_MODEL_ID
         : normalizeString(input.modelConfig?.model) || DEFAULT_IMAGE_MODEL_ID,

@@ -3,7 +3,7 @@ const os = require("os");
 const path = require("path");
 
 process.env.STORAGE_DRIVER = "json";
-process.env.AI_PROVIDER = "mock";
+process.env.AI_PROVIDER = "apimart";
 process.env.MOCK_GENERATION_DELAY_MS = "20";
 
 function expect(condition, message) {
@@ -34,7 +34,6 @@ async function main() {
   process.env.STORAGE_DIR = await fs.mkdtemp(path.join(os.tmpdir(), "frame-revision-batches-"));
   process.env.APIMART_EXACT_EDIT_ENABLED = "true";
   process.env.APIMART_IMAGE_MODEL = "wan2.7-image";
-  process.env.TOS_API_KEY = "test-tos-key";
   const uploadsDir = path.join(process.env.STORAGE_DIR, "uploads");
   await fs.mkdir(uploadsDir, { recursive: true });
   await Promise.all([
@@ -45,7 +44,7 @@ async function main() {
     "operator-source.png"
   ].map((fileName) => fs.writeFile(path.join(uploadsDir, fileName), "fixture")));
   const apimartProvider = require("../providers/apimartProvider");
-  const mockProvider = require("../providers/mockProvider");
+  const mockProvider = require("./testImageGenerationFixture");
   apimartProvider.generate = mockProvider.generate;
   const taskService = require("../services/taskService");
   const generationService = require("../services/generationService");
@@ -81,7 +80,7 @@ async function main() {
   await updateDatabase((db) => ({
     ...db,
     generationJobs: db.generationJobs.map((job) => job.id === originalJob.job.id
-      ? { ...job, modelConfig: { provider: "tos", model: "tos:gpt-image-2" } }
+      ? { ...job, modelConfig: { provider: "apimart", model: "gpt-image-2" } }
       : job)
   }));
   const providerInheritedBatch = await revisionBatchService.createRevisionBatch({
@@ -89,8 +88,8 @@ async function main() {
     instruction: "Keep the selected image composition"
   }, actor);
   expect(
-    providerInheritedBatch.jobs[0].modelConfig?.provider === "tos"
-      && providerInheritedBatch.jobs[0].modelConfig?.model === "tos:gpt-image-2",
+    providerInheritedBatch.jobs[0].modelConfig?.provider === "apimart"
+      && providerInheritedBatch.jobs[0].modelConfig?.model === "gpt-image-2",
     "A suite revision must inherit the provider and model used by its original generation"
   );
   await updateDatabase((db) => ({

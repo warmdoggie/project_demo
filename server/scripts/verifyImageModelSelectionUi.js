@@ -7,15 +7,10 @@ const root = path.join(__dirname, "..", "..");
 const GEMINI = "gemini-3-pro-image-preview-official";
 const GPT = "gpt-image-2";
 const GPT_25 = "gpt-image-2.5-flare";
-const TOS_GPT = "tos:gpt-image-2";
 const catalog = [
   { id: GEMINI, label: "Nano Banana Pro", provider: "apimart" },
   { id: GPT, label: "GPT Image 2", provider: "apimart" },
   { id: "gpt-image-2.5-flare", label: "GPT Image 2.5 Flare", provider: "apimart" },
-  { id: "tos:gpt-image-2", label: "GPT Image 2 · tos.run", provider: "tos" },
-  { id: "tos:gemini-3.1-flash-image", label: "Nano Banana 2 · tos.run", provider: "tos" },
-  { id: "tos:gemini-3-pro-image", label: "Nano Banana Pro · tos.run", provider: "tos" },
-  { id: "tos:gemini-3.1-flash-lite-image", label: "Nano Banana 2 Lite · tos.run", provider: "tos" }
 ];
 
 function createSelect() {
@@ -54,10 +49,29 @@ async function main() {
   const serverSource = fs.readFileSync(path.join(root, "server", "index.js"), "utf8");
   assert.equal(serverSource.includes('"/imageModelSelection.js"'), true,
     "the server must expose the global image model controller loaded by every generation entry");
-  const initial = loadController({ request: async () => ({ models: catalog, defaultModelId: GPT }) });
-  assert.equal(initial.getDefaultModelId(), GPT, "the client starts with GPT Image 2 as the default");
+  const initial = loadController({ request: async () => ({ models: catalog, defaultModelId: GPT_25 }) });
+  assert.equal(initial.getDefaultModelId(), GPT_25, "the client starts with GPT Image 2.5 Flare as the default");
   assert.equal(typeof initial.supportsTransparentBackground, "function", "the client exposes transparent background capability metadata");
   assert.equal(initial.supportsTransparentBackground(GPT), true, "GPT Image exposes transparent background support");
+  const pixai = loadController({ request: async () => ({
+    models: catalog.map((model) => ({ ...model, provider: "pixai" })),
+    providers: [{ id: "apimart", label: "APIMart" }, { id: "pixai", label: "PixAI" }],
+    activeProvider: "pixai",
+    defaultModelId: GPT
+  }) });
+  await pixai.load();
+  assert.equal(JSON.stringify(pixai.resolveModelConfig(GPT)), JSON.stringify({ provider: "pixai", model: GPT }),
+    "the client preserves the active PixAI provider from the server catalog");
+  const channelSelector = createSelect();
+  pixai.mountProviderSelector(channelSelector);
+  assert.equal(Array.from(channelSelector.options, (option) => option.value).join(","), "apimart,pixai",
+    "the client exposes both image-generation channels");
+  channelSelector.value = "apimart";
+  channelSelector.dispatchEvent?.({ type: "change" });
+  const pixaiModelSelector = createSelect();
+  pixai.mountSelector(pixaiModelSelector, {});
+  assert.equal(Array.from(pixaiModelSelector.options, (option) => option.value).join(","), `,${GPT},${GPT_25}`,
+    "PixAI must hide the APIMart-only Nano Banana model");
   assert.equal(initial.supportsTransparentBackground(GEMINI), false, "Nano Banana does not expose transparent background support");
   const authenticatedRequests = [];
   const authenticated = loadController({
@@ -121,20 +135,16 @@ async function main() {
   const legacySelector = createSelect();
   pipelineMapping.mountSelector(legacySelector, { pipelineVersion: "legacy_v5" });
   assert.equal(legacySelector.disabled, false, "the legacy suite pipeline allows choosing a reviewed GPT Image 2 provider");
-  assert.equal(Array.from(legacySelector.options, (option) => option.value).join(","), `,${GPT},${GPT_25},${TOS_GPT}`,
+  assert.equal(Array.from(legacySelector.options, (option) => option.value).join(","), `,${GPT},${GPT_25}`,
     "the legacy suite selector offers the reviewed GPT Image 2 family without incompatible Nano models");
-  assert.equal(pipelineMapping.resolveModelId(legacySelector, "legacy_v5"), TOS_GPT,
-    "the legacy suite pipeline falls back to TOS GPT Image 2 when the account default is incompatible");
+  assert.equal(pipelineMapping.resolveModelId(legacySelector, "legacy_v5"), GPT,
+    "the legacy suite pipeline falls back to APIMart GPT Image 2 when the account default is incompatible");
   legacySelector.value = GPT;
   assert.equal(JSON.stringify(pipelineMapping.resolveModelConfig(legacySelector, "legacy_v5")),
     JSON.stringify({ provider: "apimart", model: GPT }), "the legacy suite keeps APIMart as a selectable backup");
   legacySelector.value = GPT_25;
   assert.equal(JSON.stringify(pipelineMapping.resolveModelConfig(legacySelector, "legacy_v5")),
     JSON.stringify({ provider: "apimart", model: GPT_25 }), "the legacy suite accepts APIMart GPT Image 2.5 Flare");
-  legacySelector.value = TOS_GPT;
-  assert.equal(JSON.stringify(pipelineMapping.resolveModelConfig(legacySelector, "legacy_v5")),
-    JSON.stringify({ provider: "tos", model: TOS_GPT }), "the legacy suite submits the selected TOS provider");
-
   const identitySelector = createSelect();
   pipelineMapping.mountSelector(identitySelector, { pipelineVersion: "identity_creative_v1" });
   assert.equal(identitySelector.disabled, true, "identity prompt selector is locked");
@@ -153,7 +163,7 @@ async function main() {
     "a catalog response cannot introduce a third selectable model");
   assert.equal(Array.from(rogueCatalog.listModels(), (model) => model.provider).join(","), "apimart,apimart",
     "catalog metadata cannot change the fixed APIMart provider");
-  assert.equal(rogueCatalog.resolveModelId("rogue-image-model"), GPT,
+  assert.equal(rogueCatalog.resolveModelId("rogue-image-model"), GEMINI,
     "a rogue catalog default is never emitted in a generation request");
 
   const degraded = loadController({
@@ -161,10 +171,10 @@ async function main() {
     getCurrentUser: () => ({ id: "designer-degraded", isLocalDemo: false })
   });
   await assert.rejects(() => degraded.load(), /catalog unavailable/);
-  assert.equal(Array.from(degraded.listModels(), (model) => model.id).join(","), `${GEMINI},${GPT}`,
-    "catalog failure preserves only the previously guaranteed APIMart choices");
-  assert.equal(degraded.resolveModelId(""), GPT,
-    "catalog failure keeps GPT Image 2 as the default submission");
+  assert.equal(Array.from(degraded.listModels(), (model) => model.id).join(","), `${GEMINI},${GPT},${GPT_25}`,
+    "catalog failure preserves the reviewed APIMart choices including the default");
+  assert.equal(degraded.resolveModelId(""), GPT_25,
+    "catalog failure keeps GPT Image 2.5 Flare as the default submission");
 
   const failedSave = loadController({
     request: async (url) => {

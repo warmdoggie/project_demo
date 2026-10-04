@@ -1,26 +1,20 @@
-const mockProvider = require("./mockProvider");
-const openaiProvider = require("./openaiProvider");
-const geminiProvider = require("./geminiProvider");
 const apimartProvider = require("./apimartProvider");
-const tosProvider = require("./tosProvider");
+const pixaiProvider = require("./pixaiProvider");
 const { createHttpError } = require("../utils/errors");
 const { assertPrecisionCapabilities } = require("./precisionProviderCapabilities");
 
 const providers = {
-  mock: mockProvider,
-  openai: openaiProvider,
-  gemini: geminiProvider,
   apimart: apimartProvider,
-  tos: tosProvider
+  pixai: pixaiProvider
 };
 
 function resolveProviderName(input = {}) {
   const operationMode = String(input.operationMode || "").trim();
   const acceptedTask = Boolean(String(input.upstreamTaskId || "").trim());
   if (input.pipelineVersion === "identity_creative_v1" || acceptedTask || ["guided_edit", "exact_edit"].includes(operationMode)) {
-    return input.modelConfig?.provider || process.env.AI_PROVIDER || "mock";
+    return input.modelConfig?.provider || process.env.AI_PROVIDER || "apimart";
   }
-  return input.modelConfig?.provider || process.env.AI_PROVIDER || "mock";
+  return input.modelConfig?.provider || process.env.AI_PROVIDER || "apimart";
 }
 
 function assertSupports(input = {}) {

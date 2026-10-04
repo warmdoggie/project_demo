@@ -51,7 +51,7 @@ async function main() {
     DEFAULT_ADMIN_EMAIL: "private-object-admin@example.com",
     DEFAULT_ADMIN_PASSWORD: "PrivateObjectPassword-2026!",
     DEFAULT_ADMIN_NAME: "Private Object Admin",
-    AI_PROVIDER: "mock",
+    AI_PROVIDER: "apimart",
     PROMPT_AGENT_PROVIDER: "mock",
     FIDELITY_PROVIDER: "mock"
   });

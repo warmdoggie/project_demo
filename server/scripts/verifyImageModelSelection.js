@@ -33,30 +33,21 @@ function verifyCatalog() {
   } = require("../config/imageModelCatalog");
   const gemini = "gemini-3-pro-image-preview-official";
   const gpt = "gpt-image-2";
-  const tosGpt = "tos:gpt-image-2";
-  const tosGptFlare = "tos:gpt-image-2.5-flare";
 
-  assert.deepEqual([...LEGACY_SUITE_IMAGE_MODEL_IDS], [gpt, "gpt-image-2.5-flare", tosGpt, tosGptFlare],
+  assert.deepEqual([...LEGACY_SUITE_IMAGE_MODEL_IDS], [gpt, "gpt-image-2.5-flare"],
     "legacy Prompt suites accept the reviewed GPT Image 2 family routes");
   assert.equal(LEGACY_SUITE_IMAGE_MODEL_IDS.includes(gemini), false,
     "legacy Prompt suites keep rejecting Nano Banana, whose request contract differs");
 
-  assert.equal(DEFAULT_IMAGE_MODEL_ID, tosGptFlare, "TOS GPT Image 2.5 Flare is the system default when tos.run is configured");
+  assert.equal(DEFAULT_IMAGE_MODEL_ID, "gpt-image-2.5-flare", "APIMart GPT Image 2.5 Flare is the system default");
   assert.deepEqual(listPublicImageModels(), [
     { id: gemini, label: "Nano Banana Pro", provider: "apimart", supportsTransparentBackground: false },
     { id: gpt, label: "GPT Image 2", provider: "apimart", supportsTransparentBackground: true },
     { id: "gpt-image-2.5-flare", label: "GPT Image 2.5 Flare", provider: "apimart", supportsTransparentBackground: true },
-    { id: "tos:gpt-image-2", label: "GPT Image 2 · tos.run", provider: "tos", supportsTransparentBackground: true },
-    { id: tosGptFlare, label: "GPT Image 2.5 Flare · tos.run", provider: "tos", supportsTransparentBackground: true },
-    { id: "tos:gemini-3.1-flash-image", label: "Nano Banana 2 · tos.run", provider: "tos", supportsTransparentBackground: false },
-    { id: "tos:gemini-3-pro-image", label: "Nano Banana Pro · tos.run", provider: "tos", supportsTransparentBackground: false },
-    { id: "tos:gemini-3.1-flash-lite-image", label: "Nano Banana 2 Lite · tos.run", provider: "tos", supportsTransparentBackground: false }
-  ], "the public catalog adds tos.run without changing the existing APIMart choices");
+  ], "the public catalog exposes the reviewed APIMart choices");
   assert.deepEqual(Object.keys(listPublicImageModels()[0]).sort(), ["id", "label", "provider", "supportsTransparentBackground"]);
   assert.equal(assertSelectableImageModel({ provider: "apimart", model: gpt }).id, gpt);
   assert.equal(assertSelectableImageModel({ provider: "apimart", model: "gpt-image-2.5-flare" }).label, "GPT Image 2.5 Flare");
-  assert.equal(assertSelectableImageModel({ provider: "tos", model: "tos:gpt-image-2" }).provider, "tos");
-  assert.equal(assertSelectableImageModel({ provider: "tos", model: tosGptFlare }).provider, "tos");
   assert.throws(
     () => assertSelectableImageModel({ provider: "apimart", model: gemini, background: "transparent" }),
     (error) => error.status === 400 && error.code === "IMAGE_MODEL_OPTION_UNSUPPORTED",
@@ -94,8 +85,6 @@ async function verifyPreferences() {
   const { publicUser } = require("../services/authService");
   const actor = { id: "designer-image-model", role: "designer" };
   const gpt = "gpt-image-2";
-  const tosGpt = "tos:gpt-image-2";
-  const tosGptFlare = "tos:gpt-image-2.5-flare";
   await writeDatabase({
     users: [{
       ...actor,
@@ -113,8 +102,6 @@ async function verifyPreferences() {
   );
   assert.deepEqual(await preferenceService.updateImageModelPreferences(actor, { defaultModelId: gpt }), { defaultModelId: gpt });
   assert.deepEqual(await preferenceService.getImageModelPreferences(actor), { defaultModelId: gpt });
-  assert.deepEqual(await preferenceService.updateImageModelPreferences(actor, { defaultModelId: tosGpt }), { defaultModelId: tosGpt });
-  assert.deepEqual(await preferenceService.getImageModelPreferences(actor), { defaultModelId: tosGpt });
   await preferenceService.updateImageModelPreferences(actor, { defaultModelId: gpt });
   for (const defaultModelId of [undefined, "", null, false, 0]) {
     await assert.rejects(
@@ -130,7 +117,7 @@ async function verifyPreferences() {
   await writeDatabase({ users: [{ ...storedUser, preferences: { ...storedUser.preferences, imageModelId: "retired-model" } }] });
   assert.deepEqual(
     await preferenceService.getImageModelPreferences(actor),
-    { defaultModelId: tosGptFlare },
+    { defaultModelId: "gpt-image-2.5-flare" },
     "a stale stored preference falls back without breaking catalog reads"
   );
   await assert.rejects(
@@ -164,13 +151,13 @@ async function verifyHttp() {
         { id: "gemini-3-pro-image-preview-official", label: "Nano Banana Pro", provider: "apimart", supportsTransparentBackground: false },
         { id: "gpt-image-2", label: "GPT Image 2", provider: "apimart", supportsTransparentBackground: true },
         { id: "gpt-image-2.5-flare", label: "GPT Image 2.5 Flare", provider: "apimart", supportsTransparentBackground: true },
-        { id: "tos:gpt-image-2", label: "GPT Image 2 · tos.run", provider: "tos", supportsTransparentBackground: true },
-        { id: "tos:gpt-image-2.5-flare", label: "GPT Image 2.5 Flare · tos.run", provider: "tos", supportsTransparentBackground: true },
-        { id: "tos:gemini-3.1-flash-image", label: "Nano Banana 2 · tos.run", provider: "tos", supportsTransparentBackground: false },
-        { id: "tos:gemini-3-pro-image", label: "Nano Banana Pro · tos.run", provider: "tos", supportsTransparentBackground: false },
-        { id: "tos:gemini-3.1-flash-lite-image", label: "Nano Banana 2 Lite · tos.run", provider: "tos", supportsTransparentBackground: false }
       ],
-      defaultModelId: "tos:gpt-image-2.5-flare"
+      providers: [
+        { id: "apimart", label: "APIMart" },
+        { id: "pixai", label: "PixAI" }
+      ],
+      activeProvider: "apimart",
+      defaultModelId: "gpt-image-2.5-flare"
     });
     const invalid = await request(baseUrl, "/api/image-model-preferences", {
       method: "PUT",
@@ -247,13 +234,11 @@ async function verifyServerPreflight() {
 async function main() {
   process.env.STORAGE_DIR = await fs.mkdtemp(path.join(os.tmpdir(), "frame-image-model-selection-"));
   process.env.STORAGE_DRIVER = "json";
-  delete process.env.TOS_API_KEY;
   assert.equal(
     loadImageModelCatalog().DEFAULT_IMAGE_MODEL_ID,
-    "gpt-image-2",
-    "APIMart GPT Image 2 remains the safe default when tos.run is not configured"
+    "gpt-image-2.5-flare",
+    "APIMart GPT Image 2.5 Flare remains the safe default"
   );
-  process.env.TOS_API_KEY = "image-model-selection-contract-key";
   loadImageModelCatalog();
   verifyCatalog();
   await verifyPreferences();

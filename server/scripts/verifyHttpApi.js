@@ -189,7 +189,7 @@ async function runIdentityHttpPhase() {
 async function main() {
   await runIdentityHttpPhase();
   const fixture = await startFrameFixture("frame_http_api", "frame-http-api-", {
-    AI_PROVIDER: "mock",
+    AI_PROVIDER: "apimart",
     FRAME_APIMART_MOCK_FIXTURE: "true",
     VISUAL_ANALYZER_PROVIDER: "mock",
     CREATIVE_PLANNER_PROVIDER: "mock",

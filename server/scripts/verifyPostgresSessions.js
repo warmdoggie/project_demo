@@ -275,7 +275,7 @@ function startApp({ databaseUrl, email, password, port }) {
       STORAGE_DRIVER: "postgres",
       DATABASE_URL: databaseUrl,
       AUTH_REQUIRED: "true",
-      AI_PROVIDER: "mock",
+      AI_PROVIDER: "apimart",
       PROMPT_AGENT_PROVIDER: "mock",
       FIDELITY_PROVIDER: "mock",
       SESSION_SECRET: "postgres-session-verifier-secret",

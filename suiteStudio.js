@@ -1611,6 +1611,10 @@
         ? `<label class="image-model-control suite-studio-transparent-control"><input type="checkbox" data-suite-transparent-background${selectedTransparentBackgrounds.get(activeTaskId) === true ? " checked" : ""}${running ? " disabled" : ""}><span>&#x900f;&#x660e;&#x80cc;&#x666f;</span></label>`
         : "";
       return `<div class="suite-studio-generate-bar">
+          <label class="image-model-control suite-studio-image-provider-control">
+            <span>本次生图渠道</span>
+            <select data-suite-image-provider aria-label="本次套图生图服务商"></select>
+          </label>
           <label class="image-model-control suite-studio-image-model-control">
             <span>本次生图模型</span>
             <select data-suite-image-model aria-label="本次套图生图模型"></select>
@@ -1688,6 +1692,10 @@
       const task = state.readTask(activeTaskId);
       focusedImageField = null;
       root.innerHTML = `<div class="suite-studio-shell">${renderTaskRail()}<main class="suite-studio-main">${task.mode ? renderWorkflow(task) : renderModePicker()}</main></div>`;
+      const providerSelect = root.querySelector("[data-suite-image-provider]");
+      if (providerSelect && imageModelSelection?.mountProviderSelector) {
+        imageModelSelection.mountProviderSelector(providerSelect);
+      }
       const modelSelect = root.querySelector("[data-suite-image-model]");
       if (modelSelect && imageModelSelection?.mountSelector) {
         imageModelSelection.mountSelector(modelSelect, { pipelineVersion: "legacy_v5" });
