@@ -160,7 +160,9 @@ function main() {
     "pass", "A plan that carries no fingerprint is skipped rather than failed");
 
   // Adjacent backdrop clash, built by forcing two adjacent slots onto one member.
-  const adjacentClash = suite.plans.map((plan, index) => (index === 1 ? { ...plan, backgroundMember: suite.plans[0].backgroundMember } : plan));
+  const adjacentClash = suite.plans.map((plan, index) => (index < 2
+    ? { ...plan, backgroundMember: suite.style.backgroundFamily.members[0] }
+    : plan));
   const adjacentReport = verifySuiteConsistency({ prompts: suite.prompts, plans: adjacentClash, contract: suite.style, cards: suite.cards });
   assert.equal(findCheck(adjacentReport, "adjacent_backgrounds_distinct").status, "fail", "Adjacent identical backdrops fail");
   assert.match(findCheck(adjacentReport, "adjacent_backgrounds_distinct").detail, /hero→core_selling_point/, "The clashing pair is named");

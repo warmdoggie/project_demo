@@ -192,7 +192,7 @@ function describeRule(rule) {
  * photographic vocabulary and the generator knows them; the catalogue has no Chinese label for enum
  * values yet, and inventing one here would be a guess.
  */
-function renderImagePrompt({ facts, styleEn, card, plan, contract, platformNegatives, userNegatives = [], backgroundMember, productFactLines, copy }) {
+function renderImagePrompt({ facts, styleEn, card, plan, contract, platformNegatives, userNegatives = [], productFactLines, copy }) {
   const paragraphs = [];
   const languageName = { en: "English", zh: "Chinese" }[contract.copyLanguage] || "English";
   const unit = contract.copyLanguage === "en" ? "words" : "characters";
@@ -202,14 +202,10 @@ function renderImagePrompt({ facts, styleEn, card, plan, contract, platformNegat
   paragraphs.push(subject.join(" "));
 
   const userStyleBrief = String(contract.userStyleBrief || "").trim();
-  if (userStyleBrief) {
-    paragraphs.push(`Follow the user's exact style brief, especially any specified product application or swatch colour; do not replace it with an inferred palette: ${userStyleBrief}`);
-  }
 
   // The contract's own lines are already descriptive sentences, so they are reused rather than
   // re-authored: one source of truth, two renderings.
   paragraphs.push(styleEn.join(" "));
-  if (backgroundMember) paragraphs.push(`Background for this frame: ${backgroundMember}.`);
 
   const jobs = [`What this frame has to achieve: ${card.job}.`, `Evidence it has to show: ${card.evidenceForm}.`];
   if (card.readingOrder.length) jobs.push(`Reading order: ${card.readingOrder.join(" then ")}.`);
@@ -258,6 +254,9 @@ function renderImagePrompt({ facts, styleEn, card, plan, contract, platformNegat
   const avoid = uniquePromptLines(userNegatives, card.mustNot, contract.negatives);
   if (avoid.length) paragraphs.push(`Do not include: ${avoid.join("; ")}.`);
   if (platformNegatives.length) paragraphs.push(`Compliance: ${platformNegatives.join("; ")}.`);
+  if (userStyleBrief) {
+    paragraphs.push(`Highest-priority visual specification: follow the user's style brief exactly. If any generated style, background, typography, prop, graphic, copy or slot suggestion conflicts with it, discard the conflicting suggestion. User style brief: ${userStyleBrief}`);
+  }
 
   return paragraphs.filter((paragraph) => paragraph.trim()).join("\n\n");
 }
@@ -291,6 +290,8 @@ function dimensionValueEn(value) {
 function productLinesEn(productFacts) {
   if (!productFacts || typeof productFacts !== "object") return [];
   const lines = [REFERENCE_AUTHORITY_EN];
+  lines.push("Product identity images define the product. Style reference images may influence art direction only and must never replace, redesign or alter the product.");
+  lines.push("Reference image roles follow upload order: product identity images are uploaded first, and style reference images follow them. Never use a style reference to redefine the product.");
   const mustAppear = (Array.isArray(productFacts.mustAppear) ? productFacts.mustAppear : [])
     .filter((item) => typeof item === "string" && item.trim());
   if (mustAppear.length) lines.push(`Must be visible in the frame: ${mustAppear.join("; ")}`);
@@ -423,11 +424,6 @@ function compileSlotPrompt(input = {}) {
       ]
     }
   ];
-  // Slot-specific background member, so six images share a family but not one backdrop.
-  const backgroundMember = plan.backgroundMember || null;
-  if (backgroundMember) {
-    segments.find((segment) => segment.id === "style").lines.push(`本张背景（家族成员）：${backgroundMember}`);
-  }
   segments.forEach((segment) => { segment.lines = segment.lines.filter((line) => typeof line === "string" && line.trim()); });
   const text = segments
     .filter((segment) => segment.lines.length)
@@ -567,8 +563,7 @@ function compileSlotPrompt(input = {}) {
       plan,
       contract,
       platformNegatives,
-      userNegatives,
-      backgroundMember
+      userNegatives
     }),
     pack: isUsablePack(budget.pack) ? budget.pack : pack,
     budget: {

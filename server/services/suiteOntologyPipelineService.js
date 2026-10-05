@@ -327,6 +327,15 @@ function buildSuiteItem({
   }));
   const promptVersion = previous ? Number(previous.promptVersion || 0) + 1 : 1;
   const standardAssetIds = [...(plan.factsSnapshot?.sourceAssetIds || [])];
+  const styleReferenceAssetIds = [...(plan.styleReferenceAssetIds || [])];
+  const assetManifest = [
+    ...standardAssetIds.map((assetId, index) => ({ assetId, role: "product_identity", order: index })),
+    ...styleReferenceAssetIds.map((assetId, index) => ({
+      assetId,
+      role: "style_reference",
+      order: standardAssetIds.length + index
+    }))
+  ];
   return {
     id: previous?.id || createId("prompt_item"),
     pipelineVersion: SUITE_ONTOLOGY_PIPELINE_VERSION,
@@ -344,7 +353,7 @@ function buildSuiteItem({
     negativeInstructions,
     negativePrompt: negativeInstructions.map((entry) => entry.text).join("，"),
     lockedFacts: [...(plan.factsSnapshot?.lockedText || [])],
-    assetManifest: standardAssetIds.map((assetId, index) => ({ assetId, role: "product_identity", order: index })),
+    assetManifest,
     inputFingerprint: fingerprintPromptInput({
       planId: plan.id,
       slotInstanceId: suiteSlot.slotInstanceId,
@@ -352,7 +361,7 @@ function buildSuiteItem({
       imagePrompt: prompt.imagePrompt
     }),
     standardAssetIds,
-    styleReferenceAssetIds: [...(plan.styleReferenceAssetIds || [])],
+    styleReferenceAssetIds,
     versions: { ...SUITE_VERSION_BUNDLE },
     suiteOntology: {
       slotId: prompt.slotId,
@@ -673,7 +682,9 @@ async function createJobForSuiteItem({ item, actor, actorId, db, input = {} }) {
     ? `${baseIdempotencyKey}:attempt:${previousAttempts + 1}`
     : baseIdempotencyKey;
 
-  const inputAssetIds = Array.isArray(item.standardAssetIds) ? item.standardAssetIds : [];
+  const standardAssetIds = Array.isArray(item.standardAssetIds) ? item.standardAssetIds : [];
+  const styleReferenceAssetIds = Array.isArray(item.styleReferenceAssetIds) ? item.styleReferenceAssetIds : [];
+  const inputAssetIds = [...new Set([...standardAssetIds, ...styleReferenceAssetIds])];
   const result = await generationService.createGenerationJob(item.taskId, {
     requestedCount: 1,
     imageType: item.slotType || item.slotId,
@@ -687,6 +698,11 @@ async function createJobForSuiteItem({ item, actor, actorId, db, input = {} }) {
       negativePrompt: item.negativePrompt,
       preservedElements: item.lockedFacts,
       assistScopes: [SUITE_ONTOLOGY_PIPELINE_VERSION]
+    },
+    assetRoles: {
+      sourceImageId: standardAssetIds[0] || "",
+      replacementReferenceIds: [],
+      referenceIds: [...standardAssetIds.slice(1), ...styleReferenceAssetIds]
     },
     modelConfig: { ...input.modelConfig, provider: selectedModel.provider, model: selectedModel.id },
     idempotencyKey,
@@ -1149,7 +1165,11 @@ async function generateSuiteFromInput({ input = {}, actorInput } = {}) {
   if (productAssets.length !== productAssetIds.length) {
     throw createHttpError(400, "ASSET_REQUIRED", "Every product photo must still be available to this task");
   }
-  const styleReferenceAssets = resolveAssets((Array.isArray(input.referenceAssetIds) ? input.referenceAssetIds : []).map(text).filter(Boolean));
+  const referenceAssetIds = (Array.isArray(input.referenceAssetIds) ? input.referenceAssetIds : []).map(text).filter(Boolean);
+  const styleReferenceAssets = resolveAssets(referenceAssetIds);
+  if (styleReferenceAssets.length !== referenceAssetIds.length) {
+    throw createHttpError(400, "ASSET_REQUIRED", "Every style reference photo must still be available to this task");
+  }
 
   // A slot can declare required product facts (`temuSlotCatalog`), and three of the six defaults do:
   // `core_selling_point` and `comparison` need `claims`, `dimensions` needs `dimensions`. The first real

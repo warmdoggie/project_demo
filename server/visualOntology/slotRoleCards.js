@@ -42,7 +42,7 @@ const EXPRESSION_AXES = Object.freeze(["layoutGrammar", "productBase", "props", 
 const SLOT_SEMANTICS = Object.freeze({
   hero: Object.freeze({
     copyBrief: Object.freeze({
-      instruction: "The headline is the product TITLE — what the product is and what it feels like, in three to five words. It is the largest type on the page and it has to read as a title, not as a label. A shade code, SKU, size or measurement is NOT a headline here; the shade name may appear as a word, but the code and the numbers belong in the supporting line or the badge.",
+      instruction: "The headline is the product TITLE — what the product is and what it feels like, in three to five words. Give it clear hierarchy without making it oversized or dominant when the user's brief asks for restrained typography. A shade code, SKU, size or measurement is NOT a headline here; the shade name may appear as a word, but the code and the numbers belong in the supporting line or the badge.",
       headlineAllowsCode: false
     }),
     productRequired: true,

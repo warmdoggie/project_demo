@@ -3,7 +3,6 @@ const { assertPromptRoleReady } = require("../config/promptModelRoles");
 const { contractInstruction } = require("../agents/promptResponseContracts");
 const { runPromptContract } = require("../agents/promptContractRunner");
 const { requestStructuredChatCompletionWithConfig } = require("../agents/openaiCompatibleTemuPromptAgent");
-const { assignBackgroundMembers } = require("./suiteStyleContract");
 const { cardSemanticFingerprint } = require("./slotRoleCards");
 const { REPAIR_INSTRUCTION } = require("../agents/exampleGuard");
 const { getOntologyCatalog } = require("./ontologyCatalog");
@@ -85,6 +84,7 @@ const REQUIRED_PLAN_KEYS = Object.freeze([
 const SLOT_CREATIVE_POLICY = [
   "You plan six product images that belong to one suite and must not look like the same image six times.",
   "Each slot has a fixed job, obligations and a reading order. Honour those; they are not negotiable.",
+  "The user's creativeBrief is the highest-priority visual specification. Every explicit request and prohibition in it overrides suite diversity, slot defaults, styleContract suggestions, props, backgrounds, graphics and typography. Add only what the brief leaves open.",
   "User negatives are boundaries written by the user, not visual presets. Respect their wording across every slot and invent an alternative visual method whenever a familiar method is excluded; never answer an exclusion by repeating the excluded element as a requirement.",
   "The suite style is already decided and shared. Do not restate it, and do not invent a different style.",
   "Read creativeBrief for meaning, not merely for colour and mood. When it names a theme, occasion, place, era or cultural atmosphere, translate that idea into unmistakable visible evidence through the existing layout, setting, props and graphic-treatment decisions. Palette and mood alone do not fulfil a named theme. Choose the visual cues yourself instead of following a stock checklist, distribute them across the suite, and do not repeat every cue in every frame.",
@@ -100,9 +100,9 @@ const SLOT_CREATIVE_POLICY = [
   "Prefer specific over tidy: '产品压在右下角，标题沿左上角斜向排开' beats '非对称构图'.",
   "**The example in the contract shows structure only.** It belongs to a different product and an unrelated brief. Do not reuse its props, its layout wording, its support surface or its graphic treatment — choose what fits THIS suite's brief, and choose nothing where nothing fits. An empty props list is a valid answer; a borrowed prop is not.",
   "Give a one-sentence rationale per slot saying how that image achieves its job.",
-  "**Compose the frame, do not just place the product.** A layout is an art-directed arrangement with a typographic hierarchy, a defined optical margin and at least one graphic device. Never propose 'the product centred on an empty background' and never leave the copy with nowhere to sit.",
+  "Compose the frame according to the user's brief, not a preset density or decoration rule. A restrained brief may intentionally use whitespace, modest typography and no graphic device; do not fill it with props or graphics. Never leave approved copy with nowhere to sit.",
   "**productPlacement is mandatory for every slot and must be concrete**: where the product sits in the frame, how large it is relative to the canvas, and what it is doing. Most slots show the product because it is the thing being sold, and where a slot's subject occupies only part of the canvas the product takes its place as the anchor rather than a footnote. **Some slots are allowed to omit it** — the slot's brief says so, and comparison is one when its controlled evidence reads more clearly without the product. When the brief allows it to be absent, say so plainly in productPlacement (for example that it is deliberately absent) rather than inventing a placement that is not there. Writing a placement for a frame that has no product is a failure.",
-  "**Use the whole canvas.** Decide what occupies each area: the product, the copy, and at least one deliberate compositional device that gives this panel its own character. 'Clean' means controlled, not bare — never leave most of the frame as plain background. When the main subject sits in one region, the remaining regions still need a purpose: a colour field, a secondary crop, a graphic device, or deliberate tension between two elements.",
+  "Use the canvas in the way the user's brief requests. Decide where the product and approved copy belong, and preserve intentional whitespace when the brief calls for it. Do not invent a prop, colour field, crop or graphic device merely to fill empty space.",
   "Write the rationale and every expression in English. These words go straight into the prompt the image generator receives, and it follows English far more reliably than Chinese."
 ].join(" ");
 
@@ -146,7 +146,6 @@ function buildSlotCreativeBriefs(input = {}) {
   if (!contract || !slotTypes.length || slotTypes.length !== slotInstanceIds.length) {
     fail("SLOT_CREATIVE_INPUT_INVALID", "需要风格契约，且 slotTypes 与 slotInstanceIds 长度一致");
   }
-  const backgrounds = assignBackgroundMembers(contract, slotInstanceIds);
   return slotTypes.map((slotType, index) => {
     const slotInstanceId = slotInstanceIds[index];
     const card = cards[slotType];
@@ -162,7 +161,7 @@ function buildSlotCreativeBriefs(input = {}) {
       userNegatives,
       textSlot: card.textSlot,
       locked: card.locked,
-      backgroundMember: backgrounds[slotInstanceId],
+      backgroundMember: null,
       cardFingerprint: cardSemanticFingerprint(card)
     };
   });

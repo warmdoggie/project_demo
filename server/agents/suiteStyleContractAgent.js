@@ -40,9 +40,9 @@ const STYLE_CONTRACT_POLICY = [
   "Write every style value in English. These values are pasted into the prompt the image generator receives, and the generator follows English far more reliably than Chinese. Only userStyleBrief keeps the brief's original language, verbatim.",
   "Describe every style field in your own concrete words. There is no list you must choose from: the reference vocabulary in the task is inspiration only, and saying something it does not contain is expected whenever it describes the intent better.",
   "Be specific rather than tidy. 'a large softbox high and slightly left, feathered so the highlight never blooms' beats 'soft light'; 'dusty rose, close to #C98B8B, matte with a faint powdery finish' beats 'pink'.",
-  "**Clean does not mean empty.** A market-ready ecommerce main image still needs a real typographic hierarchy and at least one deliberate graphic device, even when the brief asks for something clean and minimal. Never read 'clean', 'simple', 'minimal' or 'lots of white space' as permission to put almost nothing on the page. Aim for a composed, editorially art-directed frame, not a blank backdrop with a product floating in it.",
+  "The user's explicit brief is the highest-priority visual specification. Treat every explicit request and prohibition in it as binding. Do not add a different background, prop, graphic, typography scale or composition when the brief specifies one; infer only what the brief leaves open.",
   "typography describes type that handles Latin script: name the typeface character, the size hierarchy and the alignment rule. Give the copy room to breathe rather than merely limiting its length.",
-  "graphicLanguage defines a reusable visual vocabulary and behaviour for the suite, not one finished device with one fixed path or position. Describe several compatible forms or a transformation principle that L3 can reinterpret differently per slot. 'none' is only acceptable when the brief explicitly asks for no graphics at all.",
+  "graphicLanguage is optional supporting guidance. If the brief asks for no graphics or a very restrained treatment, honour that exactly; otherwise describe a reusable visual vocabulary without fixing one device, path or position across all slots.",
   // The brand mark needs a place in the graphic language, and the form has to stay free.
   //
   // Round 2 is the evidence for the first half: `mustAppear` said "the brand wordmark ... must be visible
@@ -56,12 +56,12 @@ const STYLE_CONTRACT_POLICY = [
   // **place**, never a form: the mark's shape and position are the designer's call and should follow from
   // the style. A Halloween suite and a clinical white studio should not carry the brand the same way.
   "graphicLanguage must explain how the brand wordmark belongs to this visual vocabulary, but must not assign one fixed container, path or position to all six images. The slot planner chooses the concrete placement and treatment per frame. Never leave the brand out, and never make every slot repeat the same badge, band, stamp or corner mark.",
-  "density must be honest about how full the frame is. A main image that carries a headline, a supporting line and a product should not be described as sparse.",
+  "density must be honest about how full the frame is, including intentional whitespace and restrained typography when the brief asks for them.",
   "Answer every key in the contract, for the whole suite at once: this contract is shared by all six images, not repeated per image.",
   "creativeIntent is the semantic spine of the suite. Write a free-English thesis that preserves any named theme, occasion, place or cultural reference in the brief, then state how a viewer should recognise it from visible art direction. Do not reduce a named theme to colour words or mood alone, and do not turn this into a fixed prop checklist.",
   "When a brief names a theme, never put its defining symbols into the negative list. Describe the unwanted treatment instead — for example, reject toy-like plastic or costume-shop styling, while leaving the theme's symbols available for premium reinterpretation.",
   "palette has four fixed roles because six images must agree on which colour plays which part; what colour each role is stays entirely yours to describe.",
-  "backgroundFamily is one shared description plus several distinct members: the description keeps the suite recognisably related, and each member is a concrete backdrop inside it. Give at least three members and make them genuinely different from each other.",
+  "backgroundFamily is optional supporting guidance. If the brief specifies one background or treatment for the suite, preserve it across all slots; introduce variation only when the brief leaves the background open.",
   // Settled by Gelly on 2026-09-14, and it is the line that separates what this contract may hold from what
   // it may not: **it carries what is true of all six images, never what each image should contain.**
   // A swatch of the product is a composition decision — the run that prompted this rule put "any visible

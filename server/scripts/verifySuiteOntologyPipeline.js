@@ -254,6 +254,7 @@ async function main() {
   const fixture = suiteFixture();
   const slotId = SUPPORTED_SLOT_IDS[0];
   const slotPlan = fixture.plans.find((plan) => plan.slotId === slotId);
+  const priorityBrief = "所有图片纯白底，字体不能太大，不要复杂排版，不要镜子、大理石和透明亚克力。";
   const single = compileSuiteSlotPrompt({
     card: fixture.cards[slotId],
     plan: slotPlan,
@@ -276,6 +277,20 @@ async function main() {
   });
   assert.match(briefLockedStyle.imagePrompt, new RegExp(skinToneBrief),
     "The exact user style brief reaches the image prompt so application colour requirements are not lost in L1 extraction");
+  const priorityPrompt = compileSuiteSlotPrompt({
+    card: fixture.cards[slotId],
+    plan: slotPlan,
+    contract: { ...fixture.style, userStyleBrief: priorityBrief },
+    productFacts: branded
+  });
+  assert.match(priorityPrompt.imagePrompt, /highest-priority visual specification/i,
+    "The generated prompt states that the user's style brief outranks generated style suggestions");
+  assert.equal(priorityPrompt.imagePrompt.trim().endsWith(priorityBrief), true,
+    "The exact user style brief is repeated as the final visual authority");
+  assert.match(priorityPrompt.imagePrompt, /Product identity images define the product\. Style reference images may influence art direction only/i,
+    "The image prompt separates product identity references from style references");
+  assert.match(priorityPrompt.imagePrompt, /Reference image roles follow upload order: product identity images are uploaded first/i,
+    "The image prompt makes the product-first and style-reference order explicit");
   assert.throws(() => compileSuiteSlotPrompt({ plan: slotPlan }), (error) => error?.code === "VALIDATION_ERROR",
     "A compile without a card or contract is rejected");
   assert.equal(single.pack.negativeConstraints.some((entry) => entry.sourceRef.startsWith("l0:platform")), true,
@@ -286,7 +301,7 @@ async function main() {
     id: "prompt_plan_suite_1",
     taskId: "task_1",
     factsSnapshot: { sourceAssetIds: ["asset_1"], lockedText: ["heci BEAUTY"] },
-    styleReferenceAssetIds: []
+    styleReferenceAssetIds: ["reference_1"]
   };
   const built = fixture.prompts.map((prompt, index) => buildSuiteItem({
     prompt,
@@ -309,11 +324,24 @@ async function main() {
     assert.equal(item.chinesePrompt.length > 0, true, "confirmPlan requires a non-empty chinesePrompt");
     assert.equal(item.slotIndex >= 1, true, "The suite generation path sorts items by slotIndex");
     assert.equal(item.negativePrompt.length > 0, true, "Negatives are joined for the generation path");
-    assert.deepEqual(item.assetManifest, [{ assetId: "asset_1", role: "product_identity", order: 0 }],
-      "The product photo is the only identity reference handed to the model");
+    assert.deepEqual(item.assetManifest, [
+      { assetId: "asset_1", role: "product_identity", order: 0 },
+      { assetId: "reference_1", role: "style_reference", order: 1 }
+    ], "Product and style references are both handed to the model with explicit roles");
+    assert.deepEqual(item.standardAssetIds, ["asset_1"], "Product identity assets remain separate from style references");
+    assert.deepEqual(item.styleReferenceAssetIds, ["reference_1"], "Style references remain separate from product identity assets");
     assert.equal(item.suiteOntology.contractFingerprint, fixture.style.fingerprint,
       "The item records the contract it was compiled from");
   });
+
+  const creativeBriefs = buildSlotCreativeBriefs({
+    cards: fixture.cards,
+    contract: { ...fixture.style, userStyleBrief: priorityBrief },
+    slotTypes: [...SUPPORTED_SLOT_IDS],
+    slotInstanceIds: SLOT_INSTANCES
+  });
+  assert.equal(creativeBriefs.every((brief) => !brief.backgroundMember), true,
+    "Slot planning must not inject a different background when the user brief owns the visual direction");
 
   const first = built[0];
   const recompiled = buildSuiteItem({

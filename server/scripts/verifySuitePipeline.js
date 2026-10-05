@@ -120,8 +120,8 @@ async function main() {
   const style = contract();
   const briefs = buildSlotCreativeBriefs({ cards: measured, contract: style, slotTypes: [...SUPPORTED_SLOT_IDS], slotInstanceIds: SLOT_INSTANCES });
   assert.equal(briefs.length, 6, "One brief per slot");
-  assert.equal(briefs[0].backgroundMember, style.backgroundFamily.members[0], "Each slot is assigned a family member");
-  assert.equal(new Set(briefs.map((brief) => brief.backgroundMember)).size, 3, "The suite cycles through the members");
+  assert.equal(briefs.every((brief) => !brief.backgroundMember), true,
+    "The user's brief owns background direction; no per-slot background is injected");
   assert.equal(briefs[0].locked.length, 1, "The brief carries the measured locks so the model can plan around them");
   assert.equal(Object.hasOwn(briefs[0], "variationAxes"), false,
     "The live creative brief does not hand the model a closed list of visual options");
@@ -215,7 +215,7 @@ async function main() {
   assert.equal(partialResult.plans.length, 6, "Every slot still receives a plan");
   assert.equal(partialResult.plans[5].degraded, true, "The missing slot is marked degraded");
   assert.equal(partialResult.warnings.some((warning) => warning.code === "SLOT_CREATIVE_SLOT_MISSING"), true, "The degradation is reported");
-  assert.equal(partialResult.plans[5].backgroundMember, style.backgroundFamily.members[2], "Even a degraded plan keeps its background member");
+  assert.equal(partialResult.plans[5].backgroundMember, null, "A degraded plan does not gain a generated background member");
 
   // ---- L3: the call itself degrades rather than throwing ---------------------------------
   let productAwareCreativeTask = null;
@@ -414,11 +414,9 @@ async function main() {
     "A numeric axis becomes a phrase rather than a bare number");
   assert.equal(/product share of frame: 0\./.test(prompts.prompts[0].imagePrompt), false,
     "The raw numeric axis name and value never reach the generator");
-  assert.equal((prompts.prompts[0].imagePrompt.match(/Background for this frame/g) || []).length, 1,
-    "The background member appears once, not aliased into the style block as well");
-  assert.equal(prompts.prompts[0].text.includes("本张背景（家族成员）"), true, "Each prompt names its own background member");
-  assert.equal(prompts.prompts[0].text.includes(style.backgroundFamily.members[0]), true, "The first slot uses the first member");
-  assert.equal(prompts.prompts[3].text.includes(style.backgroundFamily.members[0]), true, "The fourth slot reuses the first member, as assigned");
+  assert.equal((prompts.prompts[0].imagePrompt.match(/Background for this frame/g) || []).length, 0,
+    "The prompt does not inject a per-slot background over the user's brief");
+  assert.equal(prompts.prompts[0].text.includes("本张背景（家族成员）"), false, "The prompt does not name a generated background member");
 
   // Product fact *values* still come from the product registry in the source language, so a Chinese
   // shade name would reach the generator untranslated. That gap is recorded rather than papered over:
