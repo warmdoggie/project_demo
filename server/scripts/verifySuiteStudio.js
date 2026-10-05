@@ -61,6 +61,10 @@ async function main() {
   assert.deepEqual(state.readTask("task-b"), {
     id: "task-b", mode: "multi", currentStep: 1, totalSteps: 3, productImages: [], referenceImages: [], prompt: ""
   });
+  assert.equal(state.removeTask("task-b").id, "task-b", "A suite task can be removed from local state");
+  assert.equal(state.readTask("task-b"), null, "Removed suite tasks are no longer readable");
+  state.createTask("task-b");
+  state.selectMode("task-b", "multi");
   assert.throws(() => state.selectMode("task-a", "multi"), /已锁定/);
 
   assert.equal(state.isBasicInfoReady(state.readTask("task-a")), false, "基础资料 needs product identity and product images");
@@ -130,7 +134,7 @@ async function main() {
     await page.addScriptTag({ path: path.join(projectRoot, "suiteStudio.js") });
     await page.evaluate(() => { document.body.dataset.view = "suiteStudio"; });
     await page.evaluate(() => window.FrameSuiteStudio.mount({
-      root: document.querySelector("#fixture"), taskId: "browser-task"
+      root: document.querySelector("#fixture"), taskId: "browser-task", confirmDelete: () => true
     }));
     await page.waitForTimeout(300);
 
@@ -158,6 +162,8 @@ async function main() {
       "The suite page glass surface should blur the background behind it");
     assert.equal(Math.round(await page.locator(".suite-studio-task-rail").evaluate((element) => element.getBoundingClientRect().width)), 68);
     assert.equal(await page.locator(".suite-studio-task-peek").isVisible(), true);
+    assert.equal(await page.locator("[data-suite-task-delete]").count(), 1,
+      "The new suite task rail exposes a delete button for each task");
     const collapsedGeometry = await page.locator(".suite-studio-task-rail").evaluate((rail) => {
       const main = document.querySelector(".suite-studio-main");
       return { railRight: rail.getBoundingClientRect().right, mainLeft: main.getBoundingClientRect().left, mainTop: main.getBoundingClientRect().top };
@@ -364,9 +370,14 @@ async function main() {
     await page.getByRole("button", { name: "＋ 新建套图" }).click();
     await page.getByRole("button", { name: "选择多色号模式" }).click();
     assert.equal(await page.locator("[data-suite-step]").count(), 0);
+    assert.equal(await page.locator("[data-suite-task-delete]").count(), 2);
     await page.locator(".suite-studio-task-rail").hover();
     await page.locator("[data-suite-task]").nth(1).click();
     assert.equal(await page.locator("[data-suite-step]").count(), 0);
+    await page.locator(".suite-studio-task-rail").hover();
+    await page.locator("[data-suite-task-delete]").nth(1).click();
+    assert.equal(await page.locator("[data-suite-task]").count(), 1,
+      "Deleting a suite task removes it from the task rail");
 
     const integrationPage = await browser.newPage();
     const indexUrl = pathToFileURL(path.join(projectRoot, "index.html"));

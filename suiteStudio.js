@@ -425,6 +425,16 @@
       return readTask(taskId);
     }
 
+    function removeTask(taskId) {
+      const task = tasks.get(taskId);
+      if (!task) throw new Error("套图任务不存在");
+      const snapshot = readTask(taskId);
+      tasks.delete(taskId);
+      plans.delete(taskId);
+      deliveries.delete(taskId);
+      return snapshot;
+    }
+
     function restoreTask(taskId, snapshot = {}) {
       if (!taskId || tasks.has(taskId)) throw new Error("套图任务 ID 必须唯一");
       const sourceTask = snapshot.task || snapshot;
@@ -630,6 +640,7 @@
       readDelivery,
       readPlanning,
       readTask,
+      removeTask,
       restoreTask,
       removeClaim,
       removeImage,
@@ -713,6 +724,7 @@
     root,
     taskId = `suite-${Date.now()}`,
     request: injectedRequest,
+    confirmDelete = (message) => typeof globalThis.confirm === "function" ? globalThis.confirm(message) : true,
     pollIntervalMs = SUITE_POLL_INTERVAL_MS,
     imageModelSelection,
     persistence: injectedPersistence,
@@ -870,6 +882,55 @@
 
     function taskTitle(id) {
       return `套图 ${taskIds.indexOf(id) + 1}`;
+    }
+
+    async function deleteTask(taskIdToDelete) {
+      const index = taskIds.indexOf(taskIdToDelete);
+      if (index < 0) return false;
+      const title = taskTitle(taskIdToDelete);
+      if (!confirmDelete(`确定删除${title}？这个任务的本地内容将一并下线。`)) return false;
+
+      const generation = readGeneration(taskIdToDelete);
+      const serverTaskId = String(generation.serverTaskId || generation.result?.suite?.taskId || "").trim();
+      if (serverTaskId) {
+        try {
+          await request(`/api/tasks/${encodeURIComponent(serverTaskId)}/sidebar-removal`, { method: "POST" });
+        } catch (error) {
+          globalThis.alert?.(`删除失败：${error?.message || error}`);
+          return false;
+        }
+      }
+
+      pauseSuitePoll(taskIdToDelete);
+      stopCompileClock(taskIdToDelete);
+      generationControllers.get(taskIdToDelete)?.abort();
+      generationControllers.delete(taskIdToDelete);
+      suiteRevisionControllers.get(taskIdToDelete)?.abort();
+      suiteRevisionControllers.delete(taskIdToDelete);
+      const task = state.readTask(taskIdToDelete);
+      [...(task?.productImages || []), ...(task?.referenceImages || [])].forEach(revokePreview);
+      state.removeTask(taskIdToDelete);
+      taskIds.splice(index, 1);
+      generations.delete(taskIdToDelete);
+      selectedImageModels.delete(taskIdToDelete);
+      selectedImageResolutions.delete(taskIdToDelete);
+      selectedImageRatios.delete(taskIdToDelete);
+      selectedTransparentBackgrounds.delete(taskIdToDelete);
+      suiteRevisionStates.delete(taskIdToDelete);
+
+      if (!taskIds.length) {
+        const replacementId = `suite-${Date.now()}-${++taskSequence}`;
+        state.createTask(replacementId);
+        taskIds.push(replacementId);
+        activeTaskId = replacementId;
+      } else if (activeTaskId === taskIdToDelete) {
+        activeTaskId = taskIds[0];
+      }
+      activeImageField = IMAGE_FIELD_KEYS[0];
+      render();
+      resumeSuitePoll(activeTaskId);
+      scheduleWorkspaceSave();
+      return true;
     }
 
     function readGeneration(id = activeTaskId) {
@@ -1159,7 +1220,7 @@
           const status = task.mode
             ? `${task.mode === "single" ? "单色号" : "多色号"} · 第 ${task.currentStep}/${task.totalSteps} 步${task.currentStep === 1 && !state.isBasicInfoReady(task) ? " · 待补基础资料" : ""}`
             : "待选择模式";
-          return `<article class="generation-task-entry${active ? " is-active" : ""}"><button type="button" class="generation-task-entry-copy" data-suite-task="${id}"${active ? ' aria-current="true"' : ""}><strong>${taskTitle(id)}</strong><small>${status}</small></button></article>`;
+          return `<article class="generation-task-entry${active ? " is-active" : ""}"><button type="button" class="generation-task-entry-copy" data-suite-task="${escapeHtml(id)}"${active ? ' aria-current="true"' : ""}><strong>${taskTitle(id)}</strong><small>${status}</small></button><button type="button" class="generation-task-delete" data-suite-task-delete="${escapeHtml(id)}" aria-label="删除${taskTitle(id)}" title="删除任务"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M9 7V4h6v3M7 7l1 13h8l1-13M10 11v5M14 11v5"></path></svg></button></article>`;
         }).join("")}</div>
         <button type="button" class="suite-studio-task-toggle generation-task-all" data-suite-task-toggle aria-expanded="${String(!taskRailCollapsed)}" aria-controls="suite-task-list">${taskRailCollapsed ? `查看全部 ${taskIds.length} 个任务` : "收起，仅显示最近任务"}</button>
       </aside>`;
@@ -2226,6 +2287,13 @@
     }
 
     root.addEventListener("click", (event) => {
+      const deleteButton = event.target.closest("[data-suite-task-delete]");
+      if (deleteButton) {
+        event.preventDefault();
+        event.stopPropagation();
+        void deleteTask(deleteButton.dataset.suiteTaskDelete);
+        return;
+      }
       const taskToggle = event.target.closest("[data-suite-task-toggle]");
       if (taskToggle) {
         taskRailCollapsed = !taskRailCollapsed;
