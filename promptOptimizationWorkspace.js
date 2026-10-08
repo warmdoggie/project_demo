@@ -412,7 +412,7 @@ if (typeof document !== "undefined") (function definePromptOptimizationWorkspace
 
   function selectedSuiteRatio() {
     const ratio = value("temuSuiteRatio");
-    return new Set(["1:1", "4:5", "3:4", "16:9"]).has(ratio) ? ratio : "1:1";
+    return new Set(["auto", "1:1", "4:5", "3:4", "16:9"]).has(ratio) ? ratio : "1:1";
   }
 
   function lines(id) {

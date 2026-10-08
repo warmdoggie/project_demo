@@ -25,7 +25,7 @@
   const IMAGE_RESOLUTIONS = Object.freeze(["1K", "2K", "4K"]);
   const DEFAULT_IMAGE_RESOLUTION = "2K";
   const IMAGE_RATIOS = Object.freeze(["auto", "1:1", "4:5", "3:4", "16:9", "9:16"]);
-  const IMAGE_RATIO_LABELS = Object.freeze({ auto: "智能比例" });
+  const IMAGE_RATIO_LABELS = Object.freeze({ auto: "auto" });
   const DEFAULT_IMAGE_RATIO = "1:1";
 
   // Server-facing asset types. `product_white_bg` is the existing product-identity type for the

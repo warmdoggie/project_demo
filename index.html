@@ -299,7 +299,7 @@
             <div class="temu-section-heading"><span>01</span><div><h3>产品图与创意参考</h3><p>产品身份严格锁定，场景、镜头、光影和排版开放创意。</p></div></div>
             <label class="temu-pipeline-mode"><span>生成流程</span><select id="temuPromptPipelineVersion"><option value="legacy_v5" selected>传统套图 · GPT Image 2</option><option value="identity_creative_v1">身份创意 · Nano Banana Pro</option></select><small id="temuPipelineModeHint">GPT Image 2：使用原提示词链路与产品事实输入。</small></label>
             <label class="temu-pipeline-mode"><span>生图模型</span><select id="temuImageModelSelect" aria-describedby="temuImageModelCompatibility"></select><small id="temuImageModelCompatibility" hidden>Nano Banana Pro</small></label>
-            <label class="temu-pipeline-mode"><span>画面比例</span><select id="temuSuiteRatio" aria-label="套图画面比例"><option value="1:1" selected>1 : 1</option><option value="4:5">4 : 5</option><option value="3:4">3 : 4</option><option value="16:9">16 : 9</option></select><small>整套套图和单张重生成都会使用此比例。</small></label>
+            <label class="temu-pipeline-mode"><span>画面比例</span><select id="temuSuiteRatio" aria-label="套图画面比例"><option value="auto">auto</option><option value="1:1" selected>1 : 1</option><option value="4:5">4 : 5</option><option value="3:4">3 : 4</option><option value="16:9">16 : 9</option></select><small>auto 会跟随参考图比例，其余选项使用固定比例。</small></label>
             <div class="product-card-fill-tools">
               <button type="button" class="secondary-button" data-product-card-workflow="promptOptimization">从商品卡填充</button>
               <span class="product-card-source-badge" id="promptOptimizationProductCardSource" hidden></span>
@@ -434,6 +434,7 @@
                 <label class="suite-field">
                   <span>画面比例</span>
                   <select id="suiteRatio">
+                    <option value="auto">auto</option>
                     <option>1 : 1</option>
                     <option>4 : 5</option>
                     <option>3 : 4</option>
@@ -788,7 +789,7 @@
                   <span id="singleConversationContextCount">添加图片</span>
                   <label class="single-conversation-option"><span>渠道</span><select id="singleConversationProvider" aria-label="生图服务商"></select></label>
                   <label class="single-conversation-option"><span>模型</span><select id="singleConversationModel" aria-label="图片模型"><option value="gemini-3-pro-image-preview-official">Nano Banana</option><option value="gpt-image-2">GPT Image</option><option value="gpt-image-2.5-flare" selected>GPT Image 2.5 Flare</option></select></label>
-                  <label class="single-conversation-option"><span>比例</span><select id="singleConversationRatio" aria-label="图片比例"><option value="1:1">1:1</option><option value="4:5">4:5</option><option value="3:4">3:4</option><option value="16:9">16:9</option><option value="9:16">9:16</option></select></label>
+                  <label class="single-conversation-option"><span>比例</span><select id="singleConversationRatio" aria-label="图片比例"><option value="auto">auto</option><option value="1:1">1:1</option><option value="4:5">4:5</option><option value="3:4">3:4</option><option value="16:9">16:9</option><option value="9:16">9:16</option></select></label>
                   <label class="single-conversation-option"><span>像素</span><select id="singleConversationResolution" aria-label="图片像素"><option value="1K">1K</option><option value="2K">2K</option><option value="4K">4K</option></select></label>
                   <label class="single-conversation-option single-conversation-transparent-option"><input id="singleConversationTransparentBackground" type="checkbox"><span>透明背景</span></label>
                   <label class="single-conversation-option single-conversation-count-option"><span>生成张数</span><select id="singleConversationCount" aria-label="一次生成张数"><option value="1" selected>1 张</option><option value="2">2 张</option><option value="3">3 张</option><option value="4">4 张</option><option value="5">5 张</option><option value="6">6 张</option></select></label>
