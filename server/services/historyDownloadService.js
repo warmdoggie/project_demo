@@ -119,6 +119,8 @@ async function getDownload(versionId, options = {}) {
       throw createHttpError(500, "DOWNLOAD_READ_FAILED", "Saved history image could not be read");
       });
 
+  await historyService.recordDownload(versionId, options.actor);
+
   return {
     bytes,
     fileName: attachmentName(item),

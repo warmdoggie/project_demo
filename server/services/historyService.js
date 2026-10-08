@@ -1,10 +1,12 @@
-const { readDatabase } = require("../repositories/storageRepository");
+const { readDatabase, updateDatabase } = require("../repositories/storageRepository");
 const { createHttpError } = require("../utils/errors");
+const { appendAuditLog } = require("./auditService");
 const { filterTasksForRead, normalizeActor, ownerSummary } = require("./workspaceAccessService");
 const {
   generatedAssetIdsOf,
   isCountableGeneratedVersion,
-  selectionCountOf
+  selectionCountOf,
+  downloadCountOf
 } = require("./generationAdoptionMetricsDomain");
 
 function normalizeString(value) {
@@ -56,6 +58,7 @@ function buildHistoryItem(version, db, actor, generatedAssetIds) {
     deletionBatchVersionIds: version.deletionBatchVersionIds,
     isSelected: Boolean(version.isSelected),
     hasEverBeenAdopted: selectionCountOf(version) > 0,
+    downloadCount: downloadCountOf(version),
     adoptionEligible,
     adoptionBlockedReason: adoptionEligible ? "" : "仅真实生成图片可采纳",
     prompt: version.promptSnapshot?.userPrompt || job?.prompt?.userPrompt || task?.brief?.promptText || "",
@@ -69,6 +72,34 @@ function buildHistoryItem(version, db, actor, generatedAssetIds) {
   };
   const owner = ownerSummary(db, task?.ownerUserId, actor);
   return owner === undefined ? item : { ...item, owner };
+}
+
+async function recordDownload(versionIdInput, actorInput) {
+  const versionId = normalizeString(versionIdInput);
+  const actor = normalizeActor(actorInput);
+  let downloadCount = 0;
+
+  await updateDatabase((db) => {
+    const version = db.generatedVersions.find((item) => item.id === versionId);
+    const readableTaskIds = new Set(filterTasksForRead(db.tasks, actor).map((task) => task.id));
+    if (!version || !isSavedHistoryVersion(version) || !readableTaskIds.has(version.taskId)) {
+      throw createHttpError(404, "NOT_FOUND", "Saved history item was not found");
+    }
+
+    downloadCount = downloadCountOf(version) + 1;
+    const nextVersions = db.generatedVersions.map((item) => (
+      item.id === versionId ? { ...item, downloadCount } : item
+    ));
+    return appendAuditLog({ ...db, generatedVersions: nextVersions }, {
+      actorId: actor.id,
+      action: "generation_version.downloaded",
+      entityType: "generatedVersion",
+      entityId: versionId,
+      metadata: { taskId: version.taskId, versionId }
+    });
+  });
+
+  return { downloadCount };
 }
 
 async function getSavedHistoryItem(versionId, actorInput) {
@@ -147,5 +178,6 @@ async function listHistory(filters = {}, actorInput) {
 module.exports = {
   getSavedHistoryItem,
   listHistory,
-  listHistoryPage
+  listHistoryPage,
+  recordDownload
 };

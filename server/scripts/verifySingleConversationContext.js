@@ -341,6 +341,7 @@ async function verifyGeneratedConversationImageOpensPreview() {
 
   try {
     const previewCalls = [];
+    const downloadedVersionIds = [];
     const controller = require("../../singleConversationWorkspace.js").mount({
       root: { querySelector: (selector) => elements[selector.slice(1)] },
       request: async (url, options = {}) => {
@@ -379,7 +380,8 @@ async function verifyGeneratedConversationImageOpensPreview() {
         assets: [{ id: "asset_preview", url: "/generated-preview.png" }]
       };
       },
-      openImage: (url, caption) => previewCalls.push({ url, caption })
+      openImage: (url, caption) => previewCalls.push({ url, caption }),
+      downloadImage: async (versionId) => downloadedVersionIds.push(versionId)
     });
     for (const method of ["restoreDraft", "openServerTask", "captureDraft", "disposeActiveTask", "evictWorkspace", "reset"]) {
       assert.equal(typeof controller[method], "function",
@@ -455,6 +457,10 @@ async function verifyGeneratedConversationImageOpensPreview() {
     assert.ok(resultImage, "Conversation result should render its generated image");
     await resultImage.dispatch("click");
     assert.deepEqual(previewCalls, [{ url: "/generated-preview.png", caption: "V1 已生成" }]);
+    const saveButtons = createdElements.filter((element) => element.tagName === "BUTTON" && element["data-save-result"] === "true");
+    assert.equal(saveButtons.length >= 1, true, "Every generated result should expose a save-image action");
+    await saveButtons.at(-1).dispatch("click");
+    assert.deepEqual(downloadedVersionIds, ["version_preview"], "Saving a result should download its generated version");
     const editTaskDetail = {
       task: { id: "task_edit", workflowType: "single_conversation", brief: { promptText: "First version" } },
       assets: [
@@ -481,67 +487,10 @@ async function verifyGeneratedConversationImageOpensPreview() {
       "First version",
       "Make the background warmer"
     ], "Reopening a conversation must restore every persisted revision message instead of placeholders");
-    const localEditButtons = createdElements.filter((element) => element.tagName === "BUTTON" && element.textContent === "圈选局部");
-    assert.equal(localEditButtons.length >= 2, true,
-      "Every generated result should expose a localized edit action");
-    await localEditButtons.at(-2).dispatch("click");
-    assert.equal(elements.singleConversationImageEditor.hidden, false,
-      "Choosing localized edit should open the image annotation editor");
-    assert.equal(controller.getState().latestVersion.id, "version_edit_2",
-      "Opening a historical image editor must not change the revision baseline before the annotation is applied");
-    await elements.singleConversationEditorCancel.dispatch("click");
-    assert.equal(controller.getState().latestVersion.id, "version_edit_2",
-      "Cancelling a historical local edit must retain the previous revision baseline");
-    await localEditButtons.at(-2).dispatch("click");
-    await elements.singleConversationEditorStage.dispatch("pointerdown", { clientX: 60, clientY: 80, pointerId: 1 });
-    assert.equal(elements.singleConversationEditorSelection.hidden, true,
-      "The editor must not create a selection before the image's natural dimensions are loaded");
-    await elements.singleConversationEditorImage.dispatch("load");
-    await elements.singleConversationEditorStage.dispatch("pointerdown", { clientX: 60, clientY: 80, pointerId: 1 });
-    await elements.singleConversationEditorStage.dispatch("pointerup", { clientX: 240, clientY: 200, pointerId: 1 });
-    elements.singleConversationEditorComment.value = "Remove the label in this area";
-    await elements.singleConversationEditorApply.dispatch("click");
-    assert.deepEqual(controller.getState().editRegion, { x: 0.1, y: 0.2, width: 0.3, height: 0.3 },
-      "The image editor should retain a normalized local selection on the chosen historical version");
-    assert.equal(elements.singleConversationPrompt.value, "Remove the label in this area",
-      "Applying an image annotation should place its comment in the conversation composer");
-    assert.equal(elements.singleConversationEditContext.hidden, false,
-      "The composer should make a pending localized edit visible before submission");
-    await elements.singleConversationClearEditRegion.dispatch("click");
-    assert.equal(controller.getState().editRegion, null,
-      "The pending localized edit should be removable before submission");
-    const editButtons = createdElements.filter((element) => element.tagName === "BUTTON" && element.textContent === "编辑此图");
-    assert.equal(editButtons.length >= 2, true,
-      "Every generated result should expose a direct edit action");
-    await editButtons.at(-2).dispatch("click");
-    assert.equal(controller.getState().latestVersion.id, "version_edit_1",
-      "Editing an older result should select that image as the next revision baseline");
-    assert.equal(elements.singleConversationPrompt.focused, true,
-      "The edit action should move the user directly to the revision composer");
-    assert.match(elements.singleConversationStatus.textContent, /V1/,
-      "The composer should make the selected revision baseline visible");
-    const refreshedLocalEditButtons = createdElements.filter((element) => element.tagName === "BUTTON" && element.textContent === "圈选局部");
-    await refreshedLocalEditButtons.at(-2).dispatch("click");
-    await elements.singleConversationEditorImage.dispatch("load");
-    await elements.singleConversationEditorStage.dispatch("pointerdown", { clientX: 60, clientY: 80, pointerId: 2 });
-    await elements.singleConversationEditorStage.dispatch("pointerup", { clientX: 240, clientY: 200, pointerId: 2 });
-    elements.singleConversationEditorComment.value = "Keep this local annotation through task switching";
-    await elements.singleConversationEditorApply.dispatch("click");
-    controller.openServerTask({
-      task: { id: "task_other", workflowType: "single_conversation", brief: { promptText: "Other task" } },
-      assets: [{ id: "asset_other", type: "generated_output", url: "/other.png" }],
-      versions: [{ id: "version_other", assetId: "asset_other", versionNumber: 1 }],
-      jobs: []
-    }, {
-      workspaceRef: { source: "server-task", id: "task_other", workflowType: "single_conversation" }
-    });
-    controller.openServerTask(editTaskDetail, {
-      workspaceRef: { source: "server-task", id: "task_edit", workflowType: "single_conversation" }
-    });
-    assert.equal(controller.getState().latestVersion.id, "version_edit_1",
-      "Switching tasks must preserve an explicitly selected historical revision baseline");
-    assert.deepEqual(controller.getState().editRegion, { x: 0.1, y: 0.2, width: 0.3, height: 0.3 },
-      "Switching tasks must preserve a pending local annotation on the selected historical version");
+    const obsoleteResultButtons = createdElements.filter((element) => element.tagName === "BUTTON"
+      && ["编辑此图", "圈选局部"].includes(element.textContent));
+    assert.equal(obsoleteResultButtons.length, 0,
+      "Generated results should no longer expose the edit or local-selection buttons");
 
     elements.singleConversationPrompt.value = "Keep testing the selected version";
     holdNextPoll = true;
@@ -549,9 +498,6 @@ async function verifyGeneratedConversationImageOpensPreview() {
     await new Promise((resolve) => setImmediate(resolve));
     assert.equal(submittedGenerationConfigs.at(-1).parentVersionId, undefined,
       "Selecting V1, switching tasks, reopening task A, and submitting must still use attachments instead of V1");
-    const currentEditButtons = createdElements.filter((element) => element.tagName === "BUTTON" && element.textContent === "编辑此图");
-    assert.equal(currentEditButtons.at(-1).disabled, true,
-      "Historical edit actions must be disabled while a revision is generating");
     releasePendingPoll();
     await pendingRevision;
     controller.openServerTask({

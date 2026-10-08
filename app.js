@@ -1265,6 +1265,10 @@ function showView(requestedName) {
       request: apiRequest,
       openImage: showImageLightbox,
       imageModelSelection,
+      downloadImage: async (versionId) => {
+        const { blob, fileName } = await fetchHistoryDownload({ id: versionId, title: "generated-image" });
+        saveHistoryBlob(blob, fileName);
+      },
       getDraftHandle: (workspaceRef) => window.FrameGenerationWorkspace?.captureDraftHandle?.(workspaceRef),
       pollJob: ({ jobId, onUpdate }) => GenerationLifecycle.pollJob({
         jobId,
@@ -4218,6 +4222,7 @@ function versionToHistoryRecord(version, data) {
     imageUrl: version.imageUrl || "",
     ownerUserId: task?.ownerUserId || null,
     hasEverBeenAdopted: Boolean(version.isSelected || Number(version.selectionCount) > 0),
+    downloadCount: Number(version.downloadCount) || 0,
     adoptionEligible: false,
     adoptionBlockedReason: "仅后端历史支持采纳"
   };
@@ -4259,6 +4264,7 @@ function backendHistoryItemToRecord(item) {
     hasEverBeenAdopted: Boolean(item.hasEverBeenAdopted),
     adoptionEligible: Boolean(item.adoptionEligible),
     adoptionBlockedReason: item.adoptionBlockedReason || "",
+    downloadCount: Number(item.downloadCount) || 0,
     ownerUserId: item.ownerUserId,
     owner: item.owner
   };
@@ -4905,10 +4911,11 @@ async function renderHistory({ page = historyPage } = {}) {
 
   const metrics = metricsResult.status === "fulfilled"
     ? metricsResult.value
-    : { generatedImageCount: 0, adoptedImageCount: 0, adoptionRate: 0 };
+    : { generatedImageCount: 0, adoptedImageCount: 0, adoptionRate: 0, downloadAdoptionRate: 0 };
   setText("#historyGeneratedImageCount", String(metrics.generatedImageCount));
   setText("#historyAdoptedImageCount", String(metrics.adoptedImageCount));
   setText("#historyAdoptionRate", formatAdoptionRate(metrics.adoptionRate));
+  setText("#historyDownloadAdoptionRate", formatAdoptionRate(metrics.downloadAdoptionRate));
 
   if (historyResult.status === "fulfilled") {
     historyPage = historyResult.value.pagination.page;
@@ -5006,6 +5013,7 @@ function renderHistoryRecords(allRecords, historySource = "backend") {
             <time>${date}</time>
           </div>
           ${ownerLabel}${readOnlyBadge}${adoptionStatus}
+          <span class="history-download-count">下载 ${Number(record.downloadCount) || 0} 次</span>
           <h3>${escapeHtml(record.title || "\u672a\u547d\u540d\u7ed3\u679c")}</h3>
           <p>${escapeHtml(record.prompt || "\u672a\u8bb0\u5f55 Prompt")}</p>
         </div>

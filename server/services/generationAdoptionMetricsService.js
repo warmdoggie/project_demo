@@ -10,7 +10,8 @@ const {
   calculateExtendedMetrics,
   generatedAssetIdsOf,
   isCountableGeneratedVersion,
-  selectionCountOf
+  selectionCountOf,
+  downloadCountOf
 } = require("./generationAdoptionMetricsDomain");
 
 const QUERY_DIMENSIONS = Object.freeze(["pipelineVersion", "model", "productCategory", "slotType"]);
@@ -217,10 +218,15 @@ async function getGenerationAdoptionMetrics(actorInput, filterInput = {}) {
   const generatedAssetIds = generatedAssetIdsOf(assets);
   const samples = versionSamples(db, taskIds, generatedAssetIds).filter((sample) => matchesFilters(sample, filters));
   const adoptedImageCount = samples.filter(({ version }) => selectionCountOf(version) > 0).length;
+  const downloadCount = samples.reduce((total, { version }) => total + downloadCountOf(version), 0);
+  const downloadedImageCount = samples.filter(({ version }) => downloadCountOf(version) > 0).length;
   return {
     generatedImageCount: samples.length,
     adoptedImageCount,
     adoptionRate: samples.length ? adoptedImageCount / samples.length : 0,
+    downloadCount,
+    downloadedImageCount,
+    downloadAdoptionRate: samples.length ? downloadedImageCount / samples.length : 0,
     ...calculateExtendedMetrics(samples)
   };
 }

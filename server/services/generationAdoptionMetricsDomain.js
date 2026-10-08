@@ -15,6 +15,11 @@ function selectionCountOf(version) {
   return version?.isSelected === true ? 1 : 0;
 }
 
+function downloadCountOf(version) {
+  const stored = Number(version?.downloadCount);
+  return Number.isInteger(stored) && stored >= 0 ? stored : 0;
+}
+
 function generatedAssetIdsOf(assets) {
   return new Set((Array.isArray(assets) ? assets : [])
     .filter((asset) => asset?.type === "generated_output")
@@ -95,5 +100,6 @@ module.exports = {
   calculateFirstGenerationAdoptionRate,
   generatedAssetIdsOf,
   isCountableGeneratedVersion,
-  selectionCountOf
+  selectionCountOf,
+  downloadCountOf
 };

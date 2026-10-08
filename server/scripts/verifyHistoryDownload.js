@@ -26,7 +26,7 @@ async function main() {
   await fs.mkdir(uploadsDir, { recursive: true });
   await fs.writeFile(path.join(uploadsDir, "generated.png"), "image-bytes");
 
-  const { updateDatabase } = require("../repositories/storageRepository");
+  const { readDatabase, updateDatabase } = require("../repositories/storageRepository");
   const historyDownloadService = require("../services/historyDownloadService");
   const historyService = require("../services/historyService");
   const { createObjectStorage } = require("../storage/objectStorage");
@@ -59,6 +59,7 @@ async function main() {
     isSaved: true,
     versionNumber: 1,
     candidateIndex: 1,
+    downloadCount: 0,
     createdAt: new Date().toISOString()
   };
 
@@ -100,6 +101,22 @@ async function main() {
   );
   const download = await historyDownloadService.getDownload("version_downloadable", { actor });
   expect(download.bytes.toString() === "image-bytes", "Local image bytes are returned");
+  const afterFirstDownload = await readDatabase();
+  expect(afterFirstDownload.generatedVersions.find((version) => version.id === "version_downloadable").downloadCount === 1,
+    "A successful history download increments the generated version download count");
+  expect(afterFirstDownload.auditLogs.some((entry) => entry.action === "generation_version.downloaded"
+    && entry.entityId === "version_downloadable" && entry.actorId === actor.id),
+  "A successful history download writes an audit log");
+  await Promise.all([
+    historyDownloadService.getDownload("version_downloadable", { actor }),
+    historyDownloadService.getDownload("version_downloadable", { actor })
+  ]);
+  const afterConcurrentDownloads = await readDatabase();
+  expect(afterConcurrentDownloads.generatedVersions.find((version) => version.id === "version_downloadable").downloadCount === 3,
+    "Concurrent history downloads increment the count atomically");
+  expect(afterConcurrentDownloads.auditLogs.filter((entry) => entry.action === "generation_version.downloaded"
+    && entry.entityId === "version_downloadable").length === 3,
+  "Each successful history download writes one audit log");
   expect(download.mimeType === "image/png", "Persisted MIME type is retained");
   expect(
     download.fileName.endsWith(".png") && !/[\\/:*?"<>|]/.test(download.fileName),
@@ -122,6 +139,8 @@ async function main() {
   expect(privateDownload.mimeType === "image/png", "Private OSS history MIME type is returned");
 
   const publicHistory = await historyService.listHistory({}, actor);
+  expect(publicHistory.find((item) => item.versionId === "version_downloadable").downloadCount === 3,
+    "History records expose the persisted download count");
   expect(publicHistory.every((item) => !Object.hasOwn(item, "objectKey")), "History list does not expose object keys");
   expect(!publicHistory.some((item) => item.versionId === "version_precision_source"), "Precision input sources are excluded from saved history");
 
@@ -135,6 +154,8 @@ async function main() {
     422,
     "Unapproved external host is rejected"
   );
+  expect((await readDatabase()).generatedVersions.find((version) => version.id === "version_external").downloadCount === 0,
+    "Failed history downloads do not increment the download count");
 
   console.log(JSON.stringify({ ok: true, cases: 16 }, null, 2));
 }

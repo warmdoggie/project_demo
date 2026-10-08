@@ -402,7 +402,7 @@
     return { addFiles, clearEditRegion, getState: snapshot, removeFile, restore, selectVersion, setEditRegion, submit };
   }
 
-  function mount({ root, request, pollJob, openImage, imageModelSelection, getDraftHandle = () => null }) {
+  function mount({ root, request, pollJob, openImage, downloadImage, imageModelSelection, getDraftHandle = () => null }) {
     if (!root) throw new TypeError("Conversation workspace root is required");
     const legacyRef = { source: "local-draft", id: "legacy-current", workflowType: "single_conversation" };
     const workspaceStore = createWorkspaceStore();
@@ -815,28 +815,25 @@
         body.append(gallery);
         const actions = document.createElement("div");
         actions.className = "single-conversation-result-actions";
-        const editButton = document.createElement("button");
-        editButton.type = "button";
-        editButton.textContent = "编辑此图";
-        editButton.disabled = state.phase === "generating";
-        editButton.setAttribute("aria-pressed", state.latestVersion?.id === activeCandidate.version.id ? "true" : "false");
-        editButton.addEventListener("click", () => {
-          controller.selectVersion(activeCandidate.version.id);
-          syncPartition();
-          renderThread();
-          renderEditContext();
-          const versionLabel = `V${activeCandidate.version.versionNumber || index + 1}`;
-          promptInput.placeholder = `描述你想对 ${versionLabel} 做的修改……`;
-          status.textContent = `已选择 ${versionLabel} 查看；发送时仍使用对话框附件`;
-          submitButton.textContent = "发送修改";
-          promptInput.focus();
+        const saveButton = document.createElement("button");
+        saveButton.type = "button";
+        saveButton.textContent = "保存图片";
+        saveButton.setAttribute("data-save-result", "true");
+        saveButton.disabled = state.phase === "generating";
+        saveButton.addEventListener("click", async () => {
+          if (saveButton.disabled || typeof downloadImage !== "function") return;
+          saveButton.disabled = true;
+          status.textContent = "正在保存图片…";
+          try {
+            await downloadImage(activeCandidate.version.id, activeCandidate.asset || null);
+            status.textContent = "图片已保存到本地";
+          } catch (error) {
+            status.textContent = `保存图片失败：${error.message || "请稍后重试"}`;
+          } finally {
+            saveButton.disabled = state.phase === "generating";
+          }
         });
-        const localEditButton = document.createElement("button");
-        localEditButton.type = "button";
-        localEditButton.textContent = "圈选局部";
-        localEditButton.disabled = state.phase === "generating";
-        localEditButton.addEventListener("click", () => openLocalEditor(turn, index, activeCandidate));
-        actions.append(editButton, localEditButton);
+        actions.append(saveButton);
         body.append(actions);
         assistant.append(avatar, body);
         thread.append(user, assistant);

@@ -26,6 +26,7 @@ const historyDownloadSection = app.slice(
 expect(html.includes('id="historySelectVisible"'), "History exposes select-visible control");
 expect(html.includes('id="historySelectedCount"'), "History exposes selected count");
 expect(html.includes('id="historyDownloadSelected"'), "History exposes local-download action");
+expect(html.includes('id="historyDownloadAdoptionRate"'), "History exposes download-based adoption estimate");
 expect(
   /id="historyDownloadFeedback"[^>]*aria-live="polite"/.test(html),
   "Download result is announced accessibly"
@@ -34,6 +35,8 @@ expect(html.includes('<script src="historySelection.js"></script>'), "Selection 
 expect(!app.includes('data-open-history='), "History cards no longer return to a canvas");
 expect(app.includes('data-select-history='), "History cards expose explicit selection");
 expect(app.includes("HistorySelection.downloadSequential"), "Selected images download sequentially");
+expect(app.includes("metrics.downloadAdoptionRate"), "History renders the download-based adoption estimate");
+expect(app.includes("record.downloadCount"), "History cards render per-image download counts");
 expect(
   app.includes('/api/history/${encodeURIComponent(record.id)}/download'),
   "Downloads use the persisted version endpoint"

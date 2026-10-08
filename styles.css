@@ -11721,7 +11721,7 @@ html[data-theme="day"] .user-card {
 /* Saved history selection and downloads */
 .history-adoption-summary {
   display: grid;
-  grid-template-columns: repeat(3, minmax(96px, 1fr));
+  grid-template-columns: repeat(4, minmax(96px, 1fr));
   gap: 10px;
 }
 
@@ -11790,6 +11790,13 @@ html[data-theme="day"] .user-card {
 
 .history-adoption-status.is-blocked {
   color: var(--muted);
+}
+
+.history-download-count {
+  display: block;
+  margin-top: 6px;
+  color: var(--muted);
+  font-size: 12px;
 }
 
 #historyAdoptableCount {

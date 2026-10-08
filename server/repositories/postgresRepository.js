@@ -203,6 +203,7 @@ async function readGenerationAdoptionMetricsDatabase(actor = {}) {
         'slotId', data->'slotId', 'pipelineVersion', data->'pipelineVersion',
         'imageType', data->'imageType', 'sourceType', data->'sourceType', 'status', data->'status',
         'selectionCount', data->'selectionCount', 'isSelected', data->'isSelected',
+        'downloadCount', data->'downloadCount',
         'createdAt', data->'createdAt', 'versionNumber', data->'versionNumber'
       )) FROM visible_versions
       UNION ALL
