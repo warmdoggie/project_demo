@@ -24,7 +24,8 @@
   const UPLOAD_CHUNK = 8;
   const IMAGE_RESOLUTIONS = Object.freeze(["1K", "2K", "4K"]);
   const DEFAULT_IMAGE_RESOLUTION = "2K";
-  const IMAGE_RATIOS = Object.freeze(["1:1", "4:5", "3:4", "16:9", "9:16"]);
+  const IMAGE_RATIOS = Object.freeze(["auto", "1:1", "4:5", "3:4", "16:9", "9:16"]);
+  const IMAGE_RATIO_LABELS = Object.freeze({ auto: "智能比例" });
   const DEFAULT_IMAGE_RATIO = "1:1";
 
   // Server-facing asset types. `product_white_bg` is the existing product-identity type for the
@@ -1689,7 +1690,7 @@
           <label class="image-model-control suite-studio-image-ratio-control">
             <span>画面比例</span>
             <select data-suite-image-ratio aria-label="本次套图画面比例"${running ? " disabled" : ""}>
-              ${IMAGE_RATIOS.map((item) => `<option value="${item}"${item === ratio ? " selected" : ""}>${item}</option>`).join("")}
+              ${IMAGE_RATIOS.map((item) => `<option value="${item}"${item === ratio ? " selected" : ""}>${IMAGE_RATIO_LABELS[item] || item}</option>`).join("")}
             </select>
           </label>
           ${transparentOption}

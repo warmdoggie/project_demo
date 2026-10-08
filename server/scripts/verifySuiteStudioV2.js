@@ -466,6 +466,8 @@ async function main() {
   eq("slotIds" in body, false, "slotIds is omitted so the server returns the full six-slot suite");
   eq(studio.buildSuiteGeneratePayload({ ...valid, modelConfig: { provider: "apimart", model: "gpt-image-2.5-flare" } }).modelConfig.size,
     "1:1", "a suite generation defaults to square output");
+  eq(studio.buildSuiteGeneratePayload({ ...valid, modelConfig: { provider: "apimart", model: "gpt-image-2.5-flare", size: "auto" } }).modelConfig.size,
+    "auto", "smart aspect ratio reaches the suite generation request");
   eq(studio.buildSuiteGeneratePayload({ ...valid, modelConfig: { provider: "apimart", model: "gpt-image-2.5-flare" } }).modelConfig.resolution,
     "2K", "a suite generation defaults to the middle output resolution");
   eq(studio.buildSuiteGeneratePayload({ ...valid, modelConfig: { provider: "apimart", model: "gpt-image-2.5-flare", resolution: "invalid" } }).modelConfig.resolution,
@@ -1151,7 +1153,7 @@ async function main() {
     eq(await failed.locator("[data-suite-image-ratio]").count(), 1,
       "the delivery step exposes one aspect-ratio selector");
     deep(await failed.locator("[data-suite-image-ratio] option").evaluateAll((options) => options.map((option) => option.value)),
-      ["1:1", "4:5", "3:4", "16:9", "9:16"], "the aspect-ratio selector offers common suite ratios");
+      ["auto", "1:1", "4:5", "3:4", "16:9", "9:16"], "the aspect-ratio selector offers smart and common suite ratios");
     eq(await failed.locator("[data-suite-image-resolution]").count(), 1,
       "the delivery step exposes one output resolution selector");
     deep(await failed.locator("[data-suite-image-resolution] option").evaluateAll((options) => options.map((option) => option.value)),

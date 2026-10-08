@@ -12,6 +12,7 @@ function normalizeImageSize(size) {
     portrait: "1024x1536",
     square: "1024x1024"
   };
+  if (value === "auto") return "auto";
   if (/^\d{3,4}x\d{3,4}$/.test(value)) return value;
   return aliases[value] || process.env.OPENAI_IMAGE_SIZE || "1024x1024";
 }
@@ -27,7 +28,7 @@ function normalizeAspectRatio(size) {
     landscape: "16:9"
   };
   const normalized = aliases[value] || value || "1:1";
-  const allowed = new Set(["1:1", "2:3", "3:2", "3:4", "4:3", "4:5", "5:4", "9:16", "16:9", "21:9"]);
+  const allowed = new Set(["auto", "1:1", "2:3", "3:2", "3:4", "4:3", "4:5", "5:4", "9:16", "16:9", "21:9"]);
   return allowed.has(normalized) ? normalized : "1:1";
 }
 

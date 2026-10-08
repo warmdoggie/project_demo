@@ -130,6 +130,36 @@ async function main() {
       "Extracted GPT request compiler must preserve the legacy request bytes"
     );
 
+    const smartAspectRatioCompiled = await compileGptImageRequest({
+      prompt: { renderedPromptText: "preserve the reference image ratio" },
+      modelConfig: { size: "auto", quality: "high" },
+      requestedCount: 1
+    }, {
+      model: "gpt-image-2.5-flare",
+      count: 1,
+      config: { imageSizeParameter: "aspect_ratio", includeQuality: true, referenceImagesParameter: "image_urls" },
+      promptText: "preserve the reference image ratio",
+      referenceAssets: [],
+      referenceImageUrls: ["data:image/png;base64,cmVmZXJlbmNl"]
+    });
+    expect(smartAspectRatioCompiled.body.aspect_ratio === "auto",
+      "GPT Image smart aspect ratio must preserve the provider auto-ratio contract");
+
+    const smartSizeCompiled = await compileGptImageRequest({
+      prompt: "preserve the reference image ratio",
+      modelConfig: { size: "auto" },
+      requestedCount: 1
+    }, {
+      model: "gpt-image-2",
+      count: 1,
+      config: { imageSizeParameter: "size", includeQuality: true, referenceImagesParameter: "image_urls" },
+      promptText: "preserve the reference image ratio",
+      referenceAssets: [],
+      referenceImageUrls: []
+    });
+    expect(smartSizeCompiled.body.size === "auto",
+      "GPT Image smart aspect ratio must remain auto when the provider uses its size field");
+
     const nanoAsset = (id, role, order, bytes, width, height) => ({
       id,
       role,
