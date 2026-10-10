@@ -19,6 +19,7 @@
           <span class="nav-label">AI 套图策划</span>
         </button>
         <button class="nav-item" data-view="suiteStudio" aria-label="新套图生成"><span class="nav-icon" aria-hidden="true"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3c0 4.4-1.8 6.2-6 7 4.2.8 6 2.6 6 7 .8-4.4 2.6-6.2 7-7-4.4-.8-6.2-2.6-7-7Z"></path><path d="M5 15c0 2.4-1 3.4-3 4 2 .6 3 1.6 3 4 .6-2.4 1.6-3.4 4-4-2.4-.6-3.4-1.6-4-4Z"></path></svg></span><span class="nav-label">新套图生成</span></button>
+        <button class="nav-item" data-view="templateApply" aria-label="模板套用"><span class="nav-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><rect x="4" y="4" width="16" height="16" rx="2"></rect><path d="M4 10h16M10 4v16"></path><path d="M14 14h3M14 17h3"></path></svg></span><span class="nav-label">模板套用</span></button>
         <button class="nav-item" data-view="single" hidden aria-label="AI 单张制作">
           <span class="nav-icon" aria-hidden="true"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="3"></rect><circle cx="9" cy="10" r="1.5"></circle><path d="m5.5 18 4.5-4.5 3 3 2.5-2.5 3 3"></path></svg></span>
           <span class="nav-label">AI 单张制作</span>
@@ -162,6 +163,11 @@
           <div class="method-tool-zone">
             <header><span>PRODUCT TOOLS</span><h3>商品工具</h3></header>
             <div class="tool-method-list">
+              <button type="button" class="method-card tool-method template-apply-method" data-method="templateApply">
+                <span class="method-number">NEW</span>
+                <strong>模板套用</strong><p>选择一套固定排版，替换产品、配色和文案，快速预览整套详情图。</p>
+                <span class="method-action">进入模板套用 <i>→</i></span>
+              </button>
               <button type="button" class="method-card tool-method" data-method="productLibrary">
                 <span class="method-number">04</span>
                 <strong>商品卡仓库</strong><p>管理商品资料、SKU 和商品图片。</p>
@@ -276,6 +282,202 @@
       </section>
 
       <section class="view suite-studio-view" id="suiteStudioView" aria-label="新套图生成"></section>
+
+      <section class="view template-apply-view" id="templateApplyView" aria-label="模板套用">
+        <div class="template-apply-shell">
+          <div class="template-apply-content">
+            <aside class="template-apply-categories" aria-label="模板分类筛选">
+              <button type="button" class="template-apply-refresh" id="templateApplyRefresh">更新图库</button>
+              <p class="template-apply-refresh-status" id="templateApplyRefreshStatus" role="status"></p>
+              <div class="template-apply-filters" id="templateApplyFilters">
+                <button type="button" class="is-active" data-template-filter="all">全部</button>
+                <button type="button" data-template-filter="eye">眼部</button>
+                <button type="button" data-template-filter="lip">唇部</button>
+                <button type="button" data-template-filter="blush">腮红</button>
+              </div>
+            </aside>
+            <section class="template-apply-library" aria-label="套图模板列表">
+              <div class="template-apply-gallery" id="templateApplyGallery" aria-label="模板图片墙"></div>
+            </section>
+          </div>
+        </div>
+        <div class="template-apply-modal" id="templateApplyModal" hidden aria-hidden="true">
+          <div class="template-apply-modal-dialog" role="dialog" aria-modal="true" aria-labelledby="templateApplySetWorkspaceTitle">
+            <button type="button" class="template-apply-modal-close" id="templateApplyModalClose" aria-label="关闭模板预览">×</button>
+            <section class="template-apply-set-workspace template-apply-set-view" id="templateApplySetWorkspace" hidden aria-label="套图编辑工作台">
+              <header class="template-apply-set-header">
+                <div>
+                  <span class="template-apply-modal-kicker">SET WORKSPACE / FIXED ELEMENTS</span>
+                  <h2 id="templateApplySetWorkspaceTitle">套图工作台</h2>
+                  <p id="templateApplySetWorkspaceMeta">整套页面共享同一组固定元素，先调整一张再扩展到其他页面。</p>
+                </div>
+                <div class="template-apply-set-header-status">画布待组合</div>
+              </header>
+              <div class="template-apply-set-workspace-body">
+                <aside class="template-apply-set-page-panel" aria-label="套图页面">
+                  <div class="template-apply-set-panel-heading">
+                    <span>套图页面</span>
+                    <small id="templateApplySetPageCount">0 张</small>
+                  </div>
+                  <div class="template-apply-set-page-rail" id="templateApplySetPageRail"></div>
+                </aside>
+                <aside class="template-apply-set-material-library" id="templateApplySetMaterialLibrary" aria-label="template materials">
+                  <div class="template-apply-set-panel-heading">
+                    <span>模板素材</span>
+                    <small id="templateApplySetMaterialCount">0 项</small>
+                  </div>
+                  <p class="template-apply-set-panel-help">只显示属于当前模板的素材，暂不进入模板库。</p>
+                  <div class="template-apply-set-materials" id="templateApplySetMaterials"></div>
+                </aside>
+                <section class="template-apply-set-canvas-panel" aria-label="套图画布">
+                  <div class="template-apply-set-canvas-toolbar">
+                    <span id="templateApplySetCanvasLabel">新建画布</span>
+                    <span class="template-apply-set-canvas-note">空白画布 · 从左侧素材开始组合</span>
+                  </div>
+                  <div class="template-apply-set-canvas" id="templateApplySetCanvas">
+                    <img id="templateApplySetCanvasImage" alt="当前套图页面">
+                    <div class="template-apply-layer-objects" id="templateApplySetCanvasLayers"></div>
+                    <div class="template-apply-set-canvas-empty">
+                      <strong>新建画布</strong>
+                      <span>从左侧素材库选择素材后放入画布</span>
+                    </div>
+                  </div>
+                </section>
+                <aside class="template-apply-set-layer-library" id="templateApplySetLayerLibrary" aria-label="当前页面图层">
+                  <div class="template-apply-set-panel-heading">
+                    <span>当前页面图层</span>
+                    <small>可见与顺序</small>
+                  </div>
+                  <div class="template-apply-set-layer-list" id="templateApplySetLayerList"></div>
+                </aside>
+              </div>
+              <footer class="template-apply-set-footer">
+                <button type="button" class="template-apply-set-back" id="templateApplySetBack">返回模板库</button>
+                <span>当前只搭建套图编辑界面，元素素材与生成功能将在下一步接入。</span>
+                <button type="button" class="template-apply-set-next" id="templateApplySetNext" disabled>下一步：接入元素</button>
+              </footer>
+            </section>
+            <div class="template-apply-modal-content">
+              <section class="template-apply-modal-gallery" id="templateApplyModalGallery" aria-label="套图全部页面"></section>
+              <aside class="template-apply-modal-upload-panel">
+                <span class="template-apply-modal-kicker">REPLACE PRODUCT</span>
+                <h3 id="templateApplyModalTitle">选择模板</h3>
+                <p>预览整套模板，并上传自己的产品图。</p>
+                <div class="template-apply-workflow-summary" id="templateApplyWorkflowSummary"></div>
+                <label class="template-apply-modal-upload">
+                  <span>上传自己的产品</span>
+                  <input id="templateApplyProductInput" type="file" accept="image/*">
+                  <span class="template-apply-modal-upload-box"><b id="templateApplyProductName">选择产品图片</b><i>＋</i></span>
+                </label>
+                <div class="template-apply-product-paste" id="templateApplyProductPaste" tabindex="0" role="button" aria-label="粘贴产品图片">
+                  <strong>也可以直接粘贴</strong>
+                  <span>点击这里后按 Ctrl + V 粘贴商品图片</span>
+                </div>
+                <div class="template-apply-modal-product-preview" id="templateApplyProductPreview" hidden>
+                  <img id="templateApplyProductPreviewImage" alt="自己的产品预览">
+                  <span id="templateApplyProductPreviewName"></span>
+                </div>
+                <section class="template-apply-workflow" aria-label="套用工作流">
+                  <div class="template-apply-workflow-heading">
+                    <span>多色号区分</span>
+                    <small>只填写产品色号</small>
+                  </div>
+                  <div class="template-apply-shade-entry">
+                    <input id="templateApplyShadeInput" type="text" maxlength="40" placeholder="例如：01 Cherry">
+                    <button type="button" id="templateApplyAddShade">添加</button>
+                  </div>
+                  <div class="template-apply-shade-list" id="templateApplyShadeList" aria-live="polite"></div>
+                  <div class="template-apply-selected-pages">
+                    <span id="templateApplySelectedCount">已选 0 张</span>
+                    <small>只生成已选图片</small>
+                  </div>
+                  <button type="button" class="template-apply-workflow-submit" id="templateApplyWorkflowSubmit">生成已选图片</button>
+                  <section class="template-apply-generated-results" id="templateApplyOutputResults" hidden aria-label="模板生成结果">
+                    <div class="template-apply-generated-results-heading">
+                      <span>生成结果</span>
+                      <small>已完成的图片会显示在这里</small>
+                    </div>
+                    <div class="template-apply-generated-results-grid" id="templateApplyOutputGrid"></div>
+                  </section>
+                  <p class="template-apply-workflow-status" id="templateApplyWorkflowStatus" role="status">上传产品图后，可添加多个色号。</p>
+                </section>
+              </aside>
+            </div>
+          </div>
+          <div class="template-apply-page-preview" id="templateApplyPagePreview" hidden aria-hidden="true">
+            <div class="template-apply-page-preview-dialog" role="dialog" aria-modal="true" aria-labelledby="templateApplyPagePreviewTitle">
+              <button type="button" class="template-apply-modal-close" id="templateApplyPagePreviewClose" aria-label="关闭单图预览">×</button>
+              <div class="template-apply-page-preview-image-wrap">
+                <div class="template-apply-annotation-toolbar" aria-label="图片标注工具">
+                  <label class="template-apply-annotation-color" title="画笔颜色">
+                    <span aria-hidden="true">笔</span>
+                    <input id="templateApplyAnnotationBrushColor" type="color" value="#e5404c" aria-label="画笔颜色">
+                  </label>
+                  <label class="template-apply-annotation-color" title="字体颜色">
+                    <span aria-hidden="true">字</span>
+                    <input id="templateApplyAnnotationTextColor" type="color" value="#e5404c" aria-label="字体颜色">
+                  </label>
+                  <button type="button" class="is-active" id="templateApplyAnnotationMode" title="标注" aria-label="标注">✎</button>
+                  <button type="button" id="templateApplyAnnotationCommentToggle" title="添加文字标注" aria-label="添加文字标注">T</button>
+                  <button type="button" id="templateApplyAnnotationRemoveBackground" title="移除背景" aria-label="移除背景">◈</button>
+                  <button type="button" id="templateApplyAnnotationEraser" title="擦除标注" aria-label="擦除标注">◇</button>
+                  <button type="button" id="templateApplyAnnotationBrushSize" title="调整大小" aria-label="调整大小">◒</button>
+                  <button type="button" id="templateApplyAnnotationUndo" title="撤销" aria-label="撤销标注">↶</button>
+                  <button type="button" id="templateApplyAnnotationClear" title="清空" aria-label="清空标注">⌫</button>
+                  <input id="templateApplyAnnotationBrushSizeInput" type="range" hidden min="4" max="80" value="12" aria-label="标注笔刷大小">
+                </div>
+                <div class="template-apply-annotation-stage">
+                  <img id="templateApplyPagePreviewImage" alt="单张模板预览">
+                  <canvas id="templateApplyAnnotationCanvas" aria-label="在模板图上绘制修改标注"></canvas>
+                  <div id="templateApplyAnnotationTextLayer" class="template-apply-annotation-text-layer" aria-label="文字标注图层"></div>
+                </div>
+              </div>
+              <aside class="template-apply-page-preview-actions">
+                <span class="template-apply-modal-kicker">SINGLE PAGE WORKFLOW</span>
+                <h3 id="templateApplyPagePreviewTitle">单图预览</h3>
+                <p id="templateApplyPagePreviewLabel">当前模板页</p>
+                <section class="template-apply-single-product" aria-label="单图产品参考图">
+                  <div class="template-apply-single-product-heading">
+                    <span>产品参考图</span>
+                    <strong id="templateApplyPageProductName">未上传</strong>
+                  </div>
+                  <label class="template-apply-page-product-upload" for="templateApplyProductInput">上传 / 替换产品图</label>
+                  <div class="template-apply-product-paste" id="templateApplyPageProductPaste" tabindex="0" role="button" aria-label="在单图预览中粘贴产品图片">
+                    <strong>也可以直接粘贴</strong>
+                    <span>点击这里后按 Ctrl + V</span>
+                  </div>
+                </section>
+                <section class="template-apply-replace-options" aria-label="替换选项">
+                  <div class="template-apply-layer-heading"><span>REPLACE OPTIONS</span><strong>替换选项</strong></div>
+                  <div class="template-apply-option-row">
+                    <span>主唇部效果</span>
+                    <select id="templateApplyLipColorMode" aria-label="主唇部效果颜色">
+                      <option value="keep" selected>保持原图颜色</option>
+                      <option value="custom">修改为指定颜色</option>
+                    </select>
+                    <input id="templateApplyLipColorInput" type="text" placeholder="色号或颜色" disabled>
+                  </div>
+                  <div class="template-apply-option-group">
+                    <span>右侧四个唇色</span>
+                    <div id="templateApplyLipPanelOptions"></div>
+                  </div>
+                  <div class="template-apply-option-row">
+                    <span>模板文字</span>
+                    <select id="templateApplyTextMode" aria-label="模板文字处理">
+                      <option value="keep" selected>保留原文字</option>
+                      <option value="custom">修改文字</option>
+                    </select>
+                  </div>
+                  <textarea id="templateApplyTextInput" hidden rows="2" placeholder="填写需要替换的文字"></textarea>
+                </section>
+                <button type="button" class="template-apply-workflow-submit" id="templateApplySingleGenerate">保存本图设置</button>
+                <button type="button" class="template-apply-page-preview-batch" id="templateApplyBatchGenerate">选择生成这张</button>
+                <span class="template-apply-page-preview-status" id="templateApplyPagePreviewStatus">按图逐张制作，可累计多张。</span>
+              </aside>
+            </div>
+          </div>
+        </div>
+      </section>
 
       <section class="view temu-prompt-view" id="promptOptimizationView">
         <div class="temu-workbench-head">
@@ -794,7 +996,7 @@
                   <label class="single-conversation-option single-conversation-transparent-option"><input id="singleConversationTransparentBackground" type="checkbox"><span>透明背景</span></label>
                   <label class="single-conversation-option single-conversation-count-option"><span>生成张数</span><select id="singleConversationCount" aria-label="一次生成张数"><option value="1" selected>1 张</option><option value="2">2 张</option><option value="3">3 张</option><option value="4">4 张</option><option value="5">5 张</option><option value="6">6 张</option></select></label>
                 </div>
-                <small id="singleConversationStatus">可直接粘贴图片 · ⌘ / Ctrl + Enter 发送</small>
+                <small id="singleConversationStatus">可直接粘贴图片 · Enter 发送，Shift + Enter 换行</small>
                 <button type="submit" class="primary-button" id="singleConversationSubmit">生成第一张</button>
               </div>
             </form>
@@ -1551,6 +1753,7 @@
   <script src="templateDock.js"></script>
   <script src="singleConversationWorkspace.js"></script>
   <script src="suiteStudio.js"></script>
+  <script src="templateApply.js"></script>
   <script src="workspaceDraftModel.js"></script>
   <script src="workspaceDraftStore.js"></script>
   <script src="workspaceResultReadStore.js"></script>

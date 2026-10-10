@@ -1001,7 +1001,9 @@
       status.textContent = `${pastedImages.length} 张图片已从剪贴板加入本次对话`;
     });
     promptInput.addEventListener("keydown", (event) => {
-      if ((event.metaKey || event.ctrlKey) && event.key === "Enter") form.requestSubmit();
+      if (event.isComposing || event.shiftKey || event.key !== "Enter" || submitButton.disabled) return;
+      event.preventDefault();
+      form.requestSubmit();
     });
     form.addEventListener("submit", async (event) => {
       event.preventDefault();
@@ -1120,7 +1122,7 @@
       submitButton.textContent = state.latestVersion ? "发送修改" : "生成第一张";
       status.textContent = state.phase === "generating"
         ? (state.latestVersion ? "正在基于对话框附件修改…" : "正在生成第一张图片…")
-        : restored ? "已恢复本次对话，可继续添加参考图或修改。" : "⌘ / Ctrl + Enter 发送";
+        : restored ? "已恢复本次对话，可继续添加参考图或修改。" : "Enter 发送，Shift + Enter 换行";
       renderContext();
       renderThread();
       renderEditContext();

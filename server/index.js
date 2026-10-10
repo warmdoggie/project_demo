@@ -32,6 +32,7 @@ const developmentVisualPrefillRoutes = require("./routes/developmentVisualPrefil
 const visualResearchRoutes = require("./routes/visualResearch");
 const directVisualAnalysisRoutes = require("./routes/directVisualAnalysis");
 const templateLibraryRoutes = require("./routes/templateLibrary");
+const templateApplyLibraryRoutes = require("./routes/templateApplyLibrary");
 const errorEventRoutes = require("./routes/errorEvents");
 const { createCommerceRouter } = require("./routes/commerce");
 const { attachCurrentUser, requireAuth, requireAuthAlways, requireRoleAlways } = require("./middleware/auth");
@@ -191,6 +192,7 @@ app.use("/api/metrics", metricsRoutes);
 app.use("/api", imageProcessingJobRoutes);
 app.use("/api/reference-assets", referenceAssetRoutes);
 app.use("/api/template-library", templateLibraryRoutes);
+app.use("/api/template-apply", templateApplyLibraryRoutes);
 app.use("/api", promptOptimizationRoutes);
 app.use("/api/suite-studio", suiteStudioRoutes);
 app.use("/api", productCardRoutes);
@@ -227,7 +229,7 @@ app.get(["/adminErrorCenter.js", "/adminErrorCenter.css"], requireRoleAlways(["a
 app.get("/errorEventReporter.js", (_req, res) => {
   res.sendFile(path.join(frontendRoot, "errorEventReporter.js"), { dotfiles: "allow" });
 });
-app.get(["/app.js", "/styles.css", "/errorEventConsole.js", "/errorEventConsoleUi.js", "/commerceDashboard.js", "/uploadFileCollection.js", "/fileUploadUi.js", "/assetLibrarySelection.js", "/generationLifecycle.js", "/imageModelSelection.js", "/singleOutputState.js", "/singleConversationContext.js", "/singleConversationWorkspace.js", "/templateDock.js", "/suiteStudio.js", "/workspaceDraftModel.js", "/workspaceDraftStore.js", "/workspaceResultReadStore.js", "/workspaceCoordinator.js", "/workspaceRefreshCoordinator.js", "/workspaceTaskList.js", "/historyPagination.js", "/historySelection.js", "/inputHistory.js", "/productImageStandardization.js", "/suiteBriefTemplates.js", "/suiteWorkspaceState.js", "/promptOptimizationWorkspace.js", "/precisionRegionSelection.js", "/productCardSelection.js", "/productCardUiAdapters.js", "/skuImageWorkspace.js", "/visualAnnotationState.js", "/visualAnnotationWorkspace.js", "/visualResearchWorkspace.js", "/directVisualAnalysisWorkspace.js"], (req, res) => {
+app.get(["/app.js", "/styles.css", "/errorEventConsole.js", "/errorEventConsoleUi.js", "/commerceDashboard.js", "/uploadFileCollection.js", "/fileUploadUi.js", "/assetLibrarySelection.js", "/generationLifecycle.js", "/imageModelSelection.js", "/singleOutputState.js", "/singleConversationContext.js", "/singleConversationWorkspace.js", "/templateDock.js", "/suiteStudio.js", "/templateApply.js", "/workspaceDraftModel.js", "/workspaceDraftStore.js", "/workspaceResultReadStore.js", "/workspaceCoordinator.js", "/workspaceRefreshCoordinator.js", "/workspaceTaskList.js", "/historyPagination.js", "/historySelection.js", "/inputHistory.js", "/productImageStandardization.js", "/suiteBriefTemplates.js", "/suiteWorkspaceState.js", "/promptOptimizationWorkspace.js", "/precisionRegionSelection.js", "/productCardSelection.js", "/productCardUiAdapters.js", "/skuImageWorkspace.js", "/visualAnnotationState.js", "/visualAnnotationWorkspace.js", "/visualResearchWorkspace.js", "/directVisualAnalysisWorkspace.js"], (req, res) => {
   res.sendFile(path.join(frontendRoot, req.path.slice(1)), { dotfiles: "allow" });
 });
 

@@ -1,0 +1,1597 @@
+(function initTemplateApply(global) {
+  const TEMPLATE_LIBRARY = [
+    {
+      id: "beauty-editorial",
+      title: "复古编辑感",
+      category: "beauty",
+      categoryLabel: "美妆",
+      description: "暖色胶片、近景细节与高质感产品主视觉",
+      accent: "#c77678",
+      background: "#f3e3dc",
+      pageCount: 6
+    },
+    {
+      id: "beauty-clean",
+      title: "清透成分感",
+      category: "beauty",
+      categoryLabel: "美妆",
+      description: "留白、柔和高光和适合功能卖点的详情结构",
+      accent: "#d6a46b",
+      background: "#f2eee8",
+      pageCount: 6
+    },
+    {
+      id: "lifestyle-film",
+      title: "生活方式胶片",
+      category: "lifestyle",
+      categoryLabel: "生活方式",
+      description: "自然场景、人物氛围和适合品牌故事的套图",
+      accent: "#769186",
+      background: "#e3ebe3",
+      pageCount: 6
+    },
+    {
+      id: "lifestyle-soft",
+      title: "柔和家居氛围",
+      category: "lifestyle",
+      categoryLabel: "生活方式",
+      description: "低饱和空间与产品细节，适合家居和日用品",
+      accent: "#9d806f",
+      background: "#eee6dd",
+      pageCount: 6
+    },
+    {
+      id: "clean-product",
+      title: "极简产品档案",
+      category: "clean",
+      categoryLabel: "清爽电商",
+      description: "明亮背景、清晰信息层级和稳定的产品展示位",
+      accent: "#5c7fc0",
+      background: "#e8eff8",
+      pageCount: 6
+    },
+    {
+      id: "clean-contrast",
+      title: "高对比展台",
+      category: "clean",
+      categoryLabel: "清爽电商",
+      description: "深色背景、聚焦产品和适合科技感卖点的布局",
+      accent: "#a78bd3",
+      background: "#ebe9f4",
+      pageCount: 6
+    }
+  ];
+
+  function importedPages(folder, count, extension) {
+    return Array.from({ length: count }, (_, index) => `/assets/template-apply/${folder}/${String(index + 1).padStart(3, "0")}.${extension}`);
+  }
+
+  const IMPORTED_TEMPLATES = [
+    {
+      id: "eyebrow-pencil",
+      title: "眼部 · 眉笔",
+      category: "eye",
+      categoryLabel: "眼部 / 眉笔",
+      description: "14 张眉笔产品详情套图，包含使用步骤与细节展示",
+      accent: "#9d7768",
+      background: "#f3e8e1",
+      pageCount: 14,
+      cover: "/assets/template-apply/eyebrow-pencil/001.jpg",
+      pages: importedPages("eyebrow-pencil", 14, "jpg")
+    },
+    {
+      id: "eyeshadow",
+      title: "眼部 · 眼影",
+      category: "eye",
+      categoryLabel: "眼部 / 眼影",
+      description: "7 张眼影产品详情套图，适合色号、质地和上妆效果展示",
+      accent: "#ad7ca4",
+      background: "#f0e4ee",
+      pageCount: 7,
+      cover: "/assets/template-apply/eyeshadow/001.avif",
+      pages: importedPages("eyeshadow", 7, "avif")
+    },
+    {
+      id: "lip-liner",
+      title: "面部 · 唇线",
+      category: "lip",
+      categoryLabel: "面部 / 唇部 / 唇线",
+      description: "13 张唇线产品详情套图，适合笔头、线条和妆效细节展示",
+      accent: "#b87680",
+      background: "#f3e3e5",
+      pageCount: 13,
+      cover: "/assets/template-apply/lip-liner/001.avif",
+      pages: importedPages("lip-liner", 13, "avif")
+    },
+    {
+      id: "lip-gloss",
+      title: "面部 · 唇蜜",
+      category: "lip",
+      categoryLabel: "面部 / 唇部 / 唇蜜",
+      description: "15 张唇蜜产品详情套图，适合水光质地和唇部效果展示",
+      accent: "#d789a3",
+      background: "#f5e6ec",
+      pageCount: 15,
+      cover: "/assets/template-apply/lip-gloss/001.avif",
+      pages: importedPages("lip-gloss", 15, "avif"),
+      workflow: {
+        replace: ["主产品图", "色号信息", "唇色展示"],
+        preserve: ["原模板排版", "页面顺序", "场景与构图", "文案结构"]
+      }
+    },
+    {
+      id: "blush",
+      title: "面部 · 腮红",
+      category: "blush",
+      categoryLabel: "面部 / 腮红",
+      description: "14 张腮红产品详情套图，适合色号、试色和上脸效果展示",
+      accent: "#df8a82",
+      background: "#f7e7e1",
+      pageCount: 14,
+      cover: "/assets/template-apply/blush/001.jpg",
+      pages: importedPages("blush", 14, "jpg")
+    }
+  ];
+
+  const templateApplyFixedElements = [
+    { id: "background", label: "背景", description: "套图统一背景与色调" },
+    { id: "portrait", label: "人像主体", description: "人物 / 面部展示" },
+    { id: "product", label: "主产品", description: "替换为用户上传的产品" },
+    { id: "lip-effect", label: "上嘴效果", description: "唇部质地与使用效果" },
+    { id: "lip-panels", label: "右侧唇部展示", description: "多色号或效果展示" },
+    { id: "texture", label: "质地展示", description: "产品膏体、刷痕或光泽" },
+    { id: "headline", label: "标题文字", description: "保持原字体与排版" },
+    { id: "copy", label: "底部文案", description: "卖点说明与辅助文字" }
+  ];
+
+  function escapeHtml(value) {
+    return String(value ?? "")
+      .replaceAll("&", "&amp;")
+      .replaceAll("<", "&lt;")
+      .replaceAll(">", "&gt;")
+      .replaceAll('"', "&quot;")
+      .replaceAll("'", "&#039;");
+  }
+
+  const DEFAULT_WORKFLOW = {
+    replace: ["主产品图", "色号信息", "产品效果展示"],
+    preserve: ["原模板排版", "页面顺序", "场景与构图", "文案结构"]
+  };
+
+  function buildTemplatePrompt(options = {}) {
+    const parts = [
+      "Create a 1:1 e-commerce beauty detail image using the uploaded product image as the only product reference.",
+      "Preserve the original template layout, model, composition, background, lighting, typography placement, borders and image proportions.",
+      "Replace the main lip product with the uploaded product image while preserving its shape, packaging, logo and material."
+    ];
+    parts.push(options.lipColorMode === "custom" && String(options.lipColorValue || "").trim()
+      ? `Change the main lip color and glossy finish to exactly ${String(options.lipColorValue).trim()}.`
+      : "Keep the original lip color and glossy finish unchanged.");
+    const panels = Array.isArray(options.lipPanels) ? options.lipPanels : [];
+    panels.forEach((panel, index) => {
+      parts.push(panel?.mode === "custom" && String(panel.value || "").trim()
+        ? `Update the right-side lip panel ${index + 1} to exactly ${String(panel.value).trim()}.`
+        : `Keep the right-side lip panel ${index + 1} unchanged.`);
+    });
+    parts.push(options.textMode === "custom" && String(options.textOverride || "").trim()
+      ? `Replace the template text with exactly: ${String(options.textOverride).trim()}. Keep its original positions and visual style.`
+      : "Keep the original template text unchanged.");
+    const annotationKey = `${options.selectedTemplateId || ""}:${Number(options.currentPageIndex) || 0}`;
+    if (options.pageAnnotations?.[annotationKey]) {
+      parts.push("The annotated reference image contains the user's visual edit instructions. Treat the red marks, circles and arrows as instructions for what to change, do not keep the annotation marks in the final image, and preserve all unmarked areas.");
+    }
+    const textAnnotations = Array.isArray(options.pageTextAnnotations?.[annotationKey])
+      ? options.pageTextAnnotations[annotationKey]
+      : [];
+    if (textAnnotations.length) {
+      parts.push("For any annotated text instruction that says change, replace, or 改成, replace the original text in the marked region instead of adding a subtitle. Use the original font family, weight, outline, fill, size, spacing, alignment, angle and position. Do not add a second copy of the original text or an extra subtitle unless the instruction explicitly says add or 新增.");
+      parts.push(`The user placed text instructions at specific positions on the annotated reference image: ${textAnnotations.map((item) => `"${String(item.text || "").trim()}" at x=${Math.round(Number(item.x) || 0)}%, y=${Math.round(Number(item.y) || 0)}%`).join("; ")}. Treat these as edit instructions and do not render the blue text boxes in the final image.`);
+    }
+    const pageEdit = options.pageEdits?.[annotationKey] || {};
+    if (String(pageEdit.comment || "").trim()) {
+      parts.push(`Additional visual edit instruction: ${String(pageEdit.comment).trim()}.`);
+    }
+    if (pageEdit.removeBackground) {
+      parts.push("Remove the background from the final image while preserving the product and requested composition.");
+    }
+    parts.push("Do not redesign the layout, add extra objects, change the model or invent a different product.");
+    return parts.join(" ");
+  }
+
+  const TEMPLATE_LAYER_DEFINITIONS = {
+    "lip-gloss:0": [
+      { id: "background", name: "背景", editable: false, locked: true, x: 0, y: 0, width: 100, height: 100 },
+      { id: "subject", name: "人物主体", editable: false, locked: true, x: 0, y: 0, width: 66, height: 100 },
+      { id: "product", name: "主产品", editable: true, locked: false, x: 0, y: 76, width: 42, height: 24 },
+      { id: "lip-effect", name: "上嘴效果", editable: true, locked: false, x: 12, y: 48, width: 48, height: 24 },
+      { id: "lip-panels", name: "右侧唇部展示", editable: true, locked: false, x: 66, y: 18, width: 32, height: 80 },
+      { id: "texture", name: "质地展示", editable: true, locked: false, x: 45, y: 76, width: 30, height: 18 },
+      { id: "text", name: "文字", editable: true, locked: false, x: 32, y: 3, width: 64, height: 13 },
+      { id: "decorations", name: "装饰与边框", editable: false, locked: true, x: 0, y: 0, width: 100, height: 100 }
+    ]
+  };
+
+  function createTemplateWorkflow(templateOrId) {
+    const id = typeof templateOrId === "string" ? templateOrId : templateOrId?.id;
+    const template = IMPORTED_TEMPLATES.find((entry) => entry.id === id);
+    return {
+      templateId: id || "",
+      ...(template?.workflow || DEFAULT_WORKFLOW),
+      ...(typeof templateOrId === "object" && templateOrId?.workflow ? templateOrId.workflow : {})
+    };
+  }
+
+  function normalizeTemplateShade(value) {
+    return String(value ?? "").trim().replace(/\s+/g, " ");
+  }
+
+  function addTemplateShade(shades = [], value) {
+    const normalized = normalizeTemplateShade(value);
+    const current = Array.isArray(shades) ? shades : [];
+    if (!normalized || current.includes(normalized)) return [...current];
+    return [...current, normalized];
+  }
+
+  function removeTemplateShade(shades = [], value) {
+    const normalized = normalizeTemplateShade(value);
+    return (Array.isArray(shades) ? shades : []).filter((shade) => shade !== normalized);
+  }
+
+  function renderShadeList(shades = []) {
+    return (Array.isArray(shades) ? shades : []).map((shade) => `
+      <span class="template-apply-shade-chip">
+        <span>${escapeHtml(shade)}</span>
+        <button type="button" data-remove-shade="${escapeHtml(shade)}" aria-label="移除色号 ${escapeHtml(shade)}">×</button>
+      </span>`).join("");
+  }
+
+  function renderLipPanelOptions(panels = []) {
+    return Array.from({ length: 4 }, (_, index) => {
+      const panel = panels[index] || { mode: "keep", value: "" };
+      return `
+        <div class="template-apply-lip-panel-row">
+          <span>#${String(index + 1).padStart(2, "0")}</span>
+          <select data-lip-panel-mode="${index}" aria-label="右侧第 ${index + 1} 个唇色处理">
+            <option value="keep"${panel.mode === "keep" ? " selected" : ""}>保持原图</option>
+            <option value="custom"${panel.mode === "custom" ? " selected" : ""}>修改颜色</option>
+          </select>
+          <input type="text" data-lip-panel-value="${index}" value="${escapeHtml(panel.value || "")}" placeholder="色号/颜色"${panel.mode === "custom" ? "" : " disabled"}>
+        </div>`;
+    }).join("");
+  }
+
+  function getTemplateLayers(templateId, pageIndex = 0) {
+    const key = `${templateId}:${Number(pageIndex) || 0}`;
+    return (TEMPLATE_LAYER_DEFINITIONS[key] || [
+      { id: "background", name: "背景", editable: false, locked: true },
+      { id: "product", name: "主产品", editable: true, locked: false },
+      { id: "effects", name: "产品效果", editable: true, locked: false },
+      { id: "text", name: "文字", editable: true, locked: false },
+      { id: "decorations", name: "装饰与边框", editable: false, locked: true }
+    ]).map((layer) => ({ ...layer }));
+  }
+
+  function renderTemplateLayers(layers = [], selectedId = "") {
+    return layers.map((layer) => `
+      <div class="template-apply-layer-row${layer.id === selectedId ? " is-selected" : ""}" data-layer-id="${escapeHtml(layer.id)}">
+        <button type="button" class="template-apply-layer-select" data-layer-select="${escapeHtml(layer.id)}">
+          <span class="template-apply-layer-name"><i aria-hidden="true">${layer.locked ? "锁" : "层"}</i>${escapeHtml(layer.name)}</span>
+        </button>
+        <span class="template-apply-layer-controls">
+          <button type="button" data-layer-action="visibility" data-layer-id="${escapeHtml(layer.id)}" aria-label="${layer.visible === false ? "显示" : "隐藏"}${escapeHtml(layer.name)}">${layer.visible === false ? "隐" : "显"}</button>
+          <button type="button" data-layer-action="lock" data-layer-id="${escapeHtml(layer.id)}" aria-label="${layer.locked ? "解锁" : "锁定"}${escapeHtml(layer.name)}">${layer.locked ? "锁" : "开"}</button>
+          <span class="template-apply-layer-badge ${layer.editable ? "is-editable" : ""}">${layer.editable ? "可替换" : "固定"}</span>
+        </span>
+      </div>`).join("");
+  }
+
+  function createTemplateLayerState(layers = []) {
+    return (Array.isArray(layers) ? layers : []).map((layer) => ({
+      ...layer,
+      visible: layer.visible !== false,
+      locked: layer.locked === true
+    }));
+  }
+
+  function toggleTemplateLayerVisibility(layers = [], layerId) {
+    return (Array.isArray(layers) ? layers : []).map((layer) => (
+      layer.id === layerId ? { ...layer, visible: layer.visible === false } : { ...layer }
+    ));
+  }
+
+  function toggleTemplateLayerLock(layers = [], layerId) {
+    return (Array.isArray(layers) ? layers : []).map((layer) => (
+      layer.id === layerId ? { ...layer, locked: !layer.locked } : { ...layer }
+    ));
+  }
+
+  function createTemplateCanvasState(layers = []) {
+    return createTemplateLayerState(layers).map((layer) => ({
+      ...layer,
+      x: Number(layer.x) || 0,
+      y: Number(layer.y) || 0,
+      width: Number(layer.width) || 10,
+      height: Number(layer.height) || 10
+    }));
+  }
+
+  function moveTemplateCanvasLayer(layers = [], layerId, deltaX = 0, deltaY = 0) {
+    return (Array.isArray(layers) ? layers : []).map((layer) => {
+      if (layer.id !== layerId || layer.locked) return { ...layer };
+      return {
+        ...layer,
+        x: Math.max(0, Math.min(100 - layer.width, layer.x + Number(deltaX || 0))),
+        y: Math.max(0, Math.min(100 - layer.height, layer.y + Number(deltaY || 0)))
+      };
+    });
+  }
+
+  function renderTemplateCanvasLayers(layers = [], selectedId = "") {
+    return layers.filter((layer) => layer.visible !== false).map((layer, index) => `
+      <div class="template-apply-layer-object${layer.id === selectedId ? " is-selected" : ""}${layer.type === "background" ? " is-background" : ""}${layer.editable && !layer.locked ? " is-movable" : " is-fixed"}"
+        data-canvas-layer-id="${escapeHtml(layer.id)}"
+        style="left:${layer.x}%;top:${layer.y}%;width:${layer.width}%;height:${layer.height}%;z-index:${index + 1};">
+        ${layer.assetUrl ? `<img src="${escapeHtml(layer.assetUrl)}" alt="${escapeHtml(layer.name)}">` : ""}
+      </div>`).join("");
+  }
+
+  function createTemplateApplyState(initial = {}) {
+    let value = {
+      selectedTemplateId: null,
+      filter: "all",
+      ...initial
+    };
+    return {
+      get() { return { ...value }; },
+      update(changes = {}) {
+        value = { ...value, ...changes };
+        return { ...value };
+      },
+      capture() { return { ...value }; },
+      restore(next = {}) {
+        value = { ...value, ...next };
+        return { ...value };
+      }
+    };
+  }
+
+  function renderTemplateGallery(templates, selectedId = null) {
+    return templates.map((template) => `
+      <button type="button" class="template-apply-gallery-item${template.id === selectedId ? " is-selected" : ""}" data-template-id="${escapeHtml(template.id)}" aria-label="选择模板 ${escapeHtml(template.title)}">
+        <img src="${escapeHtml(template.cover || "")}" alt="" loading="lazy">
+      </button>`).join("");
+  }
+
+  function renderTemplatePages(template) {
+    const pages = Array.isArray(template?.pages) && template.pages.length ? template.pages : [template?.cover];
+    return pages.filter(Boolean).map((image, index) => `
+      <button type="button" class="template-apply-modal-page" data-template-page-index="${index}" aria-label="预览 ${escapeHtml(template.title)} 第 ${index + 1} 张">
+        <img src="${escapeHtml(image)}" alt="${escapeHtml(template.title)} 第 ${index + 1} 张" loading="lazy">
+        <span>单独预览</span>
+      </button>`).join("");
+  }
+
+  function renderTemplatePagePreview(template, index) {
+    const pages = Array.isArray(template?.pages) && template.pages.length ? template.pages : [template?.cover];
+    const pageIndex = Math.max(0, Math.min(Number(index) || 0, pages.length - 1));
+    return {
+      image: pages[pageIndex] || "",
+      label: `${template?.title || "模板"} · 第 ${pageIndex + 1} 张`,
+      index: pageIndex
+    };
+  }
+
+  function renderTemplateSetWorkspace(template, pageIndex = 0, canvasLayers = null, selectedCanvasLayerId = "") {
+    const pages = Array.isArray(template?.pages) && template.pages.length ? template.pages : [template?.cover];
+    const usablePages = pages.filter(Boolean);
+    const materials = Array.isArray(template?.materials) ? template.materials.filter((material) => material?.url) : [];
+    const safeIndex = Math.max(0, Math.min(Number(pageIndex) || 0, Math.max(usablePages.length - 1, 0)));
+    const image = usablePages[safeIndex] || "";
+    return {
+      title: template?.title || "套图工作台",
+      meta: `${usablePages.length} 张页面 · 固定元素在整套图中共用`,
+      image,
+      index: safeIndex,
+      pageCount: usablePages.length,
+      materialCount: materials.length,
+      materials: materials.length ? materials.map((material, index) => `
+        <button type="button" class="template-apply-set-material" data-template-material-index="${index}" aria-label="添加素材 ${index + 1}">
+          <img src="${escapeHtml(material.url)}" alt="模板素材 ${index + 1}" loading="lazy">
+          <span>${String(index + 1).padStart(2, "0")}</span>
+        </button>`).join("") : '<div class="template-apply-set-material-empty">当前模板暂无专属素材</div>',
+      canvas: Array.isArray(canvasLayers) ? renderTemplateCanvasLayers(canvasLayers, selectedCanvasLayerId) : "",
+      pageRail: usablePages.map((page, index) => `
+        <button type="button" class="template-apply-set-page${index === safeIndex ? " is-active" : ""}" data-set-page-index="${index}" aria-label="查看第 ${index + 1} 张">
+          <img src="${escapeHtml(page)}" alt="第 ${index + 1} 张" loading="lazy">
+          <span>${String(index + 1).padStart(2, "0")}</span>
+        </button>`).join(""),
+      elements: templateApplyFixedElements.map((element) => `
+        <button type="button" class="template-apply-set-element" disabled>
+          <span class="template-apply-set-element-icon">${escapeHtml(element.label.slice(0, 1))}</span>
+          <span><strong>${escapeHtml(element.label)}</strong><small>${escapeHtml(element.description)}</small></span>
+          <em>待接入</em>
+        </button>`).join(""),
+      layers: Array.isArray(canvasLayers) ? renderTemplateLayers(canvasLayers, selectedCanvasLayerId) : templateApplyFixedElements.map((element) => `
+        <div class="template-apply-set-layer-item is-placeholder">
+          <span>${escapeHtml(element.label)}</span><small>—</small>
+        </div>`).join("")
+    };
+  }
+
+  function mergeTemplateLibraries(baseTemplates = [], importedTemplates = []) {
+    const merged = (Array.isArray(baseTemplates) ? baseTemplates : []).map((template) => ({
+      ...template,
+      pages: Array.isArray(template.pages) ? [...template.pages] : [],
+      materials: Array.isArray(template.materials) ? [...template.materials] : []
+    }));
+    (Array.isArray(importedTemplates) ? importedTemplates : []).forEach((template) => {
+      const existing = merged.find((entry) => entry.id === template.id);
+      if (!existing) {
+        merged.push({
+          ...template,
+          pages: Array.isArray(template.pages) ? [...template.pages] : [],
+          materials: Array.isArray(template.materials) ? [...template.materials] : []
+        });
+        return;
+      }
+      const pages = [...existing.pages];
+      (Array.isArray(template.pages) ? template.pages : []).forEach((page) => {
+        if (!pages.includes(page)) pages.push(page);
+      });
+      existing.pages = pages;
+      const materials = [...existing.materials];
+      (Array.isArray(template.materials) ? template.materials : []).forEach((material) => {
+        const key = material?.sourceFile || material?.url || JSON.stringify(material);
+        if (!materials.some((entry) => (entry?.sourceFile || entry?.url || JSON.stringify(entry)) === key)) materials.push(material);
+      });
+      existing.materials = materials;
+      existing.cover = existing.cover || template.cover || pages[0] || "";
+    });
+    return merged;
+  }
+
+  function mount({ root, templates = IMPORTED_TEMPLATES, generationApi = null, libraryApi = null } = {}) {
+    if (!root) return null;
+    let allTemplates = Array.isArray(templates) ? templates.map((template) => ({ ...template })) : [];
+    const state = createTemplateApplyState({
+      shades: [],
+      productSelected: false,
+      productFile: null,
+      productFileName: "",
+      selectedPageIndexes: [],
+      pageDrafts: {},
+      pageAnnotations: {},
+      pageTextAnnotations: {},
+      pageEdits: {},
+      generatedPages: {},
+      canvasLayers: {},
+      selectedCanvasLayerIds: {},
+      lipColorMode: "keep",
+      lipColorValue: "",
+      lipPanels: Array.from({ length: 4 }, () => ({ mode: "keep", value: "" })),
+      textMode: "keep",
+      textOverride: "",
+      workflowStatus: "上传产品图后，可添加多个色号。"
+    });
+    const gallery = root.querySelector("#templateApplyGallery");
+    const filters = root.querySelector("#templateApplyFilters");
+    const templateApplyShell = root.querySelector(".template-apply-shell");
+    const modal = root.querySelector("#templateApplyModal");
+    const modalContent = root.querySelector(".template-apply-modal-content");
+    const modalGallery = root.querySelector("#templateApplyModalGallery");
+    const modalTitle = root.querySelector("#templateApplyModalTitle");
+    const modalClose = root.querySelector("#templateApplyModalClose");
+    const setWorkspace = root.querySelector("#templateApplySetWorkspace");
+    const setWorkspaceTitle = root.querySelector("#templateApplySetWorkspaceTitle");
+    const setWorkspaceMeta = root.querySelector("#templateApplySetWorkspaceMeta");
+    const setPageRail = root.querySelector("#templateApplySetPageRail");
+    const setPageCount = root.querySelector("#templateApplySetPageCount");
+    const setMaterialCount = root.querySelector("#templateApplySetMaterialCount");
+    const setMaterials = root.querySelector("#templateApplySetMaterials");
+    const setCanvas = root.querySelector("#templateApplySetCanvas");
+    const setCanvasImage = root.querySelector("#templateApplySetCanvasImage");
+    const setCanvasLayers = root.querySelector("#templateApplySetCanvasLayers");
+    const setCanvasLabel = root.querySelector("#templateApplySetCanvasLabel");
+    const setLayerList = root.querySelector("#templateApplySetLayerList");
+    const setBack = root.querySelector("#templateApplySetBack");
+    const productInput = root.querySelector("#templateApplyProductInput");
+    const productName = root.querySelector("#templateApplyProductName");
+    const productPreview = root.querySelector("#templateApplyProductPreview");
+    const productPreviewImage = root.querySelector("#templateApplyProductPreviewImage");
+    const productPreviewName = root.querySelector("#templateApplyProductPreviewName");
+    const productPaste = root.querySelector("#templateApplyProductPaste");
+    const workflowSummary = root.querySelector("#templateApplyWorkflowSummary");
+    const shadeInput = root.querySelector("#templateApplyShadeInput");
+    const addShadeButton = root.querySelector("#templateApplyAddShade");
+    const shadeList = root.querySelector("#templateApplyShadeList");
+    const workflowSubmit = root.querySelector("#templateApplyWorkflowSubmit");
+    const workflowStatus = root.querySelector("#templateApplyWorkflowStatus");
+    const selectedCount = root.querySelector("#templateApplySelectedCount");
+    const generatedResults = root.querySelector("#templateApplyOutputResults");
+    const generatedResultsGrid = root.querySelector("#templateApplyOutputGrid");
+    const pagePreview = root.querySelector("#templateApplyPagePreview");
+    const pagePreviewClose = root.querySelector("#templateApplyPagePreviewClose");
+    const pagePreviewImage = root.querySelector("#templateApplyPagePreviewImage");
+    const annotationCanvas = root.querySelector("#templateApplyAnnotationCanvas");
+    const annotationTextLayer = root.querySelector("#templateApplyAnnotationTextLayer");
+    const annotationModeButton = root.querySelector("#templateApplyAnnotationMode");
+    const annotationCommentToggle = root.querySelector("#templateApplyAnnotationCommentToggle");
+    const annotationRemoveBackground = root.querySelector("#templateApplyAnnotationRemoveBackground");
+    const annotationEraser = root.querySelector("#templateApplyAnnotationEraser");
+    const annotationBrushSizeButton = root.querySelector("#templateApplyAnnotationBrushSize");
+    const annotationUndo = root.querySelector("#templateApplyAnnotationUndo");
+    const annotationClear = root.querySelector("#templateApplyAnnotationClear");
+    const annotationBrushColorInput = root.querySelector("#templateApplyAnnotationBrushColor");
+    const annotationTextColorInput = root.querySelector("#templateApplyAnnotationTextColor");
+    const annotationBrushSizeInput = root.querySelector("#templateApplyAnnotationBrushSizeInput");
+    const pagePreviewTitle = root.querySelector("#templateApplyPagePreviewTitle");
+    const pagePreviewLabel = root.querySelector("#templateApplyPagePreviewLabel");
+    const pagePreviewStatus = root.querySelector("#templateApplyPagePreviewStatus");
+    const pageProductName = root.querySelector("#templateApplyPageProductName");
+    const pageProductPaste = root.querySelector("#templateApplyPageProductPaste");
+    const lipColorMode = root.querySelector("#templateApplyLipColorMode");
+    const lipColorInput = root.querySelector("#templateApplyLipColorInput");
+    const lipPanelOptions = root.querySelector("#templateApplyLipPanelOptions");
+    const textMode = root.querySelector("#templateApplyTextMode");
+    const textInput = root.querySelector("#templateApplyTextInput");
+    const singleGenerate = root.querySelector("#templateApplySingleGenerate");
+    const batchGenerate = root.querySelector("#templateApplyBatchGenerate");
+    const refreshButton = root.querySelector("#templateApplyRefresh");
+    const refreshStatus = root.querySelector("#templateApplyRefreshStatus");
+    let productObjectUrl = "";
+    let annotationHistory = [];
+    let annotationDrawing = false;
+    let annotationLoadToken = 0;
+    let annotationMode = "draw";
+    let annotationBrushSize = Number(annotationBrushSizeInput.value) || 12;
+    let annotationBrushColor = annotationBrushColorInput.value || "#e5404c";
+    let annotationTextColor = annotationTextColorInput.value || "#e5404c";
+    let canvasDrag = null;
+
+    root.insertBefore(setWorkspace, modal);
+    setWorkspace.classList.add("template-apply-set-view");
+
+    function visibleTemplates() {
+      const current = state.get();
+      const enabledTemplates = allTemplates.filter((template) => template.enabled !== false);
+      return current.filter === "all" ? enabledTemplates : enabledTemplates.filter((template) => template.category === current.filter);
+    }
+
+    function render() {
+      const current = state.get();
+      const visible = visibleTemplates();
+      gallery.innerHTML = renderTemplateGallery(visible, current.selectedTemplateId);
+      filters.querySelectorAll("[data-template-filter]").forEach((button) => {
+        button.classList.toggle("is-active", button.dataset.templateFilter === current.filter);
+      });
+      renderWorkflow();
+    }
+
+    function renderGeneratedResults() {
+      const current = state.get();
+      const prefix = `${current.selectedTemplateId}:`;
+      const entries = Object.entries(current.generatedPages || {})
+        .filter(([key, result]) => key.startsWith(prefix) && result?.url)
+        .sort(([left], [right]) => Number(left.slice(prefix.length)) - Number(right.slice(prefix.length)));
+      generatedResults.hidden = entries.length === 0;
+      generatedResultsGrid.innerHTML = entries.map(([key, result]) => {
+        const pageIndex = Number(key.slice(prefix.length));
+        return `
+          <article class="template-apply-generated-result">
+            <span>第 ${pageIndex + 1} 张</span>
+            <img src="${escapeHtml(result.url)}" alt="第 ${pageIndex + 1} 张生成结果">
+          </article>`;
+      }).join("");
+      modalGallery.querySelectorAll("[data-template-page-index]").forEach((page) => {
+        const pageIndex = Number(page.dataset.templatePageIndex);
+        const result = current.generatedPages?.[`${current.selectedTemplateId}:${pageIndex}`];
+        const image = page.querySelector("img");
+        if (!image || !result?.url) return;
+        image.src = result.url;
+        image.alt = `第 ${pageIndex + 1} 张生成结果`;
+        page.classList.add("has-generated-result");
+      });
+    }
+
+    function renderWorkflow() {
+      const current = state.get();
+      shadeList.innerHTML = renderShadeList(current.shades);
+      workflowStatus.textContent = current.workflowStatus;
+      selectedCount.textContent = `已选 ${current.selectedPageIndexes.length} 张`;
+      lipColorMode.value = current.lipColorMode;
+      lipColorInput.disabled = current.lipColorMode !== "custom";
+      lipColorInput.value = current.lipColorValue || "";
+      lipPanelOptions.innerHTML = renderLipPanelOptions(current.lipPanels);
+      textMode.value = current.textMode;
+      textInput.hidden = current.textMode !== "custom";
+      textInput.value = current.textOverride || "";
+      pageProductName.textContent = current.productFileName || "未上传";
+      batchGenerate.textContent = current.selectedPageIndexes.includes(current.currentPageIndex)
+        ? "取消生成这张"
+        : "选择生成这张";
+      renderGeneratedResults();
+    }
+
+    function selectTemplate(id) {
+      state.update({ selectedTemplateId: id });
+      render();
+    }
+
+    async function loadImportedLibrary() {
+      if (typeof libraryApi?.list !== "function") return;
+      try {
+        const result = await libraryApi.list();
+        allTemplates = mergeTemplateLibraries(IMPORTED_TEMPLATES, result?.templates);
+        render();
+      } catch (error) {
+        if (refreshStatus) refreshStatus.textContent = `读取新增图库失败：${error.message}`;
+      }
+    }
+
+    async function refreshImportedLibrary() {
+      if (typeof libraryApi?.refresh !== "function") {
+        if (refreshStatus) refreshStatus.textContent = "当前环境未配置图库更新服务";
+        return;
+      }
+      if (refreshButton) refreshButton.disabled = true;
+      if (refreshStatus) refreshStatus.textContent = "正在扫描 TEMU 爆款积累…";
+      try {
+        const result = await libraryApi.refresh();
+        allTemplates = mergeTemplateLibraries(IMPORTED_TEMPLATES, result?.templates);
+        render();
+        if (refreshStatus) refreshStatus.textContent = result.addedImages || result.addedMaterials
+          ? `已新增 ${result.addedTemplates} 个模板、${result.addedImages} 张图片`
+          : "图库已是最新，没有重复导入";
+      } catch (error) {
+        if (refreshStatus) refreshStatus.textContent = `更新失败：${error.message}`;
+      } finally {
+        if (refreshButton) refreshButton.disabled = false;
+      }
+    }
+
+    function canvasKey(templateId, pageIndex) {
+      return `${templateId}:${Number(pageIndex) || 0}`;
+    }
+
+    function getCanvasLayers(template, pageIndex) {
+      const key = canvasKey(template.id, pageIndex);
+      const current = state.get().canvasLayers?.[key];
+      if (Array.isArray(current) && current.length) return current;
+      const layers = createTemplateCanvasState([{
+        id: "canvas-background",
+        name: "白色背景",
+        type: "background",
+        editable: false,
+        locked: true,
+        visible: true,
+        x: 0,
+        y: 0,
+        width: 100,
+        height: 100
+      }]);
+      state.update({ canvasLayers: { ...state.get().canvasLayers, [key]: layers } });
+      return layers;
+    }
+
+    function addMaterialToCanvas(template, pageIndex, materialIndex) {
+      const material = template.materials?.[materialIndex];
+      if (!material?.url) return;
+      const key = canvasKey(template.id, pageIndex);
+      const layers = getCanvasLayers(template, pageIndex);
+      const materialNumber = layers.filter((layer) => layer.type === "material").length + 1;
+      const layer = {
+        id: `${key}:material:${materialNumber}`,
+        name: `素材 ${String(materialNumber).padStart(2, "0")}`,
+        type: "material",
+        assetUrl: material.url,
+        editable: true,
+        locked: false,
+        visible: true,
+        x: 10 + ((materialNumber - 1) % 3) * 8,
+        y: 10 + ((materialNumber - 1) % 3) * 8,
+        width: 40,
+        height: 40
+      };
+      const nextLayers = [...layers, layer];
+      state.update({
+        canvasLayers: { ...state.get().canvasLayers, [key]: nextLayers },
+        selectedCanvasLayerIds: { ...state.get().selectedCanvasLayerIds, [key]: layer.id }
+      });
+      renderSetWorkspace(template, pageIndex);
+    }
+
+    function renderSetWorkspace(template, pageIndex = state.get().currentPageIndex || 0) {
+      const key = canvasKey(template.id, pageIndex);
+      const layers = getCanvasLayers(template, pageIndex);
+      const workspace = renderTemplateSetWorkspace(template, pageIndex, layers, state.get().selectedCanvasLayerIds?.[key] || "");
+      setWorkspaceTitle.textContent = workspace.title;
+      setWorkspaceMeta.textContent = workspace.meta;
+      setPageCount.textContent = `${workspace.pageCount} 张`;
+      setPageRail.innerHTML = workspace.pageRail;
+      setMaterialCount.textContent = `${workspace.materialCount} 项`;
+      setMaterials.innerHTML = workspace.materials;
+      setCanvasImage.hidden = true;
+      setCanvasImage.removeAttribute("src");
+      setCanvasLayers.innerHTML = workspace.canvas;
+      const canvasEmpty = setCanvas.querySelector(".template-apply-set-canvas-empty");
+      if (canvasEmpty) canvasEmpty.hidden = layers.some((layer) => layer.type === "material");
+      setCanvasImage.alt = `${workspace.title} 第 ${workspace.index + 1} 张`;
+      setCanvasLabel.textContent = `第 ${workspace.index + 1} 张 / ${workspace.pageCount} 张`;
+      setLayerList.innerHTML = workspace.layers;
+      setCanvas.dataset.pageIndex = String(workspace.index);
+    }
+
+    function openTemplateWorkspace(id) {
+      const template = allTemplates.find((entry) => entry.id === id);
+      if (!template) return;
+      state.update({ selectedTemplateId: id, currentPageIndex: 0 });
+      modalTitle.textContent = template.title;
+      const workflow = createTemplateWorkflow(template);
+      workflowSummary.innerHTML = `<span>替换：${workflow.replace.map(escapeHtml).join("、")}</span><span>保留：${workflow.preserve.map(escapeHtml).join("、")}</span>`;
+      modalGallery.innerHTML = renderTemplatePages(template);
+      renderSetWorkspace(template, 0);
+      templateApplyShell.hidden = true;
+      root.classList.add("is-set-workspace");
+      modalContent.hidden = true;
+      setWorkspace.hidden = false;
+      modal.hidden = true;
+      modal.setAttribute("aria-hidden", "true");
+      render();
+      setBack.focus();
+    }
+
+    function openTemplate(id) {
+      openTemplateWorkspace(id);
+    }
+
+    function openPagePreview(templateId, index) {
+      const template = allTemplates.find((entry) => entry.id === templateId);
+      if (!template) return;
+      const preview = renderTemplatePagePreview(template, index);
+      const pageDraft = state.get().pageDrafts[`${templateId}:${preview.index}`] || defaultPageDraft();
+      state.update({
+        selectedTemplateId: templateId,
+        currentPageIndex: preview.index,
+        ...(pageDraft || {})
+      });
+      annotationMode = "draw";
+      renderAnnotationTools();
+      renderTextAnnotations();
+      pagePreviewImage.src = preview.image;
+      if (pagePreviewImage.complete) restoreAnnotationCanvas();
+      pagePreviewTitle.textContent = "单图预览";
+      pagePreviewLabel.textContent = preview.label;
+      pagePreviewStatus.textContent = `已选 ${state.get().selectedPageIndexes.length} 张，可继续加入多图生成。`;
+      pagePreview.hidden = false;
+      pagePreview.setAttribute("aria-hidden", "false");
+      pagePreviewClose.focus();
+    }
+
+    function closePagePreview() {
+      pagePreview.hidden = true;
+      pagePreview.setAttribute("aria-hidden", "true");
+    }
+
+    function currentAnnotationKey(current = state.get()) {
+      return `${current.selectedTemplateId || ""}:${Number(current.currentPageIndex) || 0}`;
+    }
+
+    function currentPageEdit(current = state.get()) {
+      return current.pageEdits?.[currentAnnotationKey(current)] || {};
+    }
+
+    function renderAnnotationTools() {
+      const edit = currentPageEdit();
+      annotationCommentToggle.classList.toggle("is-active", annotationMode === "text");
+      annotationRemoveBackground.classList.toggle("is-active", edit.removeBackground === true);
+      annotationModeButton.classList.toggle("is-active", annotationMode === "draw");
+      annotationEraser.classList.toggle("is-active", annotationMode === "erase");
+      annotationBrushColorInput.value = annotationBrushColor;
+      annotationTextColorInput.value = annotationTextColor;
+      annotationBrushSizeInput.value = String(annotationBrushSize);
+      updateAnnotationControls();
+    }
+
+    function updatePageEdit(changes) {
+      const current = state.get();
+      const key = currentAnnotationKey(current);
+      state.update({
+        pageEdits: {
+          ...current.pageEdits,
+          [key]: { ...currentPageEdit(current), ...changes }
+        }
+      });
+      renderAnnotationTools();
+    }
+
+    function updateAnnotationControls() {
+      annotationUndo.disabled = annotationHistory.length === 0;
+      annotationClear.disabled = !annotationCanvas.width || !annotationCanvas.height;
+    }
+
+    function persistAnnotation() {
+      const current = state.get();
+      const key = currentAnnotationKey(current);
+      const pageAnnotations = { ...current.pageAnnotations };
+      const hasMarks = annotationCanvas.width && annotationCanvas.height
+        && annotationCanvas.getContext("2d").getImageData(0, 0, annotationCanvas.width, annotationCanvas.height).data.some((value, index) => index % 4 === 3 && value > 0);
+      if (hasMarks) pageAnnotations[key] = annotationCanvas.toDataURL("image/png");
+      else delete pageAnnotations[key];
+      state.update({ pageAnnotations });
+      updateAnnotationControls();
+    }
+
+    function persistTextAnnotations() {
+      const current = state.get();
+      const key = currentAnnotationKey(current);
+      const stageRect = annotationTextLayer.getBoundingClientRect();
+      const annotations = [...annotationTextLayer.querySelectorAll("[data-text-annotation]")]
+        .map((box) => {
+          const rect = box.getBoundingClientRect();
+          return {
+            id: box.dataset.textAnnotation,
+            text: box.querySelector("[contenteditable]")?.textContent || "",
+            x: (rect.left - stageRect.left) / stageRect.width * 100,
+            y: (rect.top - stageRect.top) / stageRect.height * 100,
+            width: rect.width / stageRect.width * 100,
+            height: rect.height / stageRect.height * 100,
+            color: box.dataset.textColor || annotationTextColor
+          };
+        })
+        .filter((item) => item.text.trim());
+      state.update({ pageTextAnnotations: { ...current.pageTextAnnotations, [key]: annotations } });
+    }
+
+    function renderTextAnnotations() {
+      const entries = state.get().pageTextAnnotations?.[currentAnnotationKey()] || [];
+      annotationTextLayer.innerHTML = "";
+      entries.forEach((entry) => {
+        const box = document.createElement("div");
+        box.className = "template-apply-annotation-text-box";
+        box.dataset.textAnnotation = entry.id;
+        box.style.left = `${Number(entry.x) || 0}%`;
+        box.style.top = `${Number(entry.y) || 0}%`;
+        box.style.width = `${Math.max(8, Number(entry.width) || 26)}%`;
+        box.style.height = `${Math.max(5, Number(entry.height) || 10)}%`;
+        box.dataset.textColor = entry.color || annotationTextColor;
+        box.style.color = box.dataset.textColor;
+        const content = document.createElement("div");
+        content.contentEditable = "false";
+        content.textContent = entry.text || "";
+        content.addEventListener("input", persistTextAnnotations);
+        content.addEventListener("pointerdown", () => {
+          if (box.classList.contains("is-editing")) return;
+          box.classList.add("is-editing");
+          content.contentEditable = "true";
+          content.focus();
+        });
+        content.addEventListener("blur", () => {
+          persistTextAnnotations();
+          if (!content.textContent.trim()) {
+            box.remove();
+            persistTextAnnotations();
+            return;
+          }
+          box.classList.remove("is-editing");
+          content.contentEditable = "false";
+        });
+        const drag = document.createElement("span");
+        drag.className = "template-apply-annotation-text-drag";
+        drag.dataset.textDragHandle = "true";
+        drag.textContent = "⠿";
+        drag.title = "拖动文字位置";
+        drag.addEventListener("pointerdown", (event) => {
+          event.preventDefault();
+          event.stopPropagation();
+          const stageRect = annotationTextLayer.getBoundingClientRect();
+          const startX = event.clientX;
+          const startY = event.clientY;
+          const initialX = parseFloat(box.style.left) || 0;
+          const initialY = parseFloat(box.style.top) || 0;
+          const move = (moveEvent) => {
+            box.style.left = `${initialX + (moveEvent.clientX - startX) / stageRect.width * 100}%`;
+            box.style.top = `${initialY + (moveEvent.clientY - startY) / stageRect.height * 100}%`;
+          };
+          const end = () => {
+            document.removeEventListener("pointermove", move);
+            persistTextAnnotations();
+          };
+          document.addEventListener("pointermove", move);
+          document.addEventListener("pointerup", end, { once: true });
+        });
+        const remove = document.createElement("button");
+        remove.type = "button";
+        remove.textContent = "×";
+        remove.title = "删除文字标注";
+        remove.addEventListener("click", (event) => {
+          event.preventDefault();
+          event.stopPropagation();
+          box.remove();
+          persistTextAnnotations();
+        });
+        box.addEventListener("pointerup", persistTextAnnotations);
+        box.append(drag, content, remove);
+        annotationTextLayer.append(box);
+      });
+    }
+
+    function updateTextAnnotationColor(color) {
+      annotationTextColor = color || "#e5404c";
+      annotationTextLayer.querySelectorAll("[data-text-annotation]").forEach((box) => {
+        box.dataset.textColor = annotationTextColor;
+        box.style.color = annotationTextColor;
+      });
+      persistTextAnnotations();
+    }
+
+    function createTextAnnotation(point) {
+      const current = state.get();
+      const key = currentAnnotationKey(current);
+      const entries = [...(current.pageTextAnnotations?.[key] || [])];
+      entries.push({
+        id: `text-${Date.now()}-${entries.length}`,
+        text: "",
+        color: annotationTextColor,
+        x: Math.max(0, Math.min(74, point.x / annotationCanvas.width * 100)),
+        y: Math.max(0, Math.min(88, point.y / annotationCanvas.height * 100)),
+        width: 26,
+        height: 10
+      });
+      state.update({ pageTextAnnotations: { ...current.pageTextAnnotations, [key]: entries } });
+      renderTextAnnotations();
+      const box = annotationTextLayer.querySelector("[data-text-annotation]:last-child");
+      box?.classList.add("is-editing");
+      const content = box?.querySelector("[contenteditable]");
+      if (content) content.contentEditable = "true";
+      content?.focus();
+      annotationMode = "select";
+      renderAnnotationTools();
+    }
+
+    function restoreAnnotationCanvas() {
+      const image = pagePreviewImage;
+      if (!image.naturalWidth || !image.naturalHeight) return;
+      const token = ++annotationLoadToken;
+      annotationCanvas.width = image.naturalWidth;
+      annotationCanvas.height = image.naturalHeight;
+      const context = annotationCanvas.getContext("2d");
+      context.clearRect(0, 0, annotationCanvas.width, annotationCanvas.height);
+      annotationHistory = [];
+      updateAnnotationControls();
+      const saved = state.get().pageAnnotations[currentAnnotationKey()];
+      if (!saved) return;
+      const marks = new Image();
+      marks.onload = () => {
+        if (token !== annotationLoadToken) return;
+        context.drawImage(marks, 0, 0, annotationCanvas.width, annotationCanvas.height);
+        updateAnnotationControls();
+      };
+      marks.src = saved;
+    }
+
+    function annotationPoint(event) {
+      const rect = annotationCanvas.getBoundingClientRect();
+      return {
+        x: (event.clientX - rect.left) * annotationCanvas.width / rect.width,
+        y: (event.clientY - rect.top) * annotationCanvas.height / rect.height
+      };
+    }
+
+    function clearAnnotations() {
+      if (!annotationCanvas.width || !annotationCanvas.height) return;
+      annotationCanvas.getContext("2d").clearRect(0, 0, annotationCanvas.width, annotationCanvas.height);
+      annotationHistory = [];
+      persistAnnotation();
+      pagePreviewStatus.textContent = "标注已清空。";
+    }
+
+    function imageFromSource(source) {
+      return new Promise((resolve, reject) => {
+        const image = new Image();
+        image.onload = () => resolve(image);
+        image.onerror = () => reject(new Error("标注参考图无法读取"));
+        image.src = source;
+      });
+    }
+
+    async function composeAnnotatedReference(templateFile, annotationDataUrl, textAnnotations, fileName) {
+      const objectUrl = URL.createObjectURL(templateFile);
+      try {
+        const templateImage = await imageFromSource(objectUrl);
+        const canvas = document.createElement("canvas");
+        canvas.width = templateImage.naturalWidth;
+        canvas.height = templateImage.naturalHeight;
+        const context = canvas.getContext("2d");
+        context.drawImage(templateImage, 0, 0);
+        if (annotationDataUrl) {
+          const marks = await imageFromSource(annotationDataUrl);
+          context.drawImage(marks, 0, 0, canvas.width, canvas.height);
+        }
+        (Array.isArray(textAnnotations) ? textAnnotations : []).forEach((entry) => {
+          const x = canvas.width * (Number(entry.x) || 0) / 100;
+          const y = canvas.height * (Number(entry.y) || 0) / 100;
+          const width = canvas.width * (Number(entry.width) || 26) / 100;
+          const height = canvas.height * (Number(entry.height) || 10) / 100;
+          context.fillStyle = "rgba(255, 255, 255, .86)";
+          context.fillRect(x, y, width, height);
+          context.strokeStyle = "#4e83ff";
+          context.setLineDash([10, 8]);
+          context.strokeRect(x, y, width, height);
+          context.setLineDash([]);
+          context.fillStyle = "#e5404c";
+          context.font = `600 ${Math.max(18, canvas.width / 48)}px sans-serif`;
+          context.textBaseline = "top";
+          context.fillText(String(entry.text || ""), x + 12, y + 10, Math.max(20, width - 24));
+        });
+        const blob = await new Promise((resolve, reject) => {
+          canvas.toBlob((result) => {
+            if (result) resolve(result);
+            else reject(new Error("标注参考图转换失败"));
+          }, "image/png");
+        });
+        return new File([blob], fileName, { type: "image/png" });
+      } finally {
+        URL.revokeObjectURL(objectUrl);
+      }
+    }
+
+    function generatedImageUrl(detail) {
+      const versions = Array.isArray(detail?.versions) ? detail.versions : [];
+      const assets = Array.isArray(detail?.assets) ? detail.assets : [];
+      const version = versions.find((entry) => entry?.assetId);
+      if (!version?.assetId) return "";
+      const asset = assets.find((entry) => entry.id === version.assetId);
+      if (!asset) return "";
+      const rawUrl = asset?.thumbnailUrl || asset?.url || "";
+      return generationApi?.assetUrl ? generationApi.assetUrl(rawUrl) : rawUrl;
+    }
+
+    async function rasterizeTemplateReference(blob, fileName) {
+      const objectUrl = URL.createObjectURL(blob);
+      try {
+        const image = new Image();
+        image.decoding = "async";
+        await new Promise((resolve, reject) => {
+          image.onload = resolve;
+          image.onerror = () => reject(new Error("模板参考图无法读取"));
+          image.src = objectUrl;
+        });
+        const canvas = document.createElement("canvas");
+        canvas.width = image.naturalWidth;
+        canvas.height = image.naturalHeight;
+        const context = canvas.getContext("2d");
+        if (!context) throw new Error("模板参考图转换失败");
+        context.drawImage(image, 0, 0);
+        const pngBlob = await new Promise((resolve, reject) => {
+          canvas.toBlob((result) => {
+            if (result) resolve(result);
+            else reject(new Error("模板参考图转换失败"));
+          }, "image/png");
+        });
+        return new File([pngBlob], fileName, { type: "image/png" });
+      } finally {
+        URL.revokeObjectURL(objectUrl);
+      }
+    }
+
+    function storeGeneratedPage(pageIndex, url) {
+      if (!url) return;
+      const current = state.get();
+      const key = `${current.selectedTemplateId}:${pageIndex}`;
+      state.update({
+        generatedPages: {
+          ...current.generatedPages,
+          [key]: { url, pageIndex }
+        }
+      });
+      renderGeneratedResults();
+    }
+
+    function currentPageDraft(current) {
+      return {
+        lipColorMode: current.lipColorMode,
+        lipColorValue: current.lipColorValue,
+        lipPanels: current.lipPanels,
+        textMode: current.textMode,
+        textOverride: current.textOverride
+      };
+    }
+
+    function defaultPageDraft() {
+      return {
+        lipColorMode: "keep",
+        lipColorValue: "",
+        lipPanels: Array.from({ length: 4 }, () => ({ mode: "keep", value: "" })),
+        textMode: "keep",
+        textOverride: ""
+      };
+    }
+
+    function saveCurrentPage() {
+      const current = state.get();
+      if (current.currentPageIndex === undefined || current.currentPageIndex === null) return;
+      const key = `${current.selectedTemplateId}:${current.currentPageIndex}`;
+      state.update({
+        pageDrafts: { ...current.pageDrafts, [key]: currentPageDraft(current) },
+        workflowStatus: `已保存第 ${Number(current.currentPageIndex) + 1} 张的修改设置。`
+      });
+      pagePreviewStatus.textContent = "本图设置已保存，可继续选择是否生成。";
+      renderWorkflow();
+    }
+
+    function toggleCurrentPageSelection() {
+      const current = state.get();
+      const pageIndex = Number(current.currentPageIndex);
+      if (!Number.isInteger(pageIndex)) return;
+      const selected = current.selectedPageIndexes.includes(pageIndex)
+        ? current.selectedPageIndexes.filter((index) => index !== pageIndex)
+        : [...current.selectedPageIndexes, pageIndex].sort((a, b) => a - b);
+      state.update({ selectedPageIndexes: selected });
+      pagePreviewStatus.textContent = selected.includes(pageIndex)
+        ? `已选择第 ${pageIndex + 1} 张，当前共 ${selected.length} 张。`
+        : `已取消第 ${pageIndex + 1} 张，当前共 ${selected.length} 张。`;
+      renderWorkflow();
+    }
+
+    async function generateSinglePage({ pageIndex: requestedPageIndex, draft: requestedDraft } = {}) {
+      const base = state.get();
+      const pageIndex = Number.isInteger(requestedPageIndex) ? requestedPageIndex : Number(base.currentPageIndex) || 0;
+      const current = { ...base, ...(requestedDraft || {}), currentPageIndex: pageIndex };
+      const template = allTemplates.find((entry) => entry.id === current.selectedTemplateId);
+      if (!current.productFile) {
+        pagePreviewStatus.textContent = "请先上传或粘贴产品图片。";
+        return;
+      }
+      if (!generationApi?.createTask || !generationApi?.createAssets || !generationApi?.createGeneration) {
+        pagePreviewStatus.textContent = "生图服务尚未连接，请稍后重试。";
+        return;
+      }
+
+      const prompt = buildTemplatePrompt(current);
+      const templateReferenceUrl = template?.pages?.[pageIndex] || template?.cover || "";
+      singleGenerate.disabled = true;
+      pagePreviewStatus.textContent = "正在提交生图任务……";
+      try {
+        const clientSubmissionId = crypto.randomUUID();
+        const templateResponse = await fetch(templateReferenceUrl);
+        if (!templateResponse.ok) throw new Error("模板参考图读取失败");
+        const templateBlob = await templateResponse.blob();
+        const templateFile = await rasterizeTemplateReference(
+          templateBlob,
+          `template-${current.selectedTemplateId}-${pageIndex + 1}.png`
+        );
+        const annotationDataUrl = current.pageAnnotations?.[currentAnnotationKey(current)] || "";
+        const textAnnotations = current.pageTextAnnotations?.[currentAnnotationKey(current)] || [];
+        const annotatedTemplateFile = annotationDataUrl || textAnnotations.length
+          ? await composeAnnotatedReference(
+            templateFile,
+            annotationDataUrl,
+            textAnnotations,
+            `template-${current.selectedTemplateId}-${pageIndex + 1}-annotated.png`
+          )
+          : null;
+        const task = await generationApi.createTask({
+          clientSubmissionId,
+          title: `模板套用 · ${template?.title || "唇蜜模板"} · 第 ${pageIndex + 1} 张`,
+          productName: current.productFileName || "模板套用产品",
+          platform: "TEMU",
+          prompt,
+          imageTypes: ["selling_point"],
+          layoutRequirement: "reference"
+        });
+        const assets = await generationApi.createAssets(task.id, [
+          {
+            localFile: templateFile,
+            type: "reference_layout",
+            sortOrder: 0
+          },
+          ...(annotatedTemplateFile ? [{
+            localFile: annotatedTemplateFile,
+            type: "reference_layout",
+            sortOrder: 1
+          }] : []),
+          {
+            localFile: current.productFile,
+            type: "product_standard",
+            sortOrder: annotatedTemplateFile ? 2 : 1
+          }
+        ]);
+        const generation = await generationApi.createGeneration(task, assets, {
+          prompt,
+          requestedCount: 1,
+          imageType: "selling_point",
+          size: "1:1",
+          preservedElements: [],
+          assistScopes: [],
+          idempotencyKey: `${clientSubmissionId}:generation`
+        });
+        state.update({ preparedPrompt: prompt, generation: { task, ...generation } });
+        pagePreviewStatus.textContent = "任务已提交，正在生成……";
+
+        if (!generationApi?.pollJob) throw new Error("生图任务轮询服务未连接");
+        if (!generation.job?.id) throw new Error("后端未返回生图任务");
+        if (generationApi?.pollJob && generation.job?.id) {
+          const completed = await generationApi.pollJob({
+            jobId: generation.job.id,
+            onUpdate: (detail) => {
+              const imageUrl = generatedImageUrl(detail);
+              if (imageUrl) pagePreviewImage.src = imageUrl;
+              pagePreviewStatus.textContent = `正在生成…… ${Number(detail?.job?.progress || 0)}%`;
+            }
+          });
+          if (!completed?.job) throw new Error("生图任务没有返回结果");
+          if (completed.job.status !== "succeeded") {
+            const detail = completed.job.slots?.[0]?.lastErrorMessage
+              || completed.job.slots?.[0]?.errorMessage
+              || `生成任务状态：${completed.job.status || "未知"}`;
+            throw new Error(detail);
+          }
+          const imageUrl = generatedImageUrl(completed);
+          if (!imageUrl) throw new Error("生成任务已完成，但后端没有返回图片");
+          pagePreviewImage.src = imageUrl;
+          storeGeneratedPage(pageIndex, imageUrl);
+          state.update({ generation: { task, ...completed } });
+          pagePreviewStatus.textContent = completed?.job?.status === "succeeded"
+            ? "已生成，可继续查看或下载结果。"
+            : `生成任务状态：${completed?.job?.status || "未知"}`;
+        }
+      } catch (error) {
+        pagePreviewStatus.textContent = `生成失败：${error.message || "请稍后重试"}`;
+        throw error;
+      } finally {
+        singleGenerate.disabled = false;
+        renderWorkflow();
+      }
+    }
+
+    function addShade() {
+      const next = addTemplateShade(state.get().shades, shadeInput.value);
+      if (next.length === state.get().shades.length) return;
+      state.update({ shades: next, workflowStatus: `已添加 ${next.length} 个色号，可继续补充。` });
+      shadeInput.value = "";
+      renderWorkflow();
+      shadeInput.focus();
+    }
+
+    async function generateSelectedPages() {
+      const current = state.get();
+      if (!current.productSelected) {
+        state.update({ workflowStatus: "请先上传产品图片。" });
+        renderWorkflow();
+        return;
+      }
+      const selectedPageIndexes = [...current.selectedPageIndexes].sort((a, b) => a - b);
+      if (!selectedPageIndexes.length) {
+        state.update({ workflowStatus: "请先打开图片并选择需要生成的页面。" });
+        renderWorkflow();
+        return;
+      }
+      workflowSubmit.disabled = true;
+      state.update({ workflowStatus: `准备生成已选 ${selectedPageIndexes.length} 张图片……` });
+      renderWorkflow();
+      try {
+        for (const pageIndex of selectedPageIndexes) {
+          const key = `${current.selectedTemplateId}:${pageIndex}`;
+          await generateSinglePage({
+            pageIndex,
+            draft: current.pageDrafts[key] || current
+          });
+        }
+        state.update({ workflowStatus: `已完成已选 ${selectedPageIndexes.length} 张图片的生成。` });
+      } catch (error) {
+        state.update({ workflowStatus: `生成已选图片时失败：${error.message || "请稍后重试"}` });
+      } finally {
+        workflowSubmit.disabled = false;
+        renderWorkflow();
+      }
+    }
+
+    function applyProductFile(file) {
+      if (!file || !file.type?.startsWith("image/")) return;
+      if (productObjectUrl) URL.revokeObjectURL(productObjectUrl);
+      productObjectUrl = URL.createObjectURL(file);
+      productName.textContent = file.name || "已粘贴产品图片";
+      productPreviewName.textContent = file.name || "已粘贴产品图片";
+      productPreviewImage.src = productObjectUrl;
+      productPreview.hidden = false;
+      state.update({
+        productSelected: true,
+        productFile: file,
+        productFileName: file.name || "产品图片",
+        workflowStatus: "产品图已就绪，可添加多个色号。"
+      });
+      renderWorkflow();
+    }
+
+    function closeModal() {
+      closePagePreview();
+      setWorkspace.hidden = true;
+      templateApplyShell.hidden = false;
+      root.classList.remove("is-set-workspace");
+      modalContent.hidden = false;
+      modal.hidden = true;
+      modal.setAttribute("aria-hidden", "true");
+    }
+
+    gallery.addEventListener("click", (event) => {
+      const tile = event.target.closest("[data-template-id]");
+      if (tile) openTemplate(tile.dataset.templateId);
+    });
+    filters.addEventListener("click", (event) => {
+      const button = event.target.closest("[data-template-filter]");
+      if (!button) return;
+      state.update({ filter: button.dataset.templateFilter });
+      render();
+    });
+    refreshButton?.addEventListener("click", () => { void refreshImportedLibrary(); });
+    modalClose.addEventListener("click", closeModal);
+    setBack.addEventListener("click", closeModal);
+    setPageRail.addEventListener("click", (event) => {
+      const page = event.target.closest("[data-set-page-index]");
+      const template = allTemplates.find((entry) => entry.id === state.get().selectedTemplateId);
+      if (!page || !template) return;
+      const pageIndex = Number(page.dataset.setPageIndex);
+      state.update({ currentPageIndex: pageIndex });
+      renderSetWorkspace(template, pageIndex);
+    });
+    setMaterials.addEventListener("click", (event) => {
+      const material = event.target.closest("[data-template-material-index]");
+      const current = state.get();
+      const template = allTemplates.find((entry) => entry.id === current.selectedTemplateId);
+      if (!material || !template) return;
+      addMaterialToCanvas(template, current.currentPageIndex || 0, Number(material.dataset.templateMaterialIndex));
+    });
+    setCanvasLayers.addEventListener("pointerdown", (event) => {
+      const target = event.target.closest("[data-canvas-layer-id]");
+      const current = state.get();
+      const template = allTemplates.find((entry) => entry.id === current.selectedTemplateId);
+      const pageIndex = current.currentPageIndex || 0;
+      if (!target || !template || target.classList.contains("is-fixed")) return;
+      const key = canvasKey(template.id, pageIndex);
+      const layers = getCanvasLayers(template, pageIndex);
+      const layer = layers.find((item) => item.id === target.dataset.canvasLayerId);
+      if (!layer || layer.locked) return;
+      canvasDrag = {
+        pointerId: event.pointerId,
+        template,
+        pageIndex,
+        key,
+        layerId: layer.id,
+        startX: event.clientX,
+        startY: event.clientY,
+        startLayers: layers,
+        rect: setCanvas.getBoundingClientRect(),
+        target
+      };
+      state.update({ selectedCanvasLayerIds: { ...state.get().selectedCanvasLayerIds, [key]: layer.id } });
+      setCanvas.setPointerCapture?.(event.pointerId);
+      target.classList.add("is-dragging");
+      event.preventDefault();
+    });
+    setCanvas.addEventListener("pointermove", (event) => {
+      const drag = canvasDrag;
+      if (!drag || event.pointerId !== drag.pointerId) return;
+      const deltaX = drag.rect.width ? (event.clientX - drag.startX) / drag.rect.width * 100 : 0;
+      const deltaY = drag.rect.height ? (event.clientY - drag.startY) / drag.rect.height * 100 : 0;
+      const nextLayers = moveTemplateCanvasLayer(drag.startLayers, drag.layerId, deltaX, deltaY);
+      state.update({ canvasLayers: { ...state.get().canvasLayers, [drag.key]: nextLayers } });
+      const layer = nextLayers.find((item) => item.id === drag.layerId);
+      if (layer && drag.target?.isConnected) {
+        drag.target.style.left = `${layer.x}%`;
+        drag.target.style.top = `${layer.y}%`;
+      }
+      event.preventDefault();
+    });
+    const finishCanvasDrag = (event) => {
+      const drag = canvasDrag;
+      if (!drag || event.pointerId !== drag.pointerId) return;
+      canvasDrag = null;
+      drag.target?.classList.remove("is-dragging");
+      if (setCanvas.hasPointerCapture?.(event.pointerId)) setCanvas.releasePointerCapture(event.pointerId);
+      renderSetWorkspace(drag.template, drag.pageIndex);
+    };
+    setCanvas.addEventListener("pointerup", finishCanvasDrag);
+    setCanvas.addEventListener("pointercancel", finishCanvasDrag);
+    modalGallery.addEventListener("click", (event) => {
+      const page = event.target.closest("[data-template-page-index]");
+      const templateId = state.get().selectedTemplateId;
+      if (page && templateId) openPagePreview(templateId, page.dataset.templatePageIndex);
+    });
+    annotationModeButton.addEventListener("click", () => {
+      annotationMode = "draw";
+      renderAnnotationTools();
+    });
+    annotationEraser.addEventListener("click", () => {
+      annotationMode = "erase";
+      renderAnnotationTools();
+    });
+    annotationCommentToggle.addEventListener("click", (event) => {
+      event.preventDefault();
+      annotationMode = "text";
+      renderAnnotationTools();
+      pagePreviewStatus.textContent = "文字工具已开启，点击图片任意位置添加文字框。";
+    });
+    annotationRemoveBackground.addEventListener("click", () => {
+      const removeBackground = !currentPageEdit().removeBackground;
+      updatePageEdit({ removeBackground });
+      pagePreviewStatus.textContent = removeBackground ? "已加入移除背景指令。" : "已取消移除背景指令。";
+    });
+    annotationBrushSizeButton.addEventListener("click", () => {
+      annotationBrushSizeInput.hidden = !annotationBrushSizeInput.hidden;
+      annotationBrushSizeButton.classList.toggle("is-active", !annotationBrushSizeInput.hidden);
+    });
+    annotationBrushSizeInput.addEventListener("input", () => {
+      annotationBrushSize = Number(annotationBrushSizeInput.value) || 12;
+      pagePreviewStatus.textContent = `标注大小：${annotationBrushSize}px。`;
+    });
+    annotationBrushColorInput.addEventListener("input", () => {
+      annotationBrushColor = annotationBrushColorInput.value || "#e5404c";
+      pagePreviewStatus.textContent = "画笔颜色已更新，之后的新标注会使用该颜色。";
+    });
+    annotationTextColorInput.addEventListener("input", () => {
+      updateTextAnnotationColor(annotationTextColorInput.value);
+      pagePreviewStatus.textContent = "字体颜色已更新。";
+    });
+    pagePreviewImage.addEventListener("load", restoreAnnotationCanvas);
+    annotationCanvas.addEventListener("pointerdown", (event) => {
+      if (!annotationCanvas.width || !annotationCanvas.height) return;
+      if (annotationMode === "text") {
+        event.preventDefault();
+        event.stopPropagation();
+        createTextAnnotation(annotationPoint(event));
+        return;
+      }
+      const context = annotationCanvas.getContext("2d");
+      annotationHistory.push(context.getImageData(0, 0, annotationCanvas.width, annotationCanvas.height));
+      const point = annotationPoint(event);
+      context.beginPath();
+      context.moveTo(point.x, point.y);
+      context.globalCompositeOperation = annotationMode === "erase" ? "destination-out" : "source-over";
+      context.strokeStyle = annotationBrushColor;
+      context.lineWidth = Math.max(2, annotationCanvas.width / 1024 * annotationBrushSize);
+      context.lineCap = "round";
+      context.lineJoin = "round";
+      annotationDrawing = true;
+      annotationCanvas.setPointerCapture(event.pointerId);
+    });
+    annotationCanvas.addEventListener("pointermove", (event) => {
+      if (!annotationDrawing) return;
+      const point = annotationPoint(event);
+      const context = annotationCanvas.getContext("2d");
+      context.lineTo(point.x, point.y);
+      context.stroke();
+    });
+    const finishAnnotationStroke = (event) => {
+      if (!annotationDrawing) return;
+      annotationDrawing = false;
+      if (annotationCanvas.hasPointerCapture(event.pointerId)) annotationCanvas.releasePointerCapture(event.pointerId);
+      persistAnnotation();
+      pagePreviewStatus.textContent = "标注已保存，生成时会作为修改参考传入模型。";
+    };
+    annotationCanvas.addEventListener("pointerup", finishAnnotationStroke);
+    annotationCanvas.addEventListener("pointercancel", finishAnnotationStroke);
+    annotationUndo.addEventListener("click", () => {
+      const previous = annotationHistory.pop();
+      if (!previous) return;
+      annotationCanvas.getContext("2d").putImageData(previous, 0, 0);
+      persistAnnotation();
+      pagePreviewStatus.textContent = "已撤销上一笔标注。";
+    });
+    annotationClear.addEventListener("click", clearAnnotations);
+    pagePreviewClose.addEventListener("click", closePagePreview);
+    pagePreview.addEventListener("click", (event) => {
+      if (event.target === pagePreview) closePagePreview();
+    });
+    lipColorMode.addEventListener("change", () => {
+      state.update({ lipColorMode: lipColorMode.value });
+      renderWorkflow();
+      pagePreviewStatus.textContent = "主唇部效果设置已更新。";
+    });
+    lipColorInput.addEventListener("input", () => state.update({ lipColorValue: lipColorInput.value }));
+    lipPanelOptions.addEventListener("change", (event) => {
+      const modeInput = event.target.closest("[data-lip-panel-mode]");
+      if (!modeInput) return;
+      const index = Number(modeInput.dataset.lipPanelMode);
+      const next = state.get().lipPanels.map((panel, panelIndex) => (
+        panelIndex === index ? { ...panel, mode: modeInput.value } : panel
+      ));
+      state.update({ lipPanels: next });
+      renderWorkflow();
+      pagePreviewStatus.textContent = `右侧第 ${index + 1} 个唇色设置已更新。`;
+    });
+    lipPanelOptions.addEventListener("input", (event) => {
+      const valueInput = event.target.closest("[data-lip-panel-value]");
+      if (!valueInput) return;
+      const index = Number(valueInput.dataset.lipPanelValue);
+      state.update({ lipPanels: state.get().lipPanels.map((panel, panelIndex) => (
+        panelIndex === index ? { ...panel, value: valueInput.value } : panel
+      )) });
+    });
+    textMode.addEventListener("change", () => {
+      state.update({ textMode: textMode.value });
+      renderWorkflow();
+      pagePreviewStatus.textContent = "模板文字设置已更新。";
+    });
+    textInput.addEventListener("input", () => state.update({ textOverride: textInput.value }));
+    singleGenerate.addEventListener("click", saveCurrentPage);
+    batchGenerate.addEventListener("click", toggleCurrentPageSelection);
+    modal.addEventListener("click", (event) => {
+      if (event.target === modal) closeModal();
+    });
+    root.ownerDocument?.addEventListener("keydown", (event) => {
+      if (event.key !== "Escape" || modal.hidden) return;
+      if (!pagePreview.hidden) closePagePreview();
+      else closeModal();
+    });
+    productInput.addEventListener("change", () => {
+      const file = productInput.files?.[0];
+      if (!file) return;
+      applyProductFile(file);
+    });
+    productPaste.addEventListener("click", () => productPaste.focus());
+    pageProductPaste.addEventListener("click", () => pageProductPaste.focus());
+    modal.addEventListener("paste", (event) => {
+      const item = Array.from(event.clipboardData?.items || []).find((entry) => entry.type.startsWith("image/"));
+      const file = item?.getAsFile();
+      if (!file) return;
+      event.preventDefault();
+      applyProductFile(file);
+      productPaste.querySelector("span").textContent = "已粘贴，可继续替换产品图片";
+      pageProductPaste.querySelector("span").textContent = "已粘贴产品图，可继续替换";
+    });
+    addShadeButton.addEventListener("click", addShade);
+    shadeInput.addEventListener("keydown", (event) => {
+      if (event.key === "Enter") {
+        event.preventDefault();
+        addShade();
+      }
+    });
+    shadeList.addEventListener("click", (event) => {
+      const button = event.target.closest("[data-remove-shade]");
+      if (!button) return;
+      const next = removeTemplateShade(state.get().shades, button.dataset.removeShade);
+      state.update({ shades: next, workflowStatus: next.length ? `已保留 ${next.length} 个色号。` : "上传产品图后，可添加多个色号。" });
+      renderWorkflow();
+    });
+    workflowSubmit.addEventListener("click", () => { void generateSelectedPages(); });
+    render();
+    void loadImportedLibrary();
+    return {
+      getState: () => state.get(),
+      selectTemplate,
+      openTemplate,
+      openTemplateWorkspace,
+      closeModal,
+      destroy() {
+        if (productObjectUrl) URL.revokeObjectURL(productObjectUrl);
+      }
+    };
+  }
+
+  const api = {
+    mount,
+    renderTemplateGallery,
+    renderTemplatePages,
+    renderTemplatePagePreview,
+    renderTemplateSetWorkspace,
+    templateApplyFixedElements,
+    getTemplateLayers,
+    renderTemplateLayers,
+    createTemplateLayerState,
+    toggleTemplateLayerVisibility,
+    toggleTemplateLayerLock,
+    createTemplateCanvasState,
+    moveTemplateCanvasLayer,
+    renderTemplateCanvasLayers,
+    createTemplateApplyState,
+    createTemplateWorkflow,
+    buildTemplatePrompt,
+    mergeTemplateLibraries,
+    addTemplateShade,
+    removeTemplateShade,
+    renderShadeList,
+    templates: IMPORTED_TEMPLATES
+  };
+  global.FrameTemplateApply = api;
+  if (typeof module !== "undefined" && module.exports) module.exports = api;
+})(typeof window !== "undefined" ? window : globalThis);

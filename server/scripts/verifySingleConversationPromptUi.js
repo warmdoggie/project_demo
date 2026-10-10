@@ -2,6 +2,7 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
 const { resizePromptInput } = require("../../singleConversationWorkspace.js");
+const workspace = fs.readFileSync(path.join(__dirname, "../../singleConversationWorkspace.js"), "utf8");
 
 function createPromptInput(scrollHeight) {
   return {
@@ -39,6 +40,8 @@ assert.equal(typeof resizePromptInput, "function",
 }
 
 const styles = fs.readFileSync(path.join(__dirname, "../../styles.css"), "utf8");
+assert.match(workspace, /event\.shiftKey[\s\S]*event\.key !== "Enter"[\s\S]*event\.preventDefault\(\)[\s\S]*form\.requestSubmit\(\)/,
+  "Pressing Enter in the prompt must submit, while Shift+Enter remains available for line breaks");
 assert.match(styles, /\.single-conversation-composer textarea[^\{]*\{[^}]*max-height:\s*calc\(1\.45em \* 12 \+ 26px\)/s,
   "The conversation prompt CSS must cap the field at twelve lines");
 assert.match(styles, /\.single-conversation-composer textarea[^\{]*\{[^}]*resize:\s*none/s,

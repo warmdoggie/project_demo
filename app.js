@@ -645,6 +645,11 @@ const views = {
     eyebrow: "独立套图链路",
     title: "新套图生成"
   },
+  templateApply: {
+    el: document.querySelector("#templateApplyView"),
+    eyebrow: "固定排版套用",
+    title: "模板套用"
+  },
   promptOptimization: {
     el: document.querySelector("#promptOptimizationView"),
     eyebrow: "TEMU 彩妆套图",
@@ -709,6 +714,7 @@ const views = {
 
 let selectedLayout = "reference";
 let suiteStudioWorkspace = null;
+let templateApplyWorkspace = null;
 let singleConversationWorkspace = null;
 let singleConversationTemplateDock = null;
 let hasReferenceFile = false;
@@ -1247,6 +1253,27 @@ function showView(requestedName) {
       ownerKey: currentUser?.id || "guest"
     });
   }
+  if (name === "templateApply" && !templateApplyWorkspace) {
+    templateApplyWorkspace = window.FrameTemplateApply?.mount({
+      root: views.templateApply.el,
+      generationApi: {
+        createTask: (input) => createBackendTask("single", input),
+        createAssets: (taskId, assets) => createBackendAssets(taskId, assets),
+        createGeneration: (task, assets, input) => createBackendGeneration(task, assets, input),
+        pollJob: ({ jobId, onUpdate }) => GenerationLifecycle.pollJob({
+          jobId,
+          fetchJob: loadBackendGeneration,
+          onUpdate,
+          intervalMs: 1000
+        }),
+        assetUrl: backendAssetUrl
+      },
+      libraryApi: {
+        list: () => apiRequest("/api/template-apply/library", { method: "GET" }),
+        refresh: () => apiRequest("/api/template-apply/refresh", { method: "POST" })
+      }
+    });
+  }
   if (name === "history") renderHistory();
   if (name === "workspace") renderWorkspace();
   if (name === "productLibrary") loadProductCards();
@@ -1345,7 +1372,7 @@ document.querySelectorAll("[data-method]").forEach((button) => {
   button.addEventListener("click", () => {
     const method = button.dataset.method;
     const notice = document.querySelector("#methodNotice");
-    if (method === "productLibrary" || method === "skuImage" || method === "suiteStudio") {
+    if (method === "productLibrary" || method === "skuImage" || method === "suiteStudio" || method === "templateApply") {
       notice.classList.remove("show");
       showView(method);
       return;

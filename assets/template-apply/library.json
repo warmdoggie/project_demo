@@ -1,0 +1,415 @@
+{
+  "version": 1,
+  "templates": [
+    {
+      "id": "lip-gloss",
+      "title": "唇部 · 4982731632038055635",
+      "category": "lip",
+      "categoryLabel": "唇部",
+      "description": "来自 面部/唇部/唇蜜/4982731632038055635",
+      "cover": "",
+      "pages": [],
+      "sourceFolder": "面部/唇部/唇蜜/4982731632038055635",
+      "sourceFiles": [
+        "面部/唇部/唇蜜/4982731632038055635/07cb81d73a37471db510936f4dfeb624-goods.avif",
+        "面部/唇部/唇蜜/4982731632038055635/2338da740b0947f0808ad9a72612d08a-goods.avif",
+        "面部/唇部/唇蜜/4982731632038055635/2804b49ab3294b0ab27d3e13ad1659a6-goods.avif",
+        "面部/唇部/唇蜜/4982731632038055635/3213a86a8d1a41928984b77de88ca676-goods.avif",
+        "面部/唇部/唇蜜/4982731632038055635/41da429012f244b39c1a9b25dc0457ed-goods.avif",
+        "面部/唇部/唇蜜/4982731632038055635/498ba3bba34140bebddda019b9d506aa-goods.avif",
+        "面部/唇部/唇蜜/4982731632038055635/4cca90f903ae4e1aa6d81287bd65521c-goods.avif",
+        "面部/唇部/唇蜜/4982731632038055635/4e4a234db5e34a7bbe58e4fd8ba4d67c-goods.avif",
+        "面部/唇部/唇蜜/4982731632038055635/77e7d43c7f6f4aeea98d69d249197661-goods (1).avif",
+        "面部/唇部/唇蜜/4982731632038055635/77e7d43c7f6f4aeea98d69d249197661-goods.avif",
+        "面部/唇部/唇蜜/4982731632038055635/9b588e3bad644246a4861a0ab05c736d-goods.avif",
+        "面部/唇部/唇蜜/4982731632038055635/d015dc6f05e846d7932774c6d582d112-goods.avif",
+        "面部/唇部/唇蜜/4982731632038055635/d967eeae67a54e13809525207191b84d-goods.avif",
+        "面部/唇部/唇蜜/4982731632038055635/da5ed938a1394c768669f1749cbac821-goods.avif",
+        "面部/唇部/唇蜜/4982731632038055635/e1ff4c13d298452d83e9690e35bb98fc-goods.avif"
+      ],
+      "materials": [
+        {
+          "url": "/assets/template-apply/imported/lip-gloss/%E7%B4%A0%E6%9D%90/001.png",
+          "sourceFile": "面部/唇部/唇蜜/4982731632038055635/素材/450471d4-fd3d-4fea-8054-3d4f45622c7c.png"
+        },
+        {
+          "url": "/assets/template-apply/imported/lip-gloss/%E7%B4%A0%E6%9D%90/002.png",
+          "sourceFile": "面部/唇部/唇蜜/4982731632038055635/素材/4da5cc0a-9ca3-48e1-a9bc-567133b6077b.png"
+        },
+        {
+          "url": "/assets/template-apply/imported/lip-gloss/%E7%B4%A0%E6%9D%90/003.png",
+          "sourceFile": "面部/唇部/唇蜜/4982731632038055635/素材/5b414a15-ab30-4467-bc4b-de9dfc35c786.png"
+        },
+        {
+          "url": "/assets/template-apply/imported/lip-gloss/%E7%B4%A0%E6%9D%90/004.png",
+          "sourceFile": "面部/唇部/唇蜜/4982731632038055635/素材/5c4519b5-99f7-4d6a-a54c-1cdd8e80a016.png"
+        },
+        {
+          "url": "/assets/template-apply/imported/lip-gloss/%E7%B4%A0%E6%9D%90/005.png",
+          "sourceFile": "面部/唇部/唇蜜/4982731632038055635/素材/6442bb35-0b93-456b-8ebd-d92ae7afced8.png"
+        },
+        {
+          "url": "/assets/template-apply/imported/lip-gloss/%E7%B4%A0%E6%9D%90/006.png",
+          "sourceFile": "面部/唇部/唇蜜/4982731632038055635/素材/a21aae8b-aefb-4d9f-8a75-003654b8937a.png"
+        },
+        {
+          "url": "/assets/template-apply/imported/lip-gloss/%E7%B4%A0%E6%9D%90/007.png",
+          "sourceFile": "面部/唇部/唇蜜/4982731632038055635/素材/a1257717-c472-4fdd-933e-830f57a18461.png"
+        }
+      ],
+      "materialSourceFiles": [
+        "面部/唇部/唇蜜/4982731632038055635/素材/450471d4-fd3d-4fea-8054-3d4f45622c7c.png",
+        "面部/唇部/唇蜜/4982731632038055635/素材/4da5cc0a-9ca3-48e1-a9bc-567133b6077b.png",
+        "面部/唇部/唇蜜/4982731632038055635/素材/5b414a15-ab30-4467-bc4b-de9dfc35c786.png",
+        "面部/唇部/唇蜜/4982731632038055635/素材/5c4519b5-99f7-4d6a-a54c-1cdd8e80a016.png",
+        "面部/唇部/唇蜜/4982731632038055635/素材/6442bb35-0b93-456b-8ebd-d92ae7afced8.png",
+        "面部/唇部/唇蜜/4982731632038055635/素材/a21aae8b-aefb-4d9f-8a75-003654b8937a.png",
+        "面部/唇部/唇蜜/4982731632038055635/素材/a1257717-c472-4fdd-933e-830f57a18461.png"
+      ]
+    },
+    {
+      "id": "lip-liner",
+      "title": "唇部 · 601099526880163",
+      "category": "lip",
+      "categoryLabel": "唇部",
+      "description": "来自 面部/唇部/唇线/601099526880163",
+      "cover": "",
+      "pages": [],
+      "sourceFolder": "面部/唇部/唇线/601099526880163",
+      "sourceFiles": [
+        "面部/唇部/唇线/601099526880163/1695117083401-643dd4b7662c410c84d892576b92a579-goods.avif",
+        "面部/唇部/唇线/601099526880163/1695117083656-de5e1e3a2ee84599be0fe464508eb74e-goods.avif",
+        "面部/唇部/唇线/601099526880163/1695117084550-e54d9d535648442abdeec251a0ac1cd3-goods.avif",
+        "面部/唇部/唇线/601099526880163/1695117084802-39d7d26c1cf045bea8e694d23905b6dd-goods.avif",
+        "面部/唇部/唇线/601099526880163/1695117086137-abefaaf47c9142f68d625df5739f0f9a-goods.avif",
+        "面部/唇部/唇线/601099526880163/1695117086746-452d03ed026e41f2b3bf209989db277f-goods.avif",
+        "面部/唇部/唇线/601099526880163/1695117087018-f1f2dbb9d6e0437d9a274b592856bf06-goods.avif",
+        "面部/唇部/唇线/601099526880163/1695117087273-2ffdccf075554afbb6aa6a638c02e219-goods.avif",
+        "面部/唇部/唇线/601099526880163/1695117087522-6962e1db2ee94b8593b8e2903bcf11be-goods.avif",
+        "面部/唇部/唇线/601099526880163/1695117088024-364a0f735b2d45c4ab5ed5d5648cdcf8-goods.avif",
+        "面部/唇部/唇线/601099526880163/1695117088548-3eae5e225df244c4993147310fef9314-goods.avif",
+        "面部/唇部/唇线/601099526880163/1695117088905-439f5707814c4307842f566b001525ad-goods.avif",
+        "面部/唇部/唇线/601099526880163/1695117089460-5615321f9af94153b98a5abb37f3b490-goods.avif"
+      ],
+      "materials": [],
+      "materialSourceFiles": []
+    },
+    {
+      "id": "temu-f7e0b73525de",
+      "title": "唇部 · 601100159982604",
+      "category": "lip",
+      "categoryLabel": "唇部",
+      "description": "来自 面部/唇部/口红带细闪/601100159982604",
+      "cover": "/assets/template-apply/imported/temu-f7e0b73525de/001.avif",
+      "pages": [
+        "/assets/template-apply/imported/temu-f7e0b73525de/001.avif",
+        "/assets/template-apply/imported/temu-f7e0b73525de/002.avif",
+        "/assets/template-apply/imported/temu-f7e0b73525de/003.avif",
+        "/assets/template-apply/imported/temu-f7e0b73525de/004.avif",
+        "/assets/template-apply/imported/temu-f7e0b73525de/005.avif",
+        "/assets/template-apply/imported/temu-f7e0b73525de/006.avif",
+        "/assets/template-apply/imported/temu-f7e0b73525de/007.avif",
+        "/assets/template-apply/imported/temu-f7e0b73525de/008.avif",
+        "/assets/template-apply/imported/temu-f7e0b73525de/009.avif",
+        "/assets/template-apply/imported/temu-f7e0b73525de/010.avif",
+        "/assets/template-apply/imported/temu-f7e0b73525de/011.avif",
+        "/assets/template-apply/imported/temu-f7e0b73525de/012.avif"
+      ],
+      "sourceFolder": "面部/唇部/口红带细闪/601100159982604",
+      "sourceFiles": [
+        "面部/唇部/口红带细闪/601100159982604/2e400ed9-eadd-4213-9569-6b6b75782de7.avif",
+        "面部/唇部/口红带细闪/601100159982604/318040d3-b712-4d36-8b6f-f7fe622356a0_1024x1024.avif",
+        "面部/唇部/口红带细闪/601100159982604/3c37fdae-b9fa-47de-acde-ee369b7a1e49.avif",
+        "面部/唇部/口红带细闪/601100159982604/4523185b-a06a-4b41-9ff6-0e98091c616a_1024x1024.avif",
+        "面部/唇部/口红带细闪/601100159982604/6d79509f-37d3-42b0-81c3-fa28472ed6f4.avif",
+        "面部/唇部/口红带细闪/601100159982604/8a83f584-0bdf-4311-818f-81d658d7f064.avif",
+        "面部/唇部/口红带细闪/601100159982604/92716eaa-b524-483a-85b5-029db5c5132b.avif",
+        "面部/唇部/口红带细闪/601100159982604/a9b5a0e2-0508-4c09-a8ac-01b03a22f25a.avif",
+        "面部/唇部/口红带细闪/601100159982604/aca686ad-8432-4821-b9dd-f72142abf7c9.avif",
+        "面部/唇部/口红带细闪/601100159982604/c985390d-9308-4c74-9239-1916633ac2de.avif",
+        "面部/唇部/口红带细闪/601100159982604/f5a53b68-d041-485c-8743-5337c12adb9e.avif",
+        "面部/唇部/口红带细闪/601100159982604/f79d4dab-b715-48c9-8b37-8b4d71b5c8a5.avif"
+      ],
+      "materials": [],
+      "materialSourceFiles": []
+    },
+    {
+      "id": "temu-7abfdc39dc6a",
+      "title": "唇部 · 601102763328126",
+      "category": "lip",
+      "categoryLabel": "唇部",
+      "description": "来自 面部/唇部/双头唇釉/601102763328126",
+      "cover": "/assets/template-apply/imported/temu-7abfdc39dc6a/001.avif",
+      "pages": [
+        "/assets/template-apply/imported/temu-7abfdc39dc6a/001.avif",
+        "/assets/template-apply/imported/temu-7abfdc39dc6a/002.avif",
+        "/assets/template-apply/imported/temu-7abfdc39dc6a/003.avif",
+        "/assets/template-apply/imported/temu-7abfdc39dc6a/004.avif",
+        "/assets/template-apply/imported/temu-7abfdc39dc6a/005.avif",
+        "/assets/template-apply/imported/temu-7abfdc39dc6a/006.avif",
+        "/assets/template-apply/imported/temu-7abfdc39dc6a/007.avif"
+      ],
+      "sourceFolder": "面部/唇部/双头唇釉/601102763328126",
+      "sourceFiles": [
+        "面部/唇部/双头唇釉/601102763328126/0442d851-99a7-4b1a-afc5-8e3f45b3cfca.avif",
+        "面部/唇部/双头唇釉/601102763328126/a9b7580e-ae1a-4f76-a0d9-1e927938e0e8.avif",
+        "面部/唇部/双头唇釉/601102763328126/ba96234c-65d1-484c-9a8e-7b8c6b04f822.avif",
+        "面部/唇部/双头唇釉/601102763328126/c1750d04-cc71-4c1f-a1c3-2ea4dfb6a5a5.avif",
+        "面部/唇部/双头唇釉/601102763328126/d17dbd62-f2fc-4273-b8e8-02e8ac8b4f35.avif",
+        "面部/唇部/双头唇釉/601102763328126/e8b0cc92-8c5f-47cc-ac46-b49c01d79994.avif",
+        "面部/唇部/双头唇釉/601102763328126/edebb311-f4b2-4050-a964-5a6388d06da1.avif"
+      ],
+      "materials": [],
+      "materialSourceFiles": []
+    },
+    {
+      "id": "temu-57110c1cd80e",
+      "title": "唇部 · 601099515043725",
+      "category": "lip",
+      "categoryLabel": "唇部",
+      "description": "来自 面部/唇部/哑光口红/601099515043725",
+      "cover": "/assets/template-apply/imported/temu-57110c1cd80e/001.avif",
+      "pages": [
+        "/assets/template-apply/imported/temu-57110c1cd80e/001.avif",
+        "/assets/template-apply/imported/temu-57110c1cd80e/002.avif",
+        "/assets/template-apply/imported/temu-57110c1cd80e/003.avif",
+        "/assets/template-apply/imported/temu-57110c1cd80e/004.avif",
+        "/assets/template-apply/imported/temu-57110c1cd80e/005.avif",
+        "/assets/template-apply/imported/temu-57110c1cd80e/006.avif",
+        "/assets/template-apply/imported/temu-57110c1cd80e/007.avif",
+        "/assets/template-apply/imported/temu-57110c1cd80e/008.avif"
+      ],
+      "sourceFolder": "面部/唇部/哑光口红/601099515043725",
+      "sourceFiles": [
+        "面部/唇部/哑光口红/601099515043725/2c79d179-3e19-47b5-b0b5-9b3f37584732.avif",
+        "面部/唇部/哑光口红/601099515043725/62057f69-9c7c-4bef-984e-cc04c0c62a60.avif",
+        "面部/唇部/哑光口红/601099515043725/6722d162-37dc-49df-a605-d1d45c55d24c.avif",
+        "面部/唇部/哑光口红/601099515043725/6cdcfafe-947f-473c-8d92-af28c000a530.avif",
+        "面部/唇部/哑光口红/601099515043725/a1dbb179-985c-481d-8bb5-6ebf9b32df0d.avif",
+        "面部/唇部/哑光口红/601099515043725/ae274953-c898-4c3f-92ed-35ff62b12e00.avif",
+        "面部/唇部/哑光口红/601099515043725/c3c6a78f-c6b6-484f-8535-49c955e71c17.avif",
+        "面部/唇部/哑光口红/601099515043725/fa0d9543-ce84-469a-a48d-3351f5115d3e.avif"
+      ],
+      "materials": [],
+      "materialSourceFiles": []
+    },
+    {
+      "id": "temu-79e4099d23ce",
+      "title": "唇部 · 601099678942043",
+      "category": "lip",
+      "categoryLabel": "唇部",
+      "description": "来自 面部/唇部/哑光口红/601099678942043",
+      "cover": "/assets/template-apply/imported/temu-79e4099d23ce/001.avif",
+      "pages": [
+        "/assets/template-apply/imported/temu-79e4099d23ce/001.avif",
+        "/assets/template-apply/imported/temu-79e4099d23ce/002.avif",
+        "/assets/template-apply/imported/temu-79e4099d23ce/003.avif",
+        "/assets/template-apply/imported/temu-79e4099d23ce/004.avif",
+        "/assets/template-apply/imported/temu-79e4099d23ce/005.avif"
+      ],
+      "sourceFolder": "面部/唇部/哑光口红/601099678942043",
+      "sourceFiles": [
+        "面部/唇部/哑光口红/601099678942043/1726848956147-0370e3e2c3284c0fa3ccd86508a726d2-goods.avif",
+        "面部/唇部/哑光口红/601099678942043/1726848959714-550e277a5b7a4231a7d26d91274c1758-goods.avif",
+        "面部/唇部/哑光口红/601099678942043/1726848967366-33d8c177f92343379621465a9b131574-goods.avif",
+        "面部/唇部/哑光口红/601099678942043/1726848973515-9e35ed851e8b479f859a29d12f223390-goods.avif",
+        "面部/唇部/哑光口红/601099678942043/1726848976541-19044e5ac926467789c8fdc2599ba85d-goods.avif"
+      ],
+      "materials": [],
+      "materialSourceFiles": []
+    },
+    {
+      "id": "temu-79a645d3791e",
+      "title": "唇部 · 606008021714198",
+      "category": "lip",
+      "categoryLabel": "唇部",
+      "description": "来自 面部/唇部/哑光口红/606008021714198",
+      "cover": "/assets/template-apply/imported/temu-79a645d3791e/001.avif",
+      "pages": [
+        "/assets/template-apply/imported/temu-79a645d3791e/001.avif",
+        "/assets/template-apply/imported/temu-79a645d3791e/002.avif",
+        "/assets/template-apply/imported/temu-79a645d3791e/003.avif",
+        "/assets/template-apply/imported/temu-79a645d3791e/004.avif",
+        "/assets/template-apply/imported/temu-79a645d3791e/005.avif",
+        "/assets/template-apply/imported/temu-79a645d3791e/006.avif"
+      ],
+      "sourceFolder": "面部/唇部/哑光口红/606008021714198",
+      "sourceFiles": [
+        "面部/唇部/哑光口红/606008021714198/21ce864e-a2df-49ab-ab3d-17f4c4f2e7c8.avif",
+        "面部/唇部/哑光口红/606008021714198/8b000602-1a09-4d2d-b230-1afe6395b4bd.avif",
+        "面部/唇部/哑光口红/606008021714198/b891bd77-0eca-4b7c-8f3f-7a3c2951263f.avif",
+        "面部/唇部/哑光口红/606008021714198/e0912d38-4583-4d19-a89a-05cf452718ac.avif",
+        "面部/唇部/哑光口红/606008021714198/e3afae0d-e917-4a5c-91e2-a4d233d300a9.avif",
+        "面部/唇部/哑光口红/606008021714198/f18282bf-99da-4c9b-89a0-dd4e9c6cdfaf.avif"
+      ],
+      "materials": [],
+      "materialSourceFiles": []
+    },
+    {
+      "id": "blush",
+      "title": "腮红 · 605893517230992",
+      "category": "blush",
+      "categoryLabel": "腮红",
+      "description": "来自 面部/腮红/605893517230992",
+      "cover": "",
+      "pages": [],
+      "sourceFolder": "面部/腮红/605893517230992",
+      "sourceFiles": [
+        "面部/腮红/605893517230992/044dbde4-f286-49b2-ba30-8d72970fc997.jpg",
+        "面部/腮红/605893517230992/1d47867d-9b7f-4435-93bd-0bfa4b0863af.jpg",
+        "面部/腮红/605893517230992/2303595b-ddc3-4fe5-b878-a3ee9f4a767b.jpg",
+        "面部/腮红/605893517230992/2b121665-9a41-4b55-969c-923d3fd58fab.jpg",
+        "面部/腮红/605893517230992/51e54287-b682-435f-ba36-59a78377a180.jpg",
+        "面部/腮红/605893517230992/67d39cee-cda7-4707-b05c-b04552028a0f.jpg",
+        "面部/腮红/605893517230992/69df8211-b07f-4f39-a5b1-e841b9e79bb8.jpg",
+        "面部/腮红/605893517230992/6d524878-4f36-4dbb-b1ba-0651324ea966.jpg",
+        "面部/腮红/605893517230992/a12f5d7c-4d3d-4282-818b-596444178b29.jpg",
+        "面部/腮红/605893517230992/a66eb8e4-7c05-402b-9513-5de45ca74c8d.jpg",
+        "面部/腮红/605893517230992/ce8ede18-1936-4e29-9094-d031914ff831.jpg",
+        "面部/腮红/605893517230992/d24f9c12-5299-4742-b1f9-62285af80a5f.jpg",
+        "面部/腮红/605893517230992/d479f4db-8c50-493a-9958-71484b3cbf14.jpg",
+        "面部/腮红/605893517230992/d77b3245-bf67-49cc-95f1-21e4a13480e6.jpg"
+      ],
+      "materials": [],
+      "materialSourceFiles": []
+    },
+    {
+      "id": "eyebrow-pencil",
+      "title": "眼部 · 601102485386165",
+      "category": "eye",
+      "categoryLabel": "眼部",
+      "description": "来自 眼部/眉笔/601102485386165",
+      "cover": "",
+      "pages": [],
+      "sourceFolder": "眼部/眉笔/601102485386165",
+      "sourceFiles": [
+        "眼部/眉笔/601102485386165/0af0dece-e6a0-45da-8475-d9143ee1e721.jpg",
+        "眼部/眉笔/601102485386165/2482276c-54d2-4b96-90f3-dbc3bb49d185.jpg",
+        "眼部/眉笔/601102485386165/2d3c330a-dc18-4504-bc31-d75f572797df.jpg",
+        "眼部/眉笔/601102485386165/2f245bea651ad787f44538577a9d159ed0627e03.temu.000001.jpeg",
+        "眼部/眉笔/601102485386165/487dae6f-d4d0-4fb5-9393-ccaa2a173738.jpg",
+        "眼部/眉笔/601102485386165/515a3179-f5c1-4ded-a6b1-905898c1a4a7.jpg",
+        "眼部/眉笔/601102485386165/520e7fcb-8081-4752-b3e4-b2de8811028e.jpg",
+        "眼部/眉笔/601102485386165/5e2db51f-dcb9-4e94-966e-536b38c6e44d.jpg",
+        "眼部/眉笔/601102485386165/6fd00cfc-d673-4f56-aad1-34bfc214b048.jpg",
+        "眼部/眉笔/601102485386165/8a554903-490d-4eec-9b53-6abec0c04636.jpg",
+        "眼部/眉笔/601102485386165/9a5ed42a-100a-49e0-b86a-7c9dcf8f1277.jpg",
+        "眼部/眉笔/601102485386165/c426be7a-db49-4d8d-a28e-d74862628ce7.jpg",
+        "眼部/眉笔/601102485386165/e7e42185-3a15-4465-8ab2-fc1743f1728f.jpg",
+        "眼部/眉笔/601102485386165/ed4c4873-32b2-4e3a-9cc6-a2190daf6d47.jpg"
+      ],
+      "materials": [
+        {
+          "url": "/assets/template-apply/imported/eyebrow-pencil/%E7%B4%A0%E6%9D%90/001.png",
+          "sourceFile": "眼部/眉笔/601102485386165/素材/a991726c-bf82-4421-aa5c-c7db93b26cda.png"
+        },
+        {
+          "url": "/assets/template-apply/imported/eyebrow-pencil/%E7%B4%A0%E6%9D%90/002.png",
+          "sourceFile": "眼部/眉笔/601102485386165/素材/a14e5bd5-27da-4189-bd3e-ae22d90cc4b2.png"
+        }
+      ],
+      "materialSourceFiles": [
+        "眼部/眉笔/601102485386165/素材/a991726c-bf82-4421-aa5c-c7db93b26cda.png",
+        "眼部/眉笔/601102485386165/素材/a14e5bd5-27da-4189-bd3e-ae22d90cc4b2.png"
+      ]
+    },
+    {
+      "id": "eyeshadow",
+      "title": "眼部 · 605617699802089",
+      "category": "eye",
+      "categoryLabel": "眼部",
+      "description": "来自 眼部/眼影/605617699802089",
+      "cover": "",
+      "pages": [],
+      "sourceFolder": "眼部/眼影/605617699802089",
+      "sourceFiles": [
+        "眼部/眼影/605617699802089/0b823b1f-3da7-4659-a94e-4d317b46dde9.avif",
+        "眼部/眼影/605617699802089/23fa32a1-657a-4c90-9400-a2ed4150d936.avif",
+        "眼部/眼影/605617699802089/3ee29b49-5146-41c0-a2e5-f559636fb673.avif",
+        "眼部/眼影/605617699802089/764206a1-a6ec-406e-8080-53a778e6a23b.avif",
+        "眼部/眼影/605617699802089/b0a91f01-4fb9-47d1-b198-642f5b38dfba (1).avif",
+        "眼部/眼影/605617699802089/b0a91f01-4fb9-47d1-b198-642f5b38dfba.avif",
+        "眼部/眼影/605617699802089/e219380e-6313-4b4c-adf2-33b04a638cf0.avif"
+      ],
+      "materials": [],
+      "materialSourceFiles": []
+    },
+    {
+      "id": "temu-160cefed3fc4",
+      "title": "唇部 · 601099642862845",
+      "category": "lip",
+      "categoryLabel": "唇部",
+      "description": "来自 面部/唇部/唇蜜/601099642862845",
+      "cover": "/assets/template-apply/imported/temu-160cefed3fc4/001.avif",
+      "pages": [
+        "/assets/template-apply/imported/temu-160cefed3fc4/001.avif",
+        "/assets/template-apply/imported/temu-160cefed3fc4/002.avif",
+        "/assets/template-apply/imported/temu-160cefed3fc4/003.avif"
+      ],
+      "sourceFolder": "面部/唇部/唇蜜/601099642862845",
+      "sourceFiles": [
+        "面部/唇部/唇蜜/601099642862845/1a01dae2-c647-41c7-8774-87791599bc5f.avif",
+        "面部/唇部/唇蜜/601099642862845/7b1a7e28-884f-4a53-82dc-6255616a09c1.avif",
+        "面部/唇部/唇蜜/601099642862845/d3097709-7c33-4cdc-b618-931540b8d28b.avif"
+      ],
+      "materials": [],
+      "materialSourceFiles": []
+    },
+    {
+      "id": "temu-5f2a2fc47cb9",
+      "title": "唇部 · 601103920974812",
+      "category": "lip",
+      "categoryLabel": "唇部",
+      "description": "来自 面部/唇部/唇蜜/601103920974812",
+      "cover": "/assets/template-apply/imported/temu-5f2a2fc47cb9/001.avif",
+      "pages": [
+        "/assets/template-apply/imported/temu-5f2a2fc47cb9/001.avif",
+        "/assets/template-apply/imported/temu-5f2a2fc47cb9/002.avif",
+        "/assets/template-apply/imported/temu-5f2a2fc47cb9/003.avif",
+        "/assets/template-apply/imported/temu-5f2a2fc47cb9/004.avif",
+        "/assets/template-apply/imported/temu-5f2a2fc47cb9/005.avif",
+        "/assets/template-apply/imported/temu-5f2a2fc47cb9/006.avif"
+      ],
+      "sourceFolder": "面部/唇部/唇蜜/601103920974812",
+      "sourceFiles": [
+        "面部/唇部/唇蜜/601103920974812/7415fcb0-91c3-4fe9-9389-ba2b0d8914cc.avif",
+        "面部/唇部/唇蜜/601103920974812/768c000a-0974-4de1-8363-280383ddacfb.avif",
+        "面部/唇部/唇蜜/601103920974812/84bf6437-8d2d-469d-9afa-25a9766a1b32.avif",
+        "面部/唇部/唇蜜/601103920974812/86687447-6757-4c6f-92ef-83cc173eb7af.avif",
+        "面部/唇部/唇蜜/601103920974812/f71d00df-44cf-47b3-9aa8-0fd281ce943b.avif",
+        "面部/唇部/唇蜜/601103920974812/f8c49ece-47fa-4aab-80e5-481036fe6185.avif"
+      ],
+      "materials": [],
+      "materialSourceFiles": []
+    },
+    {
+      "id": "temu-d543828a8b2f",
+      "title": "唇部 · 601099580605713",
+      "category": "lip",
+      "categoryLabel": "唇部",
+      "description": "来自 面部/唇部/唇蜜/601099580605713",
+      "cover": "/assets/template-apply/imported/temu-d543828a8b2f/001.avif",
+      "pages": [
+        "/assets/template-apply/imported/temu-d543828a8b2f/001.avif",
+        "/assets/template-apply/imported/temu-d543828a8b2f/002.avif",
+        "/assets/template-apply/imported/temu-d543828a8b2f/003.avif",
+        "/assets/template-apply/imported/temu-d543828a8b2f/004.avif",
+        "/assets/template-apply/imported/temu-d543828a8b2f/005.avif",
+        "/assets/template-apply/imported/temu-d543828a8b2f/006.avif",
+        "/assets/template-apply/imported/temu-d543828a8b2f/007.avif"
+      ],
+      "sourceFolder": "面部/唇部/唇蜜/601099580605713",
+      "sourceFiles": [
+        "面部/唇部/唇蜜/601099580605713/4f3a4a1d-d530-49de-adbb-572e7ba7c95c.avif",
+        "面部/唇部/唇蜜/601099580605713/6befee84-c300-481e-a167-1088068f5df5.avif",
+        "面部/唇部/唇蜜/601099580605713/70ba49ac-b484-4c23-90c3-0bd53cdd4ca3.avif",
+        "面部/唇部/唇蜜/601099580605713/7370cd87-ffc0-4db3-b888-a794a94c8ea1.avif",
+        "面部/唇部/唇蜜/601099580605713/a66bf340-4bcd-4731-b98a-2718811e292d.avif",
+        "面部/唇部/唇蜜/601099580605713/b01e3f6d-92c4-4eb3-a4b1-8c5565c459c4.avif",
+        "面部/唇部/唇蜜/601099580605713/df295875-dc09-49e0-b6a6-8e40d944c696.avif"
+      ],
+      "materials": [],
+      "materialSourceFiles": []
+    }
+  ]
+}
