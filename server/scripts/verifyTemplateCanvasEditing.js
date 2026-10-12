@@ -50,8 +50,8 @@ const layerPrompt = controller.buildTemplateLayerPrompt({
   prompt: "把产品替换成参考图中的银色唇釉"
 });
 assert.equal(layerPrompt,
-  "Edit only the selected layer named \"主产品\". 把产品替换成参考图中的银色唇釉 Preserve the original element framing, viewing angle, lighting and proportions. Return one isolated element on a transparent background. Do not add text, borders, labels or unrelated objects.",
-  "the layer prompt must narrowly edit one isolated element and preserve compositing compatibility");
+  "把产品替换成参考图中的银色唇釉",
+  "the layer prompt must keep the user's request as the only generation instruction");
 
 const layerList = controller.renderTemplateLayers(original, "material-2");
 assert.match(layerList, />图层 01</,

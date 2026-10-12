@@ -52,12 +52,12 @@ async function main() {
   assert.equal(calls[1][2].length, 2,
     "the selected layer and its optional product reference must be the only uploaded inputs");
   assert.deepEqual(calls[1][2].map((asset) => asset.type), ["reference_layout", "product_standard"]);
-  assert.equal(calls[2][3].transparentBackground, true,
-    "layer generation must request an isolated compositing result");
+  assert.equal(calls[2][3].transparentBackground, undefined,
+    "layer generation must not force transparent output over the user's request");
   assert.deepEqual(calls[2][3].modelConfig, { provider: "apimart", model: "gpt-image-2.5-flare" },
     "layer generation must use the selected provider and model");
-  assert.match(calls[2][3].prompt, /Edit only the selected layer named "主产品"/);
-  assert.match(calls[2][3].prompt, /替换为参考图中的银色唇釉/);
+  assert.equal(calls[2][3].prompt, "替换为参考图中的银色唇釉",
+    "layer generation must submit the user's freeform request without a fixed preservation prompt");
 
   await assert.rejects(
     () => controller.runTemplateLayerGeneration({

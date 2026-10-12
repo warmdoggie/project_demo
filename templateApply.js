@@ -437,9 +437,7 @@
   }
 
   function buildTemplateLayerPrompt(layer = {}) {
-    const name = String(layer.name || "element").trim() || "element";
-    const instruction = String(layer.prompt || "Improve this element while preserving its identity.").trim();
-    return `Edit only the selected layer named "${name}". ${instruction} Preserve the original element framing, viewing angle, lighting and proportions. Return one isolated element on a transparent background. Do not add text, borders, labels or unrelated objects.`;
+    return String(layer.prompt || "").trim();
   }
 
   async function runTemplateLayerGeneration({
@@ -485,7 +483,6 @@
       requestedCount: 1,
       imageType: "selling_point",
       size: "1:1",
-      transparentBackground: true,
       modelConfig,
       preservedElements: ["subject_shape", "logo_text"],
       assistScopes: ["selected_layer"],
