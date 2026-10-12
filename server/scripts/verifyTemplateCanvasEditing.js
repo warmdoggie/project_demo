@@ -37,6 +37,13 @@ const backgroundRaised = controller.reorderTemplateCanvasLayer(original, "backgr
 assert.deepEqual(backgroundRaised.map((layer) => layer.id), ["background", "material-1", "material-2"],
   "the locked background must remain the bottom layer");
 
+const withoutMaterial = controller.removeTemplateCanvasLayer(original, "material-1");
+assert.deepEqual(withoutMaterial.map((layer) => layer.id), ["background", "material-2"],
+  "deleting a selected material must remove it from the canvas layer list");
+const withoutBackground = controller.removeTemplateCanvasLayer(original, "background");
+assert.deepEqual(withoutBackground.map((layer) => layer.id), ["background", "material-1", "material-2"],
+  "the white canvas background must remain when deletion is requested");
+
 const edited = controller.updateTemplateCanvasLayer(original, "material-2", {
   prompt: "把产品替换成参考图中的银色唇釉",
   referenceFileName: "silver-lip-gloss.png"
@@ -87,6 +94,8 @@ assert.match(editor, /data-layer-reference="material-2"/,
   "the selected layer editor must accept a dedicated product reference image");
 assert.match(editor, /data-layer-generate="material-2"/,
   "the selected layer editor must expose isolated layer generation");
+assert.match(editor, /data-layer-delete="material-2"/,
+  "the selected layer editor must provide a direct way to delete the current material");
 assert.match(editor, /data-layer-model="material-2"/,
   "the selected model selector must belong to the current layer");
 

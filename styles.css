@@ -15586,6 +15586,8 @@ body[data-view="templateApply"] .template-apply-view.active {
 .template-apply-layer-generate { min-height: 34px; border: 0; border-radius: 9px; color: #fff; background: #5d77d1; font-size: 11px; font-weight: 800; cursor: pointer; }
 .template-apply-layer-generate:disabled { cursor: wait; opacity: .55; }
 .template-apply-layer-generation-status { margin: 0; color: #8c97aa; font-size: 10px; line-height: 1.5; }
+.template-apply-layer-delete { justify-self: start; padding: 0; border: 0; color: #c75d68; background: transparent; font-size: 11px; cursor: pointer; }
+.template-apply-layer-delete:hover { color: #a94350; text-decoration: underline; }
 .template-apply-set-layer-item { display: flex; justify-content: space-between; padding: 7px 8px; border-radius: 7px; color: #6c7892; background: #f6f8fc; font-size: 11px; }
 .template-apply-set-layer-item small { color: #b0b8c7; }
 .template-apply-set-footer { display: flex; align-items: center; gap: 12px; padding: 14px 0 2px; border-top: 1px solid rgba(213, 220, 234, .9); color: #8d98ad; font-size: 11px; }

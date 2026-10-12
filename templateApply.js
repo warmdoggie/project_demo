@@ -313,6 +313,7 @@
         </div>
         <button type="button" class="template-apply-layer-generate" data-layer-generate="${escapeHtml(layer.id)}"${layer.generating ? " disabled" : ""}>${layer.generating ? "正在生成…" : "生成并替换此图层"}</button>
         <p class="template-apply-layer-generation-status" data-layer-status="${escapeHtml(layer.id)}">${escapeHtml(layer.generationStatus || "只修改当前图层，不改变其他图层。")}</p>
+        <button type="button" class="template-apply-layer-delete" data-layer-delete="${escapeHtml(layer.id)}">删除图层</button>
       </section>`;
   }
 
@@ -413,6 +414,12 @@
     if (targetIndex < minimumIndex || targetIndex >= next.length || targetIndex === index) return next;
     [next[index], next[targetIndex]] = [next[targetIndex], next[index]];
     return next;
+  }
+
+  function removeTemplateCanvasLayer(layers = [], layerId) {
+    return (Array.isArray(layers) ? layers : []).filter((layer) => (
+      layer.id !== layerId || layer.type === "background"
+    ));
   }
 
   function updateTemplateCanvasLayer(layers = [], layerId, changes = {}) {
@@ -1728,6 +1735,20 @@
     setLayerEditor.addEventListener("click", (event) => {
       const pasteTarget = event.target.closest("[data-layer-paste]");
       if (pasteTarget) pasteTarget.focus();
+      const deleteButton = event.target.closest("[data-layer-delete]");
+      if (deleteButton) {
+        const context = selectedCanvasContext(deleteButton.dataset.layerDelete);
+        if (!context.template || !context.layer || context.layer.type === "background") return;
+        const layerIndex = context.layers.findIndex((layer) => layer.id === context.layer.id);
+        const nextLayers = removeTemplateCanvasLayer(context.layers, context.layer.id);
+        const nextSelection = nextLayers[Math.min(layerIndex, nextLayers.length - 1)]?.id || "";
+        state.update({
+          canvasLayers: { ...state.get().canvasLayers, [context.key]: nextLayers },
+          selectedCanvasLayerIds: { ...state.get().selectedCanvasLayerIds, [context.key]: nextSelection }
+        });
+        renderSetWorkspace(context.template, context.pageIndex);
+        return;
+      }
       const generateButton = event.target.closest("[data-layer-generate]");
       if (generateButton) void generateCanvasLayer(generateButton.dataset.layerGenerate);
     });
@@ -1993,6 +2014,7 @@
     scaleTemplateCanvasLayer,
     resizeTemplateCanvasLayer,
     reorderTemplateCanvasLayer,
+    removeTemplateCanvasLayer,
     updateTemplateCanvasLayer,
     buildTemplateCanvasExportPlan,
     buildTemplateLayerPrompt,
