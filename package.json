@@ -6,6 +6,8 @@
     "verify:template-apply-ui": "node server/scripts/verifyTemplateApplyUi.js",
     "verify:template-apply-refresh": "node server/scripts/verifyTemplateApplyRefresh.js",
     "verify:template-workflow": "node server/scripts/verifyTemplateWorkflow.js",
+    "verify:template-canvas-editing": "node server/scripts/verifyTemplateCanvasEditing.js",
+    "verify:template-layer-generation": "node server/scripts/verifyTemplateLayerGeneration.js",
     "start": "node server/index.js",
     "dev": "node server/index.js",
     "load:suite": "node tools/suite-load-test/run.js",

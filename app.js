@@ -1256,6 +1256,7 @@ function showView(requestedName) {
   if (name === "templateApply" && !templateApplyWorkspace) {
     templateApplyWorkspace = window.FrameTemplateApply?.mount({
       root: views.templateApply.el,
+      imageModelSelection,
       generationApi: {
         createTask: (input) => createBackendTask("single", input),
         createAssets: (taskId, assets) => createBackendAssets(taskId, assets),
@@ -3654,8 +3655,12 @@ async function reuseLibraryAssets(taskId, inputId, type, metadata = {}, selected
 }
 
 async function createBackendGeneration(task, assets, input) {
-  const selectedModel = selectedImageModelConfig("singleImageModelSelect");
-  const transparentBackground = document.querySelector("#singleTransparentBackground")?.checked === true;
+  const selectedModel = input.modelConfig?.model
+    ? { ...input.modelConfig }
+    : selectedImageModelConfig("singleImageModelSelect");
+  const transparentBackground = input.transparentBackground === true
+    ? window.FrameImageModelSelection?.supportsTransparentBackground?.(selectedModel.model) === true
+    : document.querySelector("#singleTransparentBackground")?.checked === true;
   const data = await apiRequest(`/api/tasks/${task.id}/generation-jobs`, {
     method: "POST",
     body: {

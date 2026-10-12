@@ -332,7 +332,10 @@
                 <section class="template-apply-set-canvas-panel" aria-label="套图画布">
                   <div class="template-apply-set-canvas-toolbar">
                     <span id="templateApplySetCanvasLabel">新建画布</span>
-                    <span class="template-apply-set-canvas-note">空白画布 · 从左侧素材开始组合</span>
+                    <div class="template-apply-set-canvas-actions">
+                      <span class="template-apply-set-canvas-note">空白画布 · 从左侧素材开始组合</span>
+                      <button type="button" id="templateApplySetExport">导出当前图片</button>
+                    </div>
                   </div>
                   <div class="template-apply-set-canvas" id="templateApplySetCanvas">
                     <img id="templateApplySetCanvasImage" alt="当前套图页面">
@@ -349,12 +352,12 @@
                     <small>可见与顺序</small>
                   </div>
                   <div class="template-apply-set-layer-list" id="templateApplySetLayerList"></div>
+                  <div id="templateApplySetLayerEditor"></div>
                 </aside>
               </div>
               <footer class="template-apply-set-footer">
                 <button type="button" class="template-apply-set-back" id="templateApplySetBack">返回模板库</button>
-                <span>当前只搭建套图编辑界面，元素素材与生成功能将在下一步接入。</span>
-                <button type="button" class="template-apply-set-next" id="templateApplySetNext" disabled>下一步：接入元素</button>
+                <span id="templateApplySetFooterStatus">选择素材加入画布，在右侧调整图层或单独生成。</span>
               </footer>
             </section>
             <div class="template-apply-modal-content">

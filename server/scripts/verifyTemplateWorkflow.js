@@ -31,6 +31,7 @@ for (const required of [
   'id="templateApplySetCanvas"',
   'id="templateApplySetLayerLibrary"',
   'id="templateApplySetLayerList"'
+  ,'id="templateApplySetLayerEditor"'
 ]) {
   assert.equal(html.includes(required), true, `workflow UI must include ${required}`);
 }
@@ -163,6 +164,10 @@ assert.match(controllerSource, /renderGeneratedResults/,
   "completed template results must be rendered in the template modal");
 assert.match(appSource, /generationApi:\s*\{/,
   "the application must inject the existing backend generation chain");
+assert.match(appSource, /imageModelSelection,\s*generationApi:/,
+  "the template workspace must receive the shared provider and model selector");
+assert.match(appSource, /input\.modelConfig\?\.model[\s\S]*input\.modelConfig[\s\S]*selectedImageModelConfig/,
+  "layer generation must submit the provider and model chosen for that layer");
 assert.equal(html.includes('id="templateApplyReplaceProduct"'), false,
   "product replacement is mandatory and must not be shown as a checkbox");
 const fixedPrompt = controller.buildTemplatePrompt({

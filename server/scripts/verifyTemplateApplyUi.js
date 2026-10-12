@@ -22,6 +22,7 @@ for (const required of [
   'id="templateApplySetMaterialLibrary"',
   'id="templateApplySetMaterials"',
   'id="templateApplySetCanvas"',
+  'id="templateApplySetExport"',
   'id="templateApplySetLayerLibrary"',
   'id="templateApplySetLayerList"',
   'id="templateApplyProductInput"',
@@ -44,6 +45,7 @@ for (const required of [
   ".template-apply-modal-upload",
   ".template-apply-set-workspace",
   ".template-apply-set-canvas",
+  ".template-apply-layer-editor",
   ".template-apply-set-layer-library",
   ".template-apply-set-page-rail",
   ".template-apply-set-material-library"
@@ -70,6 +72,12 @@ assert.match(css, /\.template-apply-set-page-panel[\s\S]*?overflow-y: auto;/,
   "set page rail must be vertically scrollable");
 assert.match(css, /\.template-apply-set-page-panel::\-webkit-scrollbar[\s\S]*?width: 7px;/,
   "set page rail must expose a visible scrollbar");
+assert.equal(css.includes(".template-apply-set-canvas img {"), false,
+  "canvas preview styling must not leak shadows or size limits onto material layer images");
+assert.equal(css.includes(".template-apply-set-canvas > img {"), true,
+  "canvas preview styling must target only the direct preview image");
+assert.match(css, /\.template-apply-set-canvas \{[\s\S]*?aspect-ratio: 1 \/ 1;/,
+  "the editable canvas must remain square so direct manipulation matches the exported image");
 assert.equal(css.includes("width: min(78%, 980px);"), false,
   "single conversation composer must keep its original horizontal length");
 assert.equal(css.includes(".single-conversation-composer textarea {\n  padding: 10px 12px;"), true,
@@ -82,6 +90,7 @@ for (const required of [
   "renderTemplateGallery",
   "renderTemplatePages",
   "renderTemplateSetWorkspace",
+  "buildTemplateCanvasExportPlan",
   "openTemplateWorkspace",
   "openTemplate",
   "createTemplateApplyState",
@@ -118,6 +127,12 @@ assert.match(controller, /setCanvasLayers\.addEventListener\("pointerdown"/,
   "canvas material layers must start a pointer drag");
 assert.match(controller, /moveTemplateCanvasLayer\(drag\.startLayers/,
   "canvas dragging must persist movement in canvas coordinates");
+assert.match(controller, /setLayerEditor\.addEventListener\("input"/,
+  "selected layer editing must persist scale and prompt changes");
+assert.match(controller, /setLayerList\.addEventListener\("click"/,
+  "the layer panel must select, reorder, hide and lock canvas layers");
+assert.match(controller, /generateCanvasLayer/,
+  "a selected canvas layer must be independently generatable");
 assert.equal(controller.includes('<span>${escapeHtml(layer.name)}</span>'), false,
   "canvas layers must not render overlay labels on top of materials");
 assert.equal(css.includes('.template-apply-set-canvas .template-apply-layer-object.is-selected'), true,
