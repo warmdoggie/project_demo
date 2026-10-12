@@ -272,19 +272,15 @@
   }
 
   function renderTemplateLayers(layers = [], selectedId = "") {
-    return layers.map((layer) => `
+    return layers.map((layer, index) => {
+      const label = `图层 ${String(index + 1).padStart(2, "0")}`;
+      return `
       <div class="template-apply-layer-row${layer.id === selectedId ? " is-selected" : ""}" data-layer-id="${escapeHtml(layer.id)}">
-        <button type="button" class="template-apply-layer-select" data-layer-select="${escapeHtml(layer.id)}">
-          <span class="template-apply-layer-name"><i aria-hidden="true">${layer.locked ? "锁" : "层"}</i>${escapeHtml(layer.name)}</span>
+        <button type="button" class="template-apply-layer-select" data-layer-select="${escapeHtml(layer.id)}" aria-label="${label}">
+          <span class="template-apply-layer-name">${label}</span>
         </button>
-        <span class="template-apply-layer-controls">
-          ${layer.type === "background" ? "" : `<button type="button" data-layer-action="raise" data-layer-id="${escapeHtml(layer.id)}" aria-label="上移${escapeHtml(layer.name)}">↑</button>
-          <button type="button" data-layer-action="lower" data-layer-id="${escapeHtml(layer.id)}" aria-label="下移${escapeHtml(layer.name)}">↓</button>`}
-          <button type="button" data-layer-action="visibility" data-layer-id="${escapeHtml(layer.id)}" aria-label="${layer.visible === false ? "显示" : "隐藏"}${escapeHtml(layer.name)}">${layer.visible === false ? "隐" : "显"}</button>
-          <button type="button" data-layer-action="lock" data-layer-id="${escapeHtml(layer.id)}" aria-label="${layer.locked ? "解锁" : "锁定"}${escapeHtml(layer.name)}">${layer.locked ? "锁" : "开"}</button>
-          <span class="template-apply-layer-badge ${layer.editable ? "is-editable" : ""}">${layer.editable ? "可替换" : "固定"}</span>
-        </span>
-      </div>`).join("");
+      </div>`;
+    }).join("");
   }
 
   function renderTemplateLayerEditor(layer) {

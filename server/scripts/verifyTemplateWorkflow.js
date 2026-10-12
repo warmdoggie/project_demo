@@ -62,8 +62,10 @@ const canvasWorkspace = controller.renderTemplateSetWorkspace({
 ], "material-1");
 assert.match(canvasWorkspace.canvas, /data-canvas-layer-id="material-1"/,
   "canvas should render a clicked material as a layer");
-assert.match(canvasWorkspace.layers, /素材 01/,
-  "layer panel should list the clicked material layer");
+assert.match(canvasWorkspace.layers, />图层 02</,
+  "layer panel should assign the clicked material a simple sequential label");
+assert.equal(canvasWorkspace.layers.includes("素材 01"), false,
+  "layer panel should not expose the material source name");
 assert.equal(setWorkspace.elements.includes("待接入"), true,
   "set workspace must show fixed element placeholders before assets are connected");
 

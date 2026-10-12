@@ -54,10 +54,18 @@ assert.equal(layerPrompt,
   "the layer prompt must narrowly edit one isolated element and preserve compositing compatibility");
 
 const layerList = controller.renderTemplateLayers(original, "material-2");
-assert.match(layerList, /data-layer-action="raise"/,
-  "each editable material must expose a raise-layer action");
-assert.match(layerList, /data-layer-action="lower"/,
-  "each editable material must expose a lower-layer action");
+assert.match(layerList, />图层 01</,
+  "the layer panel must show a simple sequential label for the background");
+assert.match(layerList, />图层 02</,
+  "the layer panel must show a simple sequential label for the first material");
+assert.match(layerList, />图层 03</,
+  "the layer panel must show a simple sequential label for the selected material");
+assert.equal(layerList.includes("素材 02"), false,
+  "the layer panel must not expose source material names");
+assert.equal(/<i\b/.test(layerList), false,
+  "the layer panel must not add type or lock icons beside the simple labels");
+assert.equal(layerList.includes("data-layer-action"), false,
+  "the layer panel must keep its default view free of per-layer control buttons");
 
 const canvasLayers = controller.renderTemplateCanvasLayers(original, "material-1");
 assert.equal((canvasLayers.match(/data-layer-resize-handle=/g) || []).length, 4,
