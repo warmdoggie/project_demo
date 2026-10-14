@@ -1772,6 +1772,8 @@
       const layers = getCanvasLayers(template, pageIndex);
       const layer = layers.find((item) => item.id === target.dataset.canvasLayerId);
       if (!layer || layer.locked) return;
+      setCanvas.tabIndex = -1;
+      setCanvas.focus({ preventScroll: true });
       canvasDrag = {
         pointerId: event.pointerId,
         template,
@@ -1947,6 +1949,17 @@
       if (event.target === modal) closeModal();
     });
     root.ownerDocument?.addEventListener("keydown", (event) => {
+      if (event.key === "Backspace") {
+        if (!root.classList.contains("active") || setWorkspace.hidden || event.defaultPrevented || event.isComposing
+          || event.repeat || event.ctrlKey || event.metaKey || event.altKey) return;
+        if (event.target?.isContentEditable
+          || event.target?.closest?.("input, textarea, select, [role='textbox']")) return;
+        const deleteButton = setLayerEditor.querySelector("[data-layer-delete]");
+        if (!deleteButton) return;
+        event.preventDefault();
+        deleteButton.click();
+        return;
+      }
       if (event.key !== "Escape" || modal.hidden) return;
       if (!pagePreview.hidden) closePagePreview();
       else closeModal();

@@ -97,13 +97,9 @@
 
   async function deleteWorkspaceEntry({ remove, commit = async () => {}, discard = async () => {}, onDeleted, refresh }) {
     await remove();
+    await discard();
     await commit();
     let syncError = null;
-    try {
-      await discard();
-    } catch (error) {
-      syncError = error;
-    }
     try {
       await onDeleted();
     } catch (error) {

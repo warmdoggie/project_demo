@@ -1070,3 +1070,16 @@ Search by the visible message first, then by module, workflow, status code, or s
 - Evidence: Inspected PostgreSQL task/error-event records for `error_1788416619870_1e9f815be907`; confirmed `asset_1788344315621_882ef41528a6` retained a local object key while its object and metadata were absent; observed the Generation Job regression fail before the repair and pass afterward on `2026-09-03`.
 - Confirmed: `2026-09-03`
 - Supersedes: None
+## 对话单图反复产生空草稿，删除当前草稿后跳回首页
+
+- Module: `app.js`, `singleConversationWorkspace.js`, `workspaceCoordinator.js`, `workspaceTaskList.js`
+- Trigger: 重新登录后点击对话单图导航，或删除当前对话草稿。
+- Error signature: 侧栏积累“未命名对话式单图”；删除后切换到首页；删除界面提交期间旧工作区保存可能重新写入已删除草稿。
+- Misleading wrapper: 删除界面已更新，但旧工作区身份尚未撤销。
+- Root cause: 导航直接调用新建草稿；删除回调固定进入 `request`；删除流程先提交界面变化再撤销协调器中的任务身份，留下旧视图保存窗口。
+- Fix: 导航恢复最近已有对话，无历史时使用不持久化的空白输入区；首次发送携带输入与附件创建协调草稿；删除先撤销工作区再提交界面，留在对话模块；空白输入区不清理其他对话的内存分区。
+- Regression test: `server/scripts/verifyConversationDraftLifecycle.js` 覆盖重复进入不创建草稿、恢复已有任务、首发输入投影和删除提交期间不重建草稿；`server/scripts/verifySingleConversationContext.js` 覆盖首发附件保留、空白输入区清空及其他任务状态保留。输入投影和删除时序断言均在修复前失败、修复后通过。
+- Verification: `npm.cmd run verify:multi-task-workspace-ui`; `npm.cmd run verify:workspace-coordinator`; `npm.cmd run verify:single-conversation`; `npm.cmd run verify:workspace-drafts`; `node server/scripts/verifySingleConversationPromptUi.js`; `node server/scripts/verifySidebarNavigation.js`; `git diff --check`。
+- Evidence: 2026-10-14 本地工作树自动回归；未部署，未修改线上数据。
+- Confirmed: 2026-10-14
+- Supersedes: None

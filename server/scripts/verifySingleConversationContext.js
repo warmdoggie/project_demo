@@ -327,6 +327,7 @@ async function verifyGeneratedConversationImageOpensPreview() {
   const polledJobIds = [];
   let holdNextPoll = false;
   let releasePendingPoll = null;
+  const initialDrafts = [];
 
   global.document = {
     createElement(tagName) {
@@ -343,6 +344,10 @@ async function verifyGeneratedConversationImageOpensPreview() {
     const previewCalls = [];
     const downloadedVersionIds = [];
     const controller = require("../../singleConversationWorkspace.js").mount({
+      ensureDraft: async (projection) => {
+        initialDrafts.push(projection);
+        controller.restoreDraft({ id: "first-send-draft", ...projection });
+      },
       root: { querySelector: (selector) => elements[selector.slice(1)] },
       request: async (url, options = {}) => {
         if (url === "/api/tasks") return { task: { id: "task_preview" } };
@@ -422,7 +427,12 @@ async function verifyGeneratedConversationImageOpensPreview() {
       "P-image cards should show only the short P label instead of the uploaded file identifier"
     );
 
+    assert.equal(initialDrafts.length, 0, "Opening and attaching an image must not create an empty task");
     await elements.singleConversationForm.dispatch("submit", { preventDefault() {} });
+    assert.equal(initialDrafts.length, 1, "The first send must create a coordinated draft");
+    assert.equal(initialDrafts[0].formState.promptText, "Create the first image");
+    assert.equal(initialDrafts[0].formState.conversationState.fixedFiles.length, 1,
+      "Lazy creation must preserve the attached reference image");
     assert.deepEqual(submittedGenerationConfigs[0].modelConfig, {
       provider: "apimart",
       size: "9:16",
@@ -606,6 +616,14 @@ async function verifyGeneratedConversationImageOpensPreview() {
       "Create the product hero",
       "Move the product to the right"
     ], "Reopening a conversation must restore prompts from generation jobs when no revision request exists");
+    controller.openEmpty();
+    assert.equal(elements.singleConversationPrompt.value, "", "Deleted conversation content must leave the composer");
+    assert.equal(controller.getState().turns.length, 0);
+    controller.openServerTask({
+      task: { id: "task_form_a", workflowType: "single_conversation" }, assets: [], versions: [], jobs: []
+    }, { workspaceRef: { source: "server-task", id: "task_form_a", workflowType: "single_conversation" } });
+    assert.equal(elements.singleConversationPrompt.value, "Unsent A",
+      "Opening an empty composer must not purge another conversation's draft state");
   } finally {
     global.document = originalDocument;
     global.FormData = originalFormData;

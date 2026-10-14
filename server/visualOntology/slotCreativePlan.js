@@ -1,8 +1,8 @@
 const { createHttpError } = require("../utils/errors");
+const { suiteUserMessage, requestSuiteCompletion } = require("../agents/suiteVisualContext");
 const { assertPromptRoleReady } = require("../config/promptModelRoles");
 const { contractInstruction } = require("../agents/promptResponseContracts");
 const { runPromptContract } = require("../agents/promptContractRunner");
-const { requestStructuredChatCompletionWithConfig } = require("../agents/openaiCompatibleTemuPromptAgent");
 const { cardSemanticFingerprint } = require("./slotRoleCards");
 const { REPAIR_INSTRUCTION } = require("../agents/exampleGuard");
 const { getOntologyCatalog } = require("./ontologyCatalog");
@@ -33,7 +33,7 @@ const { validateAnnotationValuesForFields } = require("./annotationSchema");
  * model invented is dropped with a warning. Nothing here throws because a proposal was imperfect.
  */
 
-const SLOT_CREATIVE_PLAN_VERSION = "slot-creative-plan-v1";
+const SLOT_CREATIVE_PLAN_VERSION = "slot-creative-plan-v2";
 /**
  * `productPlacement` is required and separate from `layoutGrammar` on purpose.
  *
@@ -72,7 +72,7 @@ const SLOT_CREATIVE_PLANS_SCHEMA_EXAMPLE = Object.freeze({
       productBase: "<what supports or grounds the product; use none when appropriate>",
       props: ["<a prop justified by this slot and brief; otherwise return an empty array>"],
       graphicTreatment: "<the slot-specific use of the suite's graphic language>",
-      themeExpression: "<how this frame expresses the user's named theme through its own scene, light, material, person or graphic treatment>"
+      themeExpression: "<the specific visible cue already placed in this frame's setting, props or graphics that makes the user's named theme recognisable; palette or lighting alone is insufficient>"
     }
   }]
 });
@@ -84,7 +84,15 @@ const REQUIRED_PLAN_KEYS = Object.freeze([
 const SLOT_CREATIVE_POLICY = [
   "You plan six product images that belong to one suite and must not look like the same image six times.",
   "Each slot has a fixed job, obligations and a reading order. Honour those; they are not negotiable.",
+  "Preserve instruction scope. A subject, pose, scene or layout requested specifically for one slot applies only to that slot. For example, a model holding the product requested for usage_scene must not turn hero and core_selling_point into duplicate lifestyle portraits. Their own product and evidence priorities still govern those frames.",
+  "You arrange copy but do not write it: a separate copy layer supplies all headlines, captions and state labels. Do not invent or quote literal on-image text in any expression; describe its placement instead. The exact product brand wordmark is the only identity-text exception. A comparison shows untreated and treated states of the same subject, never an invented ordinary/standard product versus this product.",
+  "slotCopy contains the actual copy already written for this round. Plan the visible evidence and a readable location for EVERY supplied supporting caption, in the same order where it describes actions. Match the specific physical component named by the copy: a spoolie closeup does not demonstrate a flat dual-sided comb. Do not quote or rewrite captions in expressions; refer to their role or index. If a claim names multiple parts, show the corresponding parts with their own detail views instead of collapsing them into one unrelated macro.",
+  "For each supplied core_selling_point sellingPoints group, reserve one aligned row or clearly separated block with a small matching line icon, its exact bold title and its exact smaller lighter explanation. Keep groups distinct, readable and tied to the approved proof. Do not add a group, icon badge claim or literal text beyond the supplied copy.",
+  "For each supplied core_selling_point sellingPoints group, reserve one aligned row or clearly separated block with a small matching line icon, its exact bold title and its exact smaller lighter explanation. Keep groups distinct, readable and tied to the approved proof. Do not add a group, icon badge claim or literal text beyond the supplied copy.",
+  "For an ordered usage sequence, the number and order of panels must equal the supplied action captions. Two action captions mean two demonstrated actions, not a stock three-step tutorial. Do not add an uncaptioned preparation panel or duplicate an action merely to fill the layout. Place the exact brand wordmark legibly as a graphic mark whenever packaging is absent or cannot read, including tool-only details and action panels.",
+  "Minimalism means disciplined commercial information, not an empty poster. Keep a strong product or evidence anchor, a clear purchase reason and useful supporting detail. Use grouped closeups, subtle leaders, clean comparison panels or action sequences when they explain this product; their use is a design choice, not a required template. Whitespace separates information rather than replacing it. Do not reduce the product to a small lower-corner object under a huge headline unless the user specifically requests that composition.",
   "The user's creativeBrief is the highest-priority visual specification. Every explicit request and prohibition in it overrides suite diversity, slot defaults, styleContract suggestions, props, backgrounds, graphics and typography. Add only what the brief leaves open.",
+  "Physical props are opt-in: default to an empty props list unless the user requested the object or it is a confirmed part of the product or necessary evidence. Never add generic makeup mirrors, vanity decor, cosmetic trays, flowers, unrelated packaging or countertops just because the item is a beauty product. If the user locks a pure white background, use only #FFFFFF across the full frame; no environment or prop may introduce another surface or background colour.",
   "User negatives are boundaries written by the user, not visual presets. Respect their wording across every slot and invent an alternative visual method whenever a familiar method is excluded; never answer an exclusion by repeating the excluded element as a requirement.",
   "The suite style is already decided and shared. Do not restate it, and do not invent a different style.",
   "Read creativeBrief for meaning, not merely for colour and mood. When it names a theme, occasion, place, era or cultural atmosphere, translate that idea into unmistakable visible evidence through the existing layout, setting, props and graphic-treatment decisions. Palette and mood alone do not fulfil a named theme. Choose the visual cues yourself instead of following a stock checklist, distribute them across the suite, and do not repeat every cue in every frame.",
@@ -93,10 +101,14 @@ const SLOT_CREATIVE_POLICY = [
   "Return exactly one plan for EVERY slot listed in the task, in the same order. Never skip a slot and never stop early.",
   "Each plan's slotId must repeat the slot's slotType verbatim (for example hero or usage_scene). The slotInstanceId is not a valid slotId.",
   "Plan the six frames as a set: do not reuse the same dominant composition, product staging or graphic device in two slots. Achieve variety through your own art direction, never by selecting from a closed menu.",
+  "Give each requested role a visibly different subject emphasis and evidence carrier: hero is the full identifiable product and purchase reason; core_selling_point is the approved benefit with a distinct proof detail; dimensions is the actual supplied specification; comparison is two controlled states of one subject; product_detail is a close view of physical construction; usage_scene is the real application action. Change the dominant crop, camera distance, arrangement or graphic structure between slots, not just the headline. Do not make up claims or specification values to fill a role. If two roles would show the same evidence, reframe one around its own job rather than repeating it.",
+  "Audit core_selling_point against product_detail before returning: they must not both be a full tool plus the same component macros and captions. Core should visualise the supported user benefit or practical function; detail should locate and explain the actual construction. Shared colours or line weights are fine, repeated evidence and dominant arrangement are not. Apply this distinction only to slots present in the task.",
+  "When both core_selling_point and product_detail are present, core must show its approved practical function or outcome on the product's real application target, not an isolated component catalogue. Do not use magnified crops, circles, inset panels or leader-line part callouts in core; reserve that evidence style for product_detail. The core image should make the target/action/result the dominant visual, with only the product scale needed to identify the tool. Product_detail owns the close-up views of construction.",
   "Treat styleContract.graphicLanguage as a vocabulary to reinterpret, not a literal overlay to copy six times. Give every slot its own graphicTreatment and its own brand-wordmark integration; vary form, scale, path and placement while preserving the shared visual character.",
   "variations is a legacy compatibility field. Return it as an empty array for every plan.",
   "For the expressive axes write your own concrete wording: the layout grammar, what the product rests on, which props appear (if any), and how graphics are layered. Describe the intended result precisely enough to draw it.",
-  "For every slot, write a distinct themeExpression explaining how that frame expresses the user's named theme through its own scene, light, material, person or graphic treatment. Preserve the meaning of the theme, but do not turn it into a fixed prop checklist or repeat one cue in every frame.",
+  "When the user names a theme, every selected frame—including comparison, macro detail and specification—needs a specific recognisable visible cue. Place it concretely in the setting, props or graphics without covering product evidence or copy, then name that same cue in themeExpression. Dark gradients, dramatic light, colour shifts, editorial tension and atmosphere alone do not fulfil a named theme. Choose cues fitting this brief and its exclusions, not a stock checklist. When the brief only requests an aesthetic such as minimalism, do not invent a seasonal theme.",
+  "A concrete cue must identify the named theme rather than just its season: for Halloween, a bat silhouette or carved-pumpkin shadow can be recognisable, whereas an autumn leaf or dark gradient alone cannot. These illustrate the recognition test, not a menu to copy. For a technical comparison, put the recognisable cue in a margin or backdrop while keeping both compared states equally lit and undisturbed.",
   "Prefer specific over tidy: '产品压在右下角，标题沿左上角斜向排开' beats '非对称构图'.",
   "**The example in the contract shows structure only.** It belongs to a different product and an unrelated brief. Do not reuse its props, its layout wording, its support surface or its graphic treatment — choose what fits THIS suite's brief, and choose nothing where nothing fits. An empty props list is a valid answer; a borrowed prop is not.",
   "Give a one-sentence rationale per slot saying how that image achieves its job.",
@@ -194,6 +206,9 @@ function buildSlotCreativeTask(briefs, contract, input = {}) {
   return {
     kind: "slot_creative_plans",
     creativeBrief: text(contract?.userStyleBrief),
+    aspectRatio: input.aspectRatio || "1:1",
+    correctionFeedback: input.correctionFeedback || [],
+    slotCopy: input.slotCopy || {},
     styleContract: contract,
     productContext: {
       productName: text(suppliedFacts.productName),
@@ -476,7 +491,7 @@ async function planSlotCreatives(input = {}, options = {}) {
   const briefs = buildSlotCreativeBriefs(input);
   const task = buildSlotCreativeTask(briefs, input.contract, input);
   const config = options.config || assertPromptRoleReady("layout_planner");
-  const request = options.requestCompletion || ((messages, requestConfig = config) => requestStructuredChatCompletionWithConfig(messages, requestConfig));
+  const request = options.requestCompletion || ((messages, requestConfig = config) => requestSuiteCompletion(messages, requestConfig));
   let raw = null;
   let provenance = { provider: text(config?.provider), model: text(config?.model) };
   let repaired = false;
@@ -484,7 +499,7 @@ async function planSlotCreatives(input = {}, options = {}) {
   try {
     const first = await requestCreativeCompletion([
       { role: "system", content: `${SLOT_CREATIVE_POLICY} ${contractInstruction("slot_creative_plans", SLOT_CREATIVE_PLANS_SCHEMA_EXAMPLE)}` },
-      { role: "user", content: JSON.stringify(task) }
+      suiteUserMessage(task, input.visualContext)
     ], request, config);
     provenance = safeProvenance(first.data, config);
     const contracted = await runPromptContract({
@@ -494,7 +509,7 @@ async function planSlotCreatives(input = {}, options = {}) {
       repair: async ({ rawResponse, issues }) => {
         const repairedCall = await requestCreativeCompletion([
           { role: "system", content: `${SLOT_CREATIVE_POLICY} ${REPAIR_INSTRUCTION} ${contractInstruction("slot_creative_plans", SLOT_CREATIVE_PLANS_SCHEMA_EXAMPLE)}` },
-          { role: "user", content: JSON.stringify({ task, rawResponse, issues }) }
+          suiteUserMessage({ task, rawResponse, issues }, input.visualContext)
         ], request, config);
         return repairedCall.rawContent;
       }

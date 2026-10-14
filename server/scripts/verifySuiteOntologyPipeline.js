@@ -478,23 +478,12 @@ function verifySupplementDelivery() {
   eq(composeSuiteStyleInput({ brief: "八个字够了吧", supplement: ` ${tricky} ` }).includes(tricky), true,
     "只去掉补充提示词两端的空白");
 
-  // 长度上限：风格契约对 userStyleBrief 的硬上限是 2000 字，两个框各 1000 字 + 小标题会超。
   const composedLong = composeSuiteStyleInput({ brief: "a".repeat(1000), supplement: "b".repeat(1000) });
-  eq(composedLong.length, SUITE_STYLE_INPUT_LIMIT, `拼出来的风格输入封在 ${SUITE_STYLE_INPUT_LIMIT} 字以内`);
-  eq(composedLong.startsWith("a".repeat(1000)), true, "封顶封在尾巴上，风格简报第一位、一个字都不少");
-  ok(composedLong.includes(SUPPLEMENT_HEADING), "被截的那一份也还带着小标题，看得出第二段是什么");
-  ok(SUITE_STYLE_INPUT_LIMIT <= 2000, "这个上限不超过风格契约自己的 2000 字");
-
-  // 用真实的契约校验证明「封顶封对了」：2000 字收下，2001 字直接拒。
-  const base = contract();
-  assert.doesNotThrow(() => validateSuiteStyleContract({ ...base, userStyleBrief: composedLong }),
-    "封顶之后的风格输入能通过契约校验");
-  throws(
-    () => validateSuiteStyleContract({ ...base, userStyleBrief: "x".repeat(2001) }),
-    (error) => error?.details?.contractCode === "SUITE_STYLE_TEXT_TOO_LONG",
-    "而 2001 字会被契约直接拒掉 —— 这正是要在这里封顶的原因：被拒之后 L1 会降级成中性默认风格，"
-      + "等于把用户写的风格丢掉"
-  );
+  eq(composedLong.endsWith("b".repeat(1000)), true, "两个输入框满长时仍保留完整补充要求");
+  ok(composedLong.length <= SUITE_STYLE_INPUT_LIMIT, "完整输入在契约上限内");
+  assert.doesNotThrow(() => validateSuiteStyleContract({ ...contract(), userStyleBrief: composedLong }));
+  throws(() => validateSuiteStyleContract({ ...contract(), userStyleBrief: "x".repeat(4097) }),
+    (error) => error?.details?.contractCode === "SUITE_STYLE_TEXT_TOO_LONG", "超长输入被明确拒绝");
 
   // 拼好的风格输入确实交给了 L1：过一遍 L1 的 task 构造器，它仍然逐字保留。
   const l1Task = buildStyleContractTask({ userStyleBrief: composed });

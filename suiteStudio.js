@@ -16,7 +16,7 @@
   // Step · 视觉策划 is the highest-leverage step: the thickness of the style brief decides
   // the quality of the generated suite. It is a free-form brief, never a list of presets.
   const BRIEF_LIMIT = 1000;
-  const BRIEF_MIN_CHARS = 8;
+  const BRIEF_MIN_CHARS = 1;
   const BRIEF_ROWS = 8;
   const BRIEF_PLACEHOLDER = "写清楚风格方向，也要写清楚强度：例如「要大胆、丰富，不要保守」。再点名具体元素：场景要不要真人、要不要道具、背景与配色倾向、必须出现的包装文字。建议写 4 到 8 行。";
   const CLAIM_LIMIT = 200;
@@ -303,7 +303,7 @@
     if (!taskId) throw new Error("缺少套图任务，请重新进入本页再试。");
     if (!productName) throw new Error("请先填写产品名称。");
     if (!brand) throw new Error("请先填写品牌。");
-    if (brief.length < BRIEF_MIN_CHARS) throw new Error(`请先填写风格简报（至少 ${BRIEF_MIN_CHARS} 字）。`);
+    if (brief.length < BRIEF_MIN_CHARS) throw new Error("请先填写风格简报，可直接写主题名称。");
     if (!productAssetIds.length) throw new Error("请先添加至少 1 张产品图。");
 
     const payload = {
@@ -601,7 +601,7 @@
       if (!task?.mode) return "请先选择套图模式";
       if (!tasks.has(task.id)) return null;
       if (planRecord(task.id).brief.trim().length < BRIEF_MIN_CHARS) {
-        return `请先在“基础资料”里填写风格简报（至少 ${BRIEF_MIN_CHARS} 字）`;
+        return "请先在“基础资料”里填写风格简报";
       }
       return null;
     }
@@ -1343,7 +1343,7 @@
     function briefHintCopy(plan) {
       return plan.brief.trim().length >= BRIEF_MIN_CHARS
         ? "已填写，可以进入下一步。"
-        : `必填。写清风格方向与强度（例如「要大胆、丰富，不要保守」），并点名具体元素：场景要不要真人、要不要道具。至少 ${BRIEF_MIN_CHARS} 字。`;
+        : "必填。可直接写主题名称（例如「万圣节」），也可补充场景、元素、字体和禁止项。";
     }
 
     function renderClaimRow(value, index) {
@@ -1953,7 +1953,7 @@
     function preflightError(task, delivery, plan) {
       if (!task?.mode) return "请先选择套图模式。";
       if (!task.productImages.length) return "请先回到「基础资料」添加至少 1 张产品图。";
-      if (plan.brief.trim().length < BRIEF_MIN_CHARS) return `请先回到「基础资料」填写风格简报（至少 ${BRIEF_MIN_CHARS} 字）。`;
+      if (plan.brief.trim().length < BRIEF_MIN_CHARS) return "请先回到「基础资料」填写风格简报。";
       if (!delivery.productName.trim()) return "请先填写产品名称。";
       if (!delivery.brand.trim()) return "请先填写品牌。";
       return null;

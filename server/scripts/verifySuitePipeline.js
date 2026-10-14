@@ -631,17 +631,10 @@ async function main() {
   assert.equal(withoutBrand.prompts.some((prompt) => prompt.imagePrompt.includes("Must be visible in the frame")), false,
     "A product that declares nothing as must-appear claims nothing");
 
-  // The selling-point slot carries a count of ELEMENTS; no other slot carries any quantity.
-  //
-  // The distinction is the whole point: "at least three separate lines" says what has to be present, while
-  // "18 words" says how much space to fill. Gelly rejected the second on 2026-09-14 and it was removed.
-  assert.match(measured.core_selling_point.mustHave.join(" "), /at least three/,
-    "The enumeration obligation is quantified as a number of elements");
-  assert.equal(
-    SUPPORTED_SLOT_IDS.filter((slotId) => /at least (?:three|\d)/.test(measured[slotId].mustHave.join(" "))).join(","),
-    "core_selling_point",
-    "Only the slot whose job is enumeration carries a quantity requirement"
-  );
+  assert.doesNotMatch(measured.core_selling_point.mustHave.join(" "), /at least (?:three|\d)/,
+    "Selling-point evidence follows the supplied claims instead of forcing an invented count");
+  assert.match(measured.core_selling_point.mustHave.join(" "), /supported by supplied facts/,
+    "Each benefit must be supported by the supplied product information");
 
   // --- presentation, after Gelly saw round 2 ------------------------------------------------
   //
@@ -691,7 +684,7 @@ async function main() {
   // ---- compiler input guards --------------------------------------------------------------
   assert.throws(() => compileSlotPrompt({ card: null, plan: assembled.plans[0], contract: style }), /图位卡/, "Compilation requires a card");
   assert.throws(() => compileSuitePrompts({ cards, plans: null, contract: style }), /创意计划/, "Suite compilation requires plans");
-  expectContractCode(() => validateSlotCreativePlan({ ...assembled.plans[0], version: "slot-creative-plan-v2" }), "SLOT_CREATIVE_VERSION_INVALID");
+  expectContractCode(() => validateSlotCreativePlan({ ...assembled.plans[0], version: "slot-creative-plan-v1" }), "SLOT_CREATIVE_VERSION_INVALID");
   expectContractCode(() => validateSlotCreativePlan({ ...assembled.plans[0], locked: [{ fieldId: "D03.F016" }] }), "SLOT_CREATIVE_SCHEMA_INVALID");
   expectContractCode(() => validateSlotCreativePlan({
     ...assembled.plans[0],

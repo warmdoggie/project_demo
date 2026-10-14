@@ -168,13 +168,13 @@ function runGate(input = {}) {
   // while every slot reserves a text area, so an actual ban on copy remains worth reporting. Merely
   // mentioning typography is not enough, though: "no timid or small-scale typography" requires stronger
   // type and is compatible with — indeed depends on — a text slot.
-  const TEXT_NOUN_EN = "(?:text|typography|typeface|lettering|headline|copy)";
+  const TEXT_NOUN_EN = "(?:text|typography|typeface|lettering|headline|copy)(?!\\s+(?:overlapping|covering|obscuring|over|on|across)\\s+(?:the\\s+)?(?:product|label|packaging|subject)\\b)";
   const textBanEn = [
     new RegExp(`\\b(?:no|without)\\s+(?:(?:any|all|visible|readable|rendered|on[- ]image)\\s+)*${TEXT_NOUN_EN}\\b`, "i"),
     new RegExp(`\\b(?:avoid|forbid|ban)\\s+(?:(?:any|all|visible|readable|rendered|on[- ]image)\\s+)*${TEXT_NOUN_EN}\\b`, "i"),
     new RegExp(`\\b(?:never|do\\s+not)\\s+(?:include|use|add|show|render)\\s+(?:(?:any|all|visible|readable|rendered|on[- ]image)\\s+)*${TEXT_NOUN_EN}\\b`, "i")
   ];
-  const textBanZh = /(?:不要|不得|禁止)(?:出现|使用|添加|包含|展示|渲染)?(?:任何|所有|全部|可见的?)?(?:文字排版|文字|排版|字样|字体|文案|标题|刻字)(?!\s*(?:过小|太小|过细|太细|过弱|太弱))/;
+  const textBanZh = /(?:不要|不得|禁止)(?:出现|使用|添加|包含|展示|渲染)?(?:任何|所有|全部|可见的?)?(?:文字排版|文字|排版|字样|字体|文案|标题|刻字)(?!\s*(?:过小|太小|过细|太细|过弱|太弱|遮挡|覆盖))/;
   const textNegatives = (contract.negatives || []).filter((item) => {
     const value = String(item);
     return textBanZh.test(value) || textBanEn.some((pattern) => pattern.test(value));

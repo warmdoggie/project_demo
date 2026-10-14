@@ -402,7 +402,7 @@
     return { addFiles, clearEditRegion, getState: snapshot, removeFile, restore, selectVersion, setEditRegion, submit };
   }
 
-  function mount({ root, request, pollJob, openImage, downloadImage, imageModelSelection, getDraftHandle = () => null }) {
+  function mount({ root, request, pollJob, openImage, downloadImage, imageModelSelection, getDraftHandle = () => null, ensureDraft = async () => {} }) {
     if (!root) throw new TypeError("Conversation workspace root is required");
     const legacyRef = { source: "local-draft", id: "legacy-current", workflowType: "single_conversation" };
     const workspaceStore = createWorkspaceStore();
@@ -1005,10 +1005,29 @@
       event.preventDefault();
       form.requestSubmit();
     });
+    let preparingDraft = false;
     form.addEventListener("submit", async (event) => {
       event.preventDefault();
+      if (!promptInput.value.trim() || submitButton.disabled || preparingDraft) return;
+      const submissionEpoch = lifecycleEpoch;
+      preparingDraft = true;
+      submitButton.disabled = true;
+      try {
+        if (activeRef?.id === legacyRef.id) {
+          const draft = await ensureDraft(captureDraft());
+          if (draft && activeRef?.id !== draft.id) return;
+        }
+        if (submissionEpoch !== lifecycleEpoch) return;
+      } catch (error) {
+        status.textContent = error.message || "新建对话失败，请重试。";
+        submitButton.disabled = false;
+        return;
+      } finally {
+        preparingDraft = false;
+      }
       if (!activeRef) {
         status.textContent = "请先新建或打开一个对话任务。";
+        submitButton.disabled = false;
         return;
       }
       const prompt = promptInput.value.trim();
@@ -1252,6 +1271,10 @@
       workspaceStore.activate(legacyRef, controller.getState());
       renderActiveWorkspace();
     }
+    function openEmpty() {
+      evictWorkspace(legacyRef);
+      restoreDraft({ id: legacyRef.id, formState: {} }, { workspaceRef: legacyRef });
+    }
     return {
       addFiles: (...args) => {
         const snapshot = controller.addFiles(...args);
@@ -1265,6 +1288,7 @@
       evictWorkspace,
       getState: () => controller.getState(),
       openServerTask,
+      openEmpty,
       removeFile: (...args) => {
         const snapshot = controller.removeFile(...args);
         markContextDirty();

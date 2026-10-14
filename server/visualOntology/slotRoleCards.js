@@ -28,7 +28,7 @@ const SUPPORTED_SLOT_IDS = DEFAULT_TEMU_SUITE_TYPES;
  * creative proposals. Nothing here can override a product fact, and nothing here hard-fails a run.
  */
 
-const SLOT_ROLE_CARD_VERSION = "slot-role-card-v1";
+const SLOT_ROLE_CARD_VERSION = "slot-role-card-v2";
 
 /**
  * Copy budgets were widened once the copy layer landed. The earlier 6–12 word slots were sized for "a
@@ -48,11 +48,11 @@ const SLOT_SEMANTICS = Object.freeze({
     productRequired: true,
     expectedLabelCount: null,
     job: "Say what this is and what it feels like within three seconds, and make the viewer want to try it",
-    evidenceForm: "Mood evidence: surface highlight plus colour expression",
+    evidenceForm: "Purchase evidence: a prominent recognisable product plus a concise supported reason to choose it, with relevant physical detail or result when useful",
     readingOrder: Object.freeze(["product", "shade or key claim", "atmosphere"]),
-    mustHave: Object.freeze(["the product itself is visible and identifiable in frame", "the whole product silhouette reads", "the shade is legible", "exactly one product is shown"]),
+    mustHave: Object.freeze(["the product itself is visible and identifiable in frame", "the whole product silhouette reads and is a dominant visual anchor, not a small object beneath an oversized headline", "the defining physical feature or supplied purchase reason is understandable", "exactly one product is shown"]),
     mustNot: Object.freeze(["a second product", "the product in use", "competitor elements"]),
-    textSlot: Object.freeze({ zone: "the open area diagonally opposite the product's weight", maxWords: 14, levels: 3 })
+    textSlot: Object.freeze({ zone: "a clear headline and supporting purchase information balanced against the product", maxWords: 24, levels: 3 })
   }),
   core_selling_point: Object.freeze({
     copyBrief: Object.freeze({
@@ -62,61 +62,44 @@ const SLOT_SEMANTICS = Object.freeze({
     productRequired: true,
     expectedLabelCount: null,
     job: "Make the claim believable rather than merely stated",
-    evidenceForm: "Proof evidence: a visible trace of the texture or ingredient behind the claim",
+    evidenceForm: "Proof evidence: a truthful product detail, construction feature or usage demonstration that directly supports the approved benefit",
     readingOrder: Object.freeze(["product detail", "the visible trace behind the claim", "the claim itself"]),
-    // Quantified on 2026-09-14, and the quantification is the whole story of that afternoon.
-    //
-    // The unquantified version — "a short enumerated set of short lines" — was read as a soft suggestion
-    // and answered with one merged line. What actually made the copy enumerate was a *word count* treated
-    // as a target, and Gelly rejected that outright: "限制到字数了是不是太复杂 …… 这是我们的目的吗". He was
-    // right — eighteen words is an arbitrary volume with nothing to do with the frame's content.
-    //
-    // "At least three separate lines" is a different kind of number. It says what has to be present rather
-    // than how much space to fill, and it is confined to the one slot whose job *is* enumeration. The
-    // distinction is the point: a count of elements is a content obligation, a count of words is not.
-    // Presentation fixed on 2026-09-14 after Gelly saw round 2: "卖点其实不需要写这种序号1.2.3.，卖点写的
-    // 有点小，但都排列出了". The enumeration itself worked — that was the point of this obligation — but
-    // two things about how it landed were wrong, and both came from the wording here.
-    //
-    // "each on its own line" was read as "a numbered list": the copy data has no digits in it at all
-    // (["Non-sticky glaze", "Dual-ended applicators", "Portable slim tube"]) and the generated image came
-    // back numbered 1. 2. 3. — the model turned a line-break instruction into an ordered list.
-    //
-    // "a clear step down" lived in the suite's typography and made the selling points small, which defeats
-    // the slot: these lines are the information the frame exists to carry.
+    // Keep each supported benefit separate and readable. A fixed three-line minimum
+    // makes sparse product briefs invent claims; decorative smears are not universal proof.
     mustHave: Object.freeze([
       "the product itself is visible and identifiable in frame",
       "the detail supporting the claim is sharp",
       "the product is still recognisable",
-      "the selling points appear as at least three separate lines, each unnumbered — no 1. 2. 3., no bullets",
+      "each available approved selling point appears as its own unnumbered group with a small relevant line icon, a short bold summary and a concise lighter-weight explanation; use only distinct benefits supported by supplied facts, never pad a preset count",
+      "each benefit group is paired with relevant visible product detail or usage evidence; align the groups consistently beside a clear product anchor, with no decorative texture unrelated to the claim",
       "those lines are set large enough to read at thumbnail size; they are the information this frame carries, so they are not the smallest type in it"
     ]),
     mustNot: Object.freeze(["a claim the image cannot support", "a second product"]),
-    textSlot: Object.freeze({ zone: "the open area diagonally opposite the detail", maxWords: 18, levels: 3 })
+    textSlot: Object.freeze({ zone: "aligned benefit groups linked to their own evidence beside the product anchor", maxWords: 36, levels: 3 })
   }),
   usage_scene: Object.freeze({
     copyBrief: Object.freeze({
-      instruction: "The headline names the occasion or the moment — when and where this gets used. It sets a scene in a few words and carries no product specification.",
+      instruction: "The headline introduces how to use the product or a meaningful use occasion. Supporting captions explain distinct visible actions in order when the application has multiple actions. Use concise action language tied to the real tool or part; an occasion slogan alone does not explain use.",
       headlineAllowsCode: false
     }),
     productRequired: true,
     expectedLabelCount: null,
-    job: "Let viewers picture themselves using it, so the product belongs to a moment",
-    evidenceForm: "Context evidence: environmental cues the product plausibly shares",
-    readingOrder: Object.freeze(["the atmosphere of the scene", "where the product sits in it", "a hint of use"]),
+    job: "Make the product's use understandable through an actual interaction or a useful action sequence",
+    evidenceForm: "Application evidence: the correct part performing its normal intended action; use ordered closeups when distinct actions need explanation",
+    readingOrder: Object.freeze(["the action or sequence", "the correct component and its application target or output", "the matching concise action captions"]),
     mustHave: Object.freeze([
       "the product itself is visible and identifiable in frame",
-      "visible evidence of how or where the product is used, expressed through a fitting interaction, trace, prop or environmental cue",
+      "visible evidence of the product's normal intended action, including contact for contact tools or the appropriate spray, output or operational state for other products; holding the product nearby alone is insufficient unless the user specifically requests that pose",
       "the product reads at its true real-world scale relative to its surroundings",
       "the product plausibly belongs in the scene",
-      "the occasion is identifiable"
+      "each supplied action caption has a corresponding visible interaction, in order; use a single demonstrative interaction or multiple panels according to the product and brief"
     ]),
     mustNot: Object.freeze(["an environment off-key with the product", "a scene with no evidence of use", "surroundings out of proportion with the product"]),
-    textSlot: Object.freeze({ zone: "an open area of the scene", maxWords: 12, levels: 3 })
+    textSlot: Object.freeze({ zone: "a headline plus readable action captions directly beside their demonstrations", maxWords: 40, levels: 3 })
   }),
   product_detail: Object.freeze({
     copyBrief: Object.freeze({
-      instruction: "The headline names the material, finish or construction this crop is showing. Describe the physical quality, not the shade code.",
+      instruction: "Name the actual part, material or construction being demonstrated. If multiple functional parts are described, provide separate short captions for each so the layout can show each matching closeup. Never call a single spoolie a dual-sided comb/brush.",
       headlineAllowsCode: false
     }),
     productRequired: true,
@@ -124,9 +107,9 @@ const SLOT_SEMANTICS = Object.freeze({
     job: "Give certainty about the object itself: what it looks like and how it feels",
     evidenceForm: "Detail evidence: a magnified crop and the layers of its material",
     readingOrder: Object.freeze(["the product crop", "material and finish detail", "the specification line"]),
-    mustHave: Object.freeze(["the product itself is visible and identifiable in frame", "the crop is sharp enough to read the finish", "texture is visible"]),
+    mustHave: Object.freeze(["the product itself is visible and identifiable in frame", "each part named by the headline or supporting captions has its own matching sharp visible detail", "magnified views can be traced to the correct part on the product through placement, crop context or an unobtrusive leader line"]),
     mustNot: Object.freeze(["a structure that does not match the real product", "distortion from over-retouching"]),
-    textSlot: Object.freeze({ zone: "a margin beyond the crop", maxWords: 14, levels: 2 })
+    textSlot: Object.freeze({ zone: "readable part captions beside the corresponding detail views", maxWords: 30, levels: 3 })
   }),
   comparison: Object.freeze({
     copyBrief: Object.freeze({
@@ -174,11 +157,11 @@ const SLOT_SEMANTICS = Object.freeze({
     }),
     productRequired: true,
     expectedLabelCount: null,
-    job: "State the size and specification so nobody buys the wrong thing",
-    evidenceForm: "Specification evidence: the product and its measurements shown clearly",
-    readingOrder: Object.freeze(["the whole product", "the measurement callouts", "the specification line"]),
-    mustHave: Object.freeze(["the product itself is visible and identifiable in frame", "the product is not stretched out of proportion", "size relationships are readable"]),
-    mustNot: Object.freeze(["an incorrect measurement or callout", "exaggerated perspective"]),
+    job: "State the supplied length, capacity or mass specification so nobody buys the wrong size or quantity",
+    evidenceForm: "Specification evidence: the product and its supplied length, capacity or mass specification shown clearly; capacity and mass are labels, not linear measurements",
+    readingOrder: Object.freeze(["the whole product", "the confirmed specification", "the unit label"]),
+    mustHave: Object.freeze(["the product itself is visible and identifiable in frame", "the product is not stretched out of proportion", "the supplied specification and its unit are legible without inferring any missing measurement"]),
+    mustNot: Object.freeze(["an incorrect measurement or callout", "height or width arrows, rulers or scale bars when only capacity or mass is supplied", "exaggerated perspective"]),
     textSlot: Object.freeze({ zone: "the specification band along the lower edge", maxWords: 16, levels: 3 })
   })
 });

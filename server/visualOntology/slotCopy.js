@@ -2,8 +2,8 @@ const { createHttpError } = require("../utils/errors");
 const { assertPromptRoleReady } = require("../config/promptModelRoles");
 const { contractInstruction } = require("../agents/promptResponseContracts");
 const { runPromptContract } = require("../agents/promptContractRunner");
-const { requestStructuredChatCompletionWithConfig } = require("../agents/openaiCompatibleTemuPromptAgent");
 const { REPAIR_INSTRUCTION } = require("../agents/exampleGuard");
+const { suiteUserMessage, requestSuiteCompletion } = require("../agents/suiteVisualContext");
 
 /**
  * Copy layer — the words that actually appear inside each image.
@@ -24,7 +24,7 @@ const { REPAIR_INSTRUCTION } = require("../agents/exampleGuard");
  * one slogan would defeat the point.
  */
 
-const SLOT_COPY_VERSION = "slot-copy-v1";
+const SLOT_COPY_VERSION = "slot-copy-v2";
 
 // Shape-only on purpose. A completed copy example gives the model product claims and wording to borrow;
 // placeholders describe the response contract without becoming content for an unrelated suite.
@@ -33,6 +33,12 @@ const SLOT_COPY_SCHEMA_EXAMPLE = Object.freeze({
     slotId: "<one of the supplied slots[].slotId values>",
     headline: "<slot-specific headline written only from this product's facts and approved claims>",
     supporting: ["<optional supporting fact; return an empty array when none is justified>"],
+    sellingPoints: [{
+      approvedClaim: "<exact claim copied from approvedClaims>",
+      icon: "<simple relevant line icon, described visually>",
+      title: "<bold concise benefit summary>",
+      explanation: "<short lighter-weight explanation supported by the same approved claim>"
+    }],
     badge: "<optional short badge or an empty string>",
     labels: ["<state label required by this slot, otherwise return an empty array>"]
   }]
@@ -41,8 +47,12 @@ const SLOT_COPY_SCHEMA_EXAMPLE = Object.freeze({
 const COPY_POLICY = [
   "You write the copy that appears inside the images of one product suite for the North American market. Every word is English.",
   "**Write copy for THIS product and THIS brief.** The example in the contract belongs to a different product and an unrelated brief; its wording is not a suggestion and reusing it is a failure.",
-  "Each slot's copy has to do that slot's job. A main image names and places the product; a selling-point image carries the claim; a usage image sets the occasion; a detail image names the material; a comparison image names the axis; a dimensions image labels the numbers. Do not give six slots the same slogan.",
+  "Each slot's copy has to do that slot's job. A main image establishes the product and a purchase reason; a selling-point image explains supported benefits; a usage image explains an actionable interaction or sequence; a detail image names the actual parts being demonstrated; a comparison image names the axis; a dimensions image labels the supplied specifications. Do not give six slots the same slogan.",
+  "Allocate information across the suite before writing. core_selling_point and product_detail must answer different purchase questions: prefer the approved user benefit and its practical evidence for core_selling_point, and component anatomy or construction for product_detail. Do not duplicate the same component headline and supporting list across both. When only structural facts exist, core explains the supported practical purpose while detail identifies the physical parts, without inventing performance.",
+  "Inspect the product photos to distinguish components and their functions. A dual-sided comb/brush is not the same component as a spoolie. Name the exact part the frame must show, and supply concise matching part labels or action captions. These captions will guide the layout planner. For a product with a clear multi-action application, give the usage slot short ordered action captions in supporting, in usable order; the layout will demonstrate each action rather than merely place the product near a person. Do not invent a technique or preparation requirement unsupported by the product context.",
   "**You may assert a benefit only if it appears in approvedClaims.** If approvedClaims is empty, write descriptive copy alone — shade, texture, finish, format, occasion — and assert no benefit, no efficacy, no certification.",
+  "Read userStyleBrief and correctionFeedback. Honour requested copy tone and restraint. For core_selling_point, return each distinct supported benefit as its own sellingPoints object: approvedClaim must exactly copy one item from approvedClaims; icon describes a small, simple, matching line icon; title is a short bold summary; explanation is one brief, lighter-weight clarifying line supported by that same claim. Keep groups separate and consistently aligned. Do not repeat a claim across groups, invent benefits to reach a count, or turn the icon into a new efficacy badge. Never add NEW or BESTSELLER unless explicitly supported by a supplied fact or approved claim.",
+  "Never infer a product material or finish from the campaign's mood or backdrop. A velvet scene does not make a gloss matte. If productFacts and approvedClaims do not confirm a material or finish, use a neutral product-name or construction label for the detail slot instead of inventing velvet, matte, metallic, waterproof or other properties. Comparison labels identify untreated and treated states, not competing products.",
   "Headline is the largest type: short, specific, and worth reading at thumbnail size. Supporting is a smaller line that adds a fact rather than repeating the headline. Badge is an optional two-word tag such as NEW, BESTSELLER or a format marker; omit it when nothing deserves one.",
   "**The headline has to read as a headline, not as a label.** A shade code, SKU, article number or bare measurement is a label: it never takes the largest type except in the slot whose own brief says the measurement is the point. Each slot's brief in the task states what its headline is for — follow that slot's brief, not a single rule applied to all six.",
   // The budget is a technical ceiling, not a quota, and the wording now says so.
@@ -61,7 +71,7 @@ const COPY_POLICY = [
   // "so a reader can count them" was read as "number them": round 2 came back with the selling points as
   // "1. Dual-ended design / 2. Portable slim tube / 3. High-shine glaze finish" although nothing in the copy
   // data contained a digit. Gelly: "卖点其实不需要写这种序号1.2.3.". Say what is wanted, not what is not.
-  "Where a slot's obligations ask for several things — a set of selling points, two state labels — give each one its own plain line so a reader can count them, with no numbering and no bullets. Do not compress a set into a single merged line.",
+  "Give each selling point or comparison state label its own plain line, with no numbering and no bullets. Do not compress a set into a single merged line. Ordered action captions in usage_scene may include step numbers when they clarify the real application sequence; keep each number attached to its actual caption rather than inventing extra steps.",
   // The brand wordmark has to be on the image — Gelly's decision — but it is an identity mark with a fixed
   // place, not a message, and this layer must not write it as a copy line.
   //
@@ -132,12 +142,26 @@ function validateRawSlotCopy(payload) {
         ? entry.labels.map((label, labelIndex) => requireText(label, `${path}.labels[${labelIndex}]`, 24))
         : [];
       if (labels.length > 4) fail("SLOT_COPY_LABELS_INVALID", `${path}.labels 最多 4 个`, { path });
+      const sellingPoints = Array.isArray(entry.sellingPoints)
+        ? entry.sellingPoints.map((point, pointIndex) => {
+          const pointPath = `${path}.sellingPoints[${pointIndex}]`;
+          if (!point || typeof point !== "object" || Array.isArray(point)) fail("SLOT_COPY_SELLING_POINT_INVALID", `${pointPath} 必须是对象`, { path: pointPath });
+          return {
+            approvedClaim: requireText(point.approvedClaim, `${pointPath}.approvedClaim`, 160),
+            icon: requireText(point.icon, `${pointPath}.icon`, 80),
+            title: requireText(point.title, `${pointPath}.title`, 64),
+            explanation: requireText(point.explanation, `${pointPath}.explanation`, 120)
+          };
+        })
+        : [];
+      if (sellingPoints.length > 6) fail("SLOT_COPY_SELLING_POINTS_INVALID", `${path}.sellingPoints 最多 6 条`, { path });
       return {
         slotId: requireText(entry.slotId, `${path}.slotId`),
         headline,
         supporting,
         badge: requireOptionalText(entry.badge, `${path}.badge`),
-        labels
+        labels,
+        sellingPoints
       };
     })
   };
@@ -165,13 +189,27 @@ function assembleSlotCopy(raw, cards, options = {}) {
     const proposal = proposals.get(slotId);
     if (!proposal) {
       warnings.push({ code: "SLOT_COPY_MISSING", slotId, message: `${slotId} 没有文案，该图位将不含文字` });
-      slots[slotId] = { slotId, headline: "", supporting: [], badge: "", labels: [], units: 0, budget: budgetFor(card, copyLanguage), degraded: true, version: SLOT_COPY_VERSION };
+      slots[slotId] = { slotId, headline: "", supporting: [], badge: "", labels: [], sellingPoints: [], units: 0, budget: budgetFor(card, copyLanguage), degraded: true, version: SLOT_COPY_VERSION };
       return;
     }
     const supporting = proposal.supporting.filter(Boolean);
     const labels = (proposal.labels || []).filter(Boolean);
+    const approvedClaims = Array.isArray(options.approvedClaims) ? options.approvedClaims : [];
+    const seenBenefitClaims = new Set();
+    const sellingPoints = (proposal.sellingPoints || []).filter((point) => {
+      const approved = approvedClaims.includes(point.approvedClaim);
+      if (!approved) warnings.push({ code: "SLOT_COPY_UNAPPROVED_BENEFIT", slotId, message: `${slotId} 的卖点「${point.title}」没有精确对应已批准卖点，已移除` });
+      const claimKey = point.approvedClaim.toLocaleLowerCase();
+      if (approved && seenBenefitClaims.has(claimKey)) {
+        warnings.push({ code: "SLOT_COPY_DUPLICATE_BENEFIT", slotId, message: `${slotId} 重复展示已批准卖点「${point.approvedClaim}」，重复组已移除` });
+        return false;
+      }
+      if (approved) seenBenefitClaims.add(claimKey);
+      return approved;
+    });
     const units = countUnits(proposal.headline, copyLanguage)
       + supporting.reduce((sum, line) => sum + countUnits(line, copyLanguage), 0)
+      + sellingPoints.reduce((sum, point) => sum + countUnits(point.title, copyLanguage) + countUnits(point.explanation, copyLanguage), 0)
       + countUnits(proposal.badge, copyLanguage)
       + labels.reduce((sum, label) => sum + countUnits(label, copyLanguage), 0);
     const budget = budgetFor(card, copyLanguage);
@@ -212,6 +250,7 @@ function assembleSlotCopy(raw, cards, options = {}) {
       supporting,
       badge: proposal.badge,
       labels,
+      sellingPoints,
       units,
       budget,
       overBudget: Boolean(budget && units > budget),
@@ -240,7 +279,10 @@ async function generateSlotCopy(input = {}, options = {}) {
     targetMarket: contract.targetMarket,
     copyLanguage,
     unit: copyLanguage === "en" ? "words" : "characters",
+    aspectRatio: input.aspectRatio || "1:1",
     approvedClaims,
+    userStyleBrief: contract.userStyleBrief,
+    correctionFeedback: input.correctionFeedback || [],
     claimRule: approvedClaims.length
       ? "Assert a benefit only if it appears in approvedClaims. Anything else must stay descriptive."
       : "approvedClaims is empty, so write descriptive copy only and assert no benefit.",
@@ -263,13 +305,13 @@ async function generateSlotCopy(input = {}, options = {}) {
   };
 
   const config = options.config || assertPromptRoleReady("copy_agent");
-  const request = options.requestCompletion || ((messages) => requestStructuredChatCompletionWithConfig(messages, config));
+  const request = options.requestCompletion || ((messages) => requestSuiteCompletion(messages, config));
   let raw = null;
   let failure = null;
   try {
     const first = await request([
       { role: "system", content: `${COPY_POLICY} ${contractInstruction("slot_copy", SLOT_COPY_SCHEMA_EXAMPLE)}` },
-      { role: "user", content: JSON.stringify(task) }
+      suiteUserMessage(task, input.visualContext)
     ]);
     const contracted = await runPromptContract({
       contractName: "slot_copy",
@@ -278,7 +320,7 @@ async function generateSlotCopy(input = {}, options = {}) {
       repair: async ({ rawResponse, issues }) => {
         const repaired = await request([
           { role: "system", content: `${COPY_POLICY} ${REPAIR_INSTRUCTION} ${contractInstruction("slot_copy", SLOT_COPY_SCHEMA_EXAMPLE)}` },
-          { role: "user", content: JSON.stringify({ task, rawResponse, issues }) }
+          suiteUserMessage({ task, rawResponse, issues }, input.visualContext)
         ]);
         return repaired.rawContent;
       }
@@ -288,7 +330,7 @@ async function generateSlotCopy(input = {}, options = {}) {
     failure = { code: error?.code || "SLOT_COPY_REQUEST_FAILED", message: String(error?.message || error).slice(0, 200) };
   }
 
-  const assembled = assembleSlotCopy(raw, cards, { copyLanguage });
+  const assembled = assembleSlotCopy(raw, cards, { copyLanguage, approvedClaims });
   return {
     slots: assembled.slots,
     approvedClaims,
@@ -304,7 +346,8 @@ function describeSlotCopy(copy, copyLanguage = "en") {
   const unit = copyLanguage === "en" ? "words" : "characters";
   if (!copy || !copy.headline) return "";
   const parts = [`headline "${copy.headline}" (largest type)`];
-  if (copy.supporting.length) parts.push(`supporting line "${copy.supporting.join(" / ")}"`);
+  if (copy.supporting.length) parts.push(`separate supporting lines: ${copy.supporting.map((line) => `"${line}"`).join("; ")}; set each as its own readable line, never merged with slash separators`);
+  if (copy.sellingPoints?.length) parts.push(`separate aligned benefit groups, each with its own small simple matching line icon, bold short title, and smaller lighter explanation: ${copy.sellingPoints.map((point) => `icon ${point.icon}; bold title "${point.title}"; lighter explanation "${point.explanation}"`).join("; ")}; preserve each as a distinct group and do not add text`);
   if (copy.badge) parts.push(`badge "${copy.badge}"`);
   if (copy.labels && copy.labels.length) {
     const rendered = copy.labels.map((label) => `"${label}"`).join(" and ");

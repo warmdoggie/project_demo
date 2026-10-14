@@ -18,9 +18,13 @@ const {
   DEFAULT_COPY_LANGUAGE,
   DEFAULT_TARGET_MARKET,
   PLATFORM_REQUIRED_NEGATIVES,
-  SUITE_STYLE_CONTRACT_VERSION
+  SUITE_STYLE_CONTRACT_VERSION,
+  lockExplicitWhiteBackground
 } = require("../visualOntology/suiteStyleContract");
 const { buildProductColorProfile, productColourFactFromProfile } = require("../visualOntology/productColorProfile");
+const { buildSuiteVisualContext } = require("../agents/suiteVisualContext");
+const { prepareSuiteDesign, findUnapprovedPlanCopy, findSuiteCopyRepetition, sanitizeSlotPlanCopy } = require("./suiteDesignReview");
+const { normalizeAspectRatio } = require("../providers/gptImageRequestCompiler");
 const { assertPromptRoleReady } = require("../config/promptModelRoles");
 const { requestStructuredChatCompletionWithConfig } = require("../agents/openaiCompatibleTemuPromptAgent");
 const { parseJsonContent } = require("../agents/promptContractRunner");
@@ -85,7 +89,7 @@ const SUITE_JOB_EXECUTION_PIPELINE_VERSION = "legacy_v5";
  * The product identity keys the suite chain freezes. Identical set to the reference run: these are the
  * things a viewer uses to recognise the product, so they are preserved exactly, never redesigned.
  */
-const SUITE_IDENTITY_LOCKS = Object.freeze(["brand_name", "packaging_text", "volume_marking"]);
+const SUITE_IDENTITY_LOCKS = Object.freeze(["brand_name", "packaging_text", "volume_marking", "shape_and_proportions", "component_structure", "product_colours", "material_and_finish"]);
 
 /**
  * Version bundle for an item, so a compiled suite can be traced back to the exact modules that made it.
@@ -133,17 +137,8 @@ function text(value) {
  */
 const SUPPLEMENT_HEADING = "补充提示词（用户原话，不改写、不翻译）：";
 
-/**
- * The bound `visualOntology/suiteStyleContract.js` enforces on `userStyleBrief`
- * (`requireText(contract.userStyleBrief, "userStyleBrief", 2000)`).
- *
- * The wizard caps each box at 1000 characters, so the two paragraphs plus the heading can overrun 2000
- * by a couple of dozen characters in the worst case. Overrunning it would not fail loudly — L1 degrades
- * to the neutral default style and reports a warning — which is the wrong outcome for text the user
- * typed. The composed string is therefore capped here, at the tail of the second paragraph, rather than
- * letting a structural bound discard the whole style input.
- */
-const SUITE_STYLE_INPUT_LIMIT = 2000;
+// Leave room for both 1000-character UI fields and their heading without losing trailing requirements.
+const SUITE_STYLE_INPUT_LIMIT = 4096;
 
 /**
  * L1's style input: the style brief, then the supplementary prompt as its own paragraph.
@@ -495,7 +490,7 @@ async function compileSuitePlanItems({ planId, actorInput }) {
   });
   // The model contract must keep the user's brief verbatim. Re-attach the server-owned source here so a
   // malformed extraction cannot erase a colour or application requirement before deterministic prompt compilation.
-  const contract = { ...l1.contract, userStyleBrief: brief.userStyleBrief };
+  const contract = lockExplicitWhiteBackground({ ...l1.contract, userStyleBrief: brief.userStyleBrief }, brief.userStyleBrief);
 
   const cards = buildSlotRoleCards({});
   // L3 — one call decides all six plans, because six plans chosen independently cannot be made to differ
@@ -707,7 +702,8 @@ async function createJobForSuiteItem({ item, actor, actorId, db, input = {} }) {
     modelConfig: { ...input.modelConfig, provider: selectedModel.provider, model: selectedModel.id },
     idempotencyKey,
     canvasSlotId: item.slotInstanceId || item.id,
-    ...(item.planId ? { promptOptimizationItemId: item.id } : {}),
+    ...((db.promptOptimizationItems || []).some((candidate) => candidate.id === item.id && candidate.taskId === item.taskId && candidate.planId === item.planId)
+      ? { promptOptimizationItemId: item.id } : {}),
     ...generationVersionBundle({ pipelineVersion: SUITE_JOB_EXECUTION_PIPELINE_VERSION, versions: item.versions }),
     createdBy: actorId
   }, actor);
@@ -1131,7 +1127,35 @@ async function extractSuiteInputs({ input = {}, options = {} } = {}) {
   }
 }
 
+function validateSuiteGenerationInput(input = {}) {
+  const reject = (field) => { throw createHttpError(400, "VALIDATION_ERROR", `套图输入 ${field} 无效、重复或超出上限。`, { field }); };
+  if (!input || typeof input !== "object" || Array.isArray(input)) reject("input");
+  if (input.forbid !== undefined && !(typeof input.forbid === "string" && input.forbid.length <= SUITE_STYLE_INPUT_LIMIT)
+    && !(Array.isArray(input.forbid) && input.forbid.length <= 20 && input.forbid.every((value) => typeof value === "string" && value.length <= 1000))) reject("forbid");
+  for (const [field, maximum] of [["productAssetIds", 8], ["referenceAssetIds", 4], ["slotIds", 6], ["claims", 20]]) {
+    const values = input[field];
+    if (values === undefined) continue;
+    if (!Array.isArray(values) || values.length > maximum || values.some((value) => typeof value !== "string" || !value.trim() || value.length > 1000)
+      || new Set(values.map(text)).size !== values.length) reject(field);
+  }
+  if ((input.referenceAssetIds || []).some((id) => (input.productAssetIds || []).map(text).includes(text(id)))) reject("referenceAssetIds");
+  const selectedModel = assertSelectableImageModel({ provider: text(input.modelConfig?.provider) || undefined, model: input.modelConfig?.model || DEFAULT_IMAGE_MODEL_ID });
+  if (!LEGACY_SUITE_IMAGE_MODEL_IDS.includes(selectedModel.id)) reject("modelConfig.model");
+  const configuredReferenceLimit = Number(process.env[`${selectedModel.provider.toUpperCase()}_MAX_REFERENCE_IMAGES`] || 10);
+  const referenceLimit = Number.isFinite(configuredReferenceLimit) && configuredReferenceLimit > 0 ? Math.floor(configuredReferenceLimit) : 10;
+  if ((input.productAssetIds || []).length + (input.referenceAssetIds || []).length > referenceLimit) {
+    throw createHttpError(400, "VALIDATION_ERROR", `当前套图模型最多接收 ${referenceLimit} 张参考图（产品图与风格参考图合计），请减少图片后重试。`, { field: "referenceAssetIds", maximum: referenceLimit });
+  }
+  if ((input.slotIds || []).some((id) => !DEFAULT_TEMU_SUITE_TYPES.includes(text(id)))) reject("slotIds");
+  for (const field of ["brief", "supplement"]) {
+    if (input[field] !== undefined && (typeof input[field] !== "string" || input[field].length > SUITE_STYLE_INPUT_LIMIT)) reject(field);
+  }
+  const combined = [text(input.brief), text(input.supplement)].filter(Boolean).join(`\n\n${SUPPLEMENT_HEADING}\n`);
+  if (combined.length > SUITE_STYLE_INPUT_LIMIT) reject("brief + supplement");
+}
+
 async function generateSuiteFromInput({ input = {}, actorInput } = {}) {
+  validateSuiteGenerationInput(input);
   const actor = normalizeActor(actorInput);
   const actorId = actor.id;
 
@@ -1142,8 +1166,8 @@ async function generateSuiteFromInput({ input = {}, actorInput } = {}) {
   const brand = text(input.brand);
   if (!brand) throw createHttpError(400, "VALIDATION_ERROR", "brand is required");
   const userStyleBrief = text(input.brief);
-  if (userStyleBrief.length < 8) {
-    throw createHttpError(400, "STYLE_BRIEF_REQUIRED", "A style brief of at least 8 characters is required — it is the single strongest input to the suite");
+  if (!userStyleBrief) {
+    throw createHttpError(400, "STYLE_BRIEF_REQUIRED", "请填写风格描述，例如万圣节、极简或海岛度假。");
   }
   // 补充提示词 arrives as its own field and becomes the second paragraph of L1's style input. It is
   // optional: the first step requires it, but a caller that never collected one must not have its style
@@ -1159,7 +1183,7 @@ async function generateSuiteFromInput({ input = {}, actorInput } = {}) {
   findTaskForAccess(db, taskId, actor, "write");
 
   const resolveAssets = (ids) => ids
-    .map((assetId) => db.assets.find((asset) => asset.id === assetId && asset.taskId === taskId))
+    .map((assetId) => db.assets.find((asset) => asset.id === assetId && asset.taskId === taskId && asset.deletionPending !== true))
     .filter(Boolean);
   const productAssets = resolveAssets(productAssetIds);
   if (productAssets.length !== productAssetIds.length) {
@@ -1213,52 +1237,45 @@ async function generateSuiteFromInput({ input = {}, actorInput } = {}) {
     referenceImage: reference.referenceImage,
     referenceUnavailableReason: reference.unavailableReason
   });
-
-  // L1 — once for the whole suite. `styleInput` is the style brief plus 补充提示词 as a second paragraph,
-  // both verbatim; see `composeSuiteStyleInput` for why the two are concatenated rather than summarised.
-  const l1 = await extractSuiteStyleContract({ userStyleBrief: styleInput, productFacts, targetMarket: DEFAULT_TARGET_MARKET, copyLanguage: DEFAULT_COPY_LANGUAGE });
-  // Preserve the exact text that entered L1; the image prompt must not depend on the model echoing it back.
-  const contract = { ...l1.contract, userStyleBrief: styleInput };
-
-  const cards = buildSlotRoleCards({});
-  // L3 and copy — one call each, for the same reason as the plan path: six independent calls cannot be
-  // made to differ from each other.
-  const l3 = await planSlotCreatives({
-    cards,
-    contract,
-    productFacts,
-    approvedClaims,
-    userNegatives,
-    slotTypes: suiteSlots.map((slot) => slot.slotType),
-    slotInstanceIds: suiteSlots.map((slot) => slot.slotInstanceId)
+  productFacts.productImageCount = productAssets.length;
+  productFacts.styleReferenceImageCount = styleReferenceAssets.length;
+  const visualContext = await buildSuiteVisualContext({ productAssets, styleAssets: styleReferenceAssets });
+  const allCards = buildSlotRoleCards({});
+  const cards = Object.fromEntries(supportedSlotIds.map((slotId) => [slotId, allCards[slotId]]));
+  const aspectRatio = normalizeAspectRatio(input.modelConfig?.size);
+  const design = await prepareSuiteDesign({
+    slotIds: supportedSlotIds, userStyleBrief: styleInput, userNegatives, productFacts, approvedClaims, visualContext, aspectRatio
+  }, {
+    build: async (correctionFeedback) => {
+      if (await suiteGenerationCancellationRequested({ taskId, actor })) {
+        throw createHttpError(409, "GENERATION_CANCELLED", "用户已取消生成");
+      }
+      const l1 = await extractSuiteStyleContract({ userStyleBrief: styleInput, productFacts, visualContext, correctionFeedback, userNegatives, slotTypes: supportedSlotIds, aspectRatio,
+        targetMarket: DEFAULT_TARGET_MARKET, copyLanguage: DEFAULT_COPY_LANGUAGE });
+      const contract = lockExplicitWhiteBackground({ ...l1.contract, userStyleBrief: styleInput }, styleInput);
+      // Plan evidence against the actual captions, rather than independently inventing a subject.
+      const copy = await generateSlotCopy({ cards, contract, productFacts, approvedClaims, visualContext, correctionFeedback, aspectRatio });
+      const l3 = await planSlotCreatives({ cards, contract, productFacts, approvedClaims, userNegatives, visualContext, correctionFeedback, aspectRatio,
+        slotCopy: copy.slots, slotTypes: suiteSlots.map((slot) => slot.slotType), slotInstanceIds: suiteSlots.map((slot) => slot.slotInstanceId) });
+      const projected = sanitizeSlotPlanCopy({ plans: l3.plans, productFacts });
+      l3.plans = projected.plans;
+      l3.warnings.push(...projected.warnings);
+      const compiled = compileSuitePrompts({ cards, plans: l3.plans, contract, copy: copy.slots, productFacts, aspectRatio,
+        platformNegatives: [...PLATFORM_REQUIRED_NEGATIVES], userNegatives, copyLanguage: DEFAULT_COPY_LANGUAGE });
+      const gate = verifySuiteConsistency({ prompts: compiled.prompts, plans: l3.plans, contract, cards,
+        platformNegatives: [...PLATFORM_REQUIRED_NEGATIVES] });
+      const qualityIssues = [
+        ...findSuiteCopyRepetition(copy),
+        ...findUnapprovedPlanCopy({ plans: l3.plans, copy, productFacts }),
+        ...(l1.degraded ? ["L1: style extraction degraded to defaults; regenerate a complete brief-specific contract"] : []),
+        ...l3.plans.filter((plan) => plan.degraded).map((plan) => `${plan.slotId}: creative plan is missing; provide a complete drawable plan`),
+        ...Object.values(copy.slots).filter((slot) => slot.degraded || slot.overBudget).map((slot) => `${slot.slotId}: copy is missing or exceeds its legibility budget; write concise supported copy`),
+        ...(gate.checks || []).filter((check) => check.status === "fail").map((check) => `${check.target}: ${check.detail}`)
+      ];
+      return { l1, contract, l3, copy, compiled, gate, prompts: compiled.prompts, qualityIssues };
+    }
   });
-  const copy = await generateSlotCopy({
-    cards,
-    contract,
-    productFacts,
-    approvedClaims
-  });
-
-  // L4 — deterministic, no model call.
-  const compiled = compileSuitePrompts({
-    cards,
-    plans: l3.plans,
-    contract,
-    copy: copy.slots,
-    productFacts,
-    platformNegatives: [...PLATFORM_REQUIRED_NEGATIVES],
-    userNegatives,
-    copyLanguage: DEFAULT_COPY_LANGUAGE
-  });
-
-  // L5 — advisory, as everywhere else.
-  const gate = verifySuiteConsistency({
-    prompts: compiled.prompts,
-    plans: l3.plans,
-    contract,
-    cards,
-    platformNegatives: [...PLATFORM_REQUIRED_NEGATIVES]
-  });
+  const { l1, contract, l3, copy, compiled, gate } = design;
 
   // A plan-shaped stand-in, never persisted. `buildSuiteItem` reads three things off it: an id to
   // fingerprint against, the task, and the identity assets. Giving it those reuses the item builder
@@ -1335,6 +1352,7 @@ async function generateSuiteFromInput({ input = {}, actorInput } = {}) {
     })),
     jobs: queued.jobs,
     gate: { passed: gate.passed, failed: gate.summary?.failed ?? 0 },
+    designReview: design.designReview,
     warnings
   };
 }
@@ -1363,5 +1381,6 @@ module.exports = {
   normalizeExtractedSuiteInputs,
   splitSlotsBySupport,
   suiteInputWarnings,
-  startSuiteItemGeneration
+  startSuiteItemGeneration,
+  validateSuiteGenerationInput
 };

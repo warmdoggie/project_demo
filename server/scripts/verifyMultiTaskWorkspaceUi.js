@@ -832,14 +832,7 @@ assert(
   styles.includes('body[data-view="singleConversation"] .context-task-sidebar [data-generation-task-group="single_conversation"]'),
   "The conversational view must reveal its own task group"
 );
-assert(
-  /item\.dataset\.view === "singleConversation"[\s\S]*?launchGenerationWorkflow\("single_conversation"\)/.test(app),
-  "The dock conversation entry must create a coordinated draft instead of opening an unmanaged singleton"
-);
-assert(
-  /generationActiveWorkspaceRef\?\.workflowType === "single_conversation"[\s\S]*?showView\("singleConversation"\)/.test(app),
-  "The dock conversation entry must return to an active conversation instead of accumulating empty drafts"
-);
+// Conversation reentry and lazy draft creation are exercised by verifyConversationDraftLifecycle.js.
 assert(workspaceTaskListSource.includes("GROUPED_WORKFLOWS.forEach((item) => expanded.set(item, false))"),
   "Opening one task group closes the previously expanded group");
 assert(workspaceTaskListSource.includes("setActiveWorkflow"),
@@ -1265,7 +1258,7 @@ async function verifyDeleteSuccessSurvivesRefreshFailure() {
     onDeleted: async () => effects.push("cleaned"),
     refresh: async () => { throw new Error("refresh unavailable"); }
   });
-  assert.deepEqual(effects, ["removed", "committed", "discarded", "cleaned"],
+  assert.deepEqual(effects, ["removed", "discarded", "committed", "cleaned"],
     "Deletion must invalidate coordinator identity before clearing the visible workflow");
   assert.equal(result.deleted, true);
   assert.equal(result.syncError.message, "refresh unavailable");

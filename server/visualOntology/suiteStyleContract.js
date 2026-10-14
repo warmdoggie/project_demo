@@ -265,7 +265,7 @@ function validateSuiteStyleContract(contract) {
   if (!SUPPORTED_COPY_LANGUAGES.includes(copyLanguage)) {
     fail("SUITE_STYLE_COPY_LANGUAGE_UNSUPPORTED", `copyLanguage 只支持 ${SUPPORTED_COPY_LANGUAGES.join(" / ")}`, { actual: copyLanguage });
   }
-  const userStyleBrief = requireText(contract.userStyleBrief, "userStyleBrief", 2000);
+  const userStyleBrief = requireText(contract.userStyleBrief, "userStyleBrief", 4096);
   const creativeIntentDraft = requireFreeObject(contract.creativeIntent, ["thesis", "recognitionGoal"], "creativeIntent");
   const creativeIntent = Object.freeze({
     thesis: requireText(creativeIntentDraft.thesis, "creativeIntent.thesis", MAX_LONG_TEXT),
@@ -414,6 +414,25 @@ function createSuiteStyleContract(input) {
   };
   draft.fingerprint = suiteStyleFingerprint(draft);
   return validateSuiteStyleContract(draft);
+}
+
+function lockExplicitWhiteBackground(contract, brief = "") {
+  const source = String(brief || "").trim();
+  const positiveWhite = /(?:白底|白色?(?:背景|底色|棚拍背景)|纯白(?:背景|底色|底)|white\s+(?:background|backdrop|seamless\s+background)|(?:background|backdrop)\s+(?:is\s+)?(?:pure\s+)?white)/i;
+  const negativeWhite = /(?:不要|不想要|避免|排除|no\s+|not\s+(?:a\s+)?|avoid\s+)(?:纯白|白色|白底|白背景|白色背景|white\s+(?:background|backdrop))/i;
+  if (!positiveWhite.test(source) || negativeWhite.test(source)) return contract;
+  const uniformWhite = [
+    "A uniform solid #FFFFFF seamless background fills the entire frame; allow only a natural product contact shadow, with no gradient, horizon, reflective tabletop or surface texture.",
+    "The complete frame uses the same flat pure #FFFFFF white background from edge to edge with no gradient; keep every region white and omit colored panels, cream tint, set surfaces and environmental scenery.",
+    "One continuous pure #FFFFFF white sweep fills both backdrop and ground with no gradient or visible boundary, gray cast or material surface; only the product and its natural contact shadow interrupt it."
+  ];
+  return createSuiteStyleContract({
+    ...contract,
+    backgroundFamily: {
+      description: "Locked user request: uniform pure #FFFFFF across the whole image and every slot; no gradients, off-white areas, horizon, reflective surface or colored backdrop.",
+      members: uniformWhite
+    }
+  });
 }
 
 /**
@@ -600,6 +619,7 @@ module.exports = {
   assignBackgroundMembers,
   buildDefaultSuiteStyleContract,
   createSuiteStyleContract,
+  lockExplicitWhiteBackground,
   normalizeText,
   salvageSuiteStyleContract,
   styleReferenceVocabularyText,

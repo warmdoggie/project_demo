@@ -166,6 +166,7 @@ const SLOT_COPY_EXAMPLE = Object.freeze({
       slotId: "<supplied slot id>",
       headline: "<slot-specific approved headline>",
       supporting: ["<optional approved supporting line>"],
+      sellingPoints: [{ approvedClaim: "<exact approvedClaims item>", icon: "<simple matching line icon>", title: "<bold short summary>", explanation: "<brief lighter-weight explanation>" }],
       badge: "<optional approved badge>",
       labels: []
     }
@@ -174,7 +175,7 @@ const SLOT_COPY_EXAMPLE = Object.freeze({
 
 const CONTRACTS = Object.freeze({
   suite_style_contract: Object.freeze({ version: "suite_style_contract.v2", envelopeKey: "suiteStyleContract", example: SUITE_STYLE_CONTRACT_EXAMPLE }),
-  slot_copy: Object.freeze({ version: "slot_copy.v1", envelopeKey: "slotCopy", example: SLOT_COPY_EXAMPLE }),
+  slot_copy: Object.freeze({ version: "slot_copy.v2", envelopeKey: "slotCopy", example: SLOT_COPY_EXAMPLE }),
   slot_creative_plans: Object.freeze({ version: "slot_creative_plans.v1", envelopeKey: "slotCreativePlans", example: SLOT_CREATIVE_PLANS_EXAMPLE }),
   product_visual_ir: Object.freeze({ version: "product_visual_ir.v1", envelopeKey: "productVisualIr", example: PRODUCT_VISUAL_EXAMPLE }),
   product_identity_analysis: Object.freeze({ version: "product_identity_analysis.v1", envelopeKey: "productIdentityAnalysis", example: PRODUCT_IDENTITY_ANALYSIS_EXAMPLE }),

@@ -11,7 +11,7 @@ const {
 } = require("../visualOntology/productColorProfile");
 const { compileSuitePrompts } = require("../visualOntology/promptSegmentCompiler");
 const { buildSlotRoleCards } = require("../visualOntology/slotRoleCards");
-const { PLATFORM_REQUIRED_NEGATIVES } = require("../visualOntology/suiteStyleContract");
+const { PLATFORM_REQUIRED_NEGATIVES, createSuiteStyleContract } = require("../visualOntology/suiteStyleContract");
 
 /**
  * Product colour profile — the guard matters more than the extraction.
@@ -127,7 +127,7 @@ async function main() {
   // This is the defect the whole change exists for: the compiler used to pass the product photo to the
   // image model and never mention it, while spending 95% of the prompt on style. The reference has to
   // outrank the model's idea of what the product looks like, in the prompt itself.
-  const contract = {
+  const contract = createSuiteStyleContract({
     contractVersion: "suite-style-contract-v2",
     targetMarket: "north_america",
     copyLanguage: "en",
@@ -142,7 +142,7 @@ async function main() {
     mood: ["m1", "m2"],
     negatives: ["n"],
     fingerprint: "0123456789abcdef"
-  };
+  });
   const cards = buildSlotRoleCards({});
   const plans = Object.entries(cards).map(([slotId, card]) => ({
     slotId,

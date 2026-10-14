@@ -117,6 +117,19 @@ async function startNewGenerationWorkflow(workflowType, {
   return createDraft(workflowType);
 }
 
+function createConversationNavigation({ getCoordinator, getActiveRef, listEntries, showEmpty }) {
+  return async () => {
+    if (getActiveRef()?.workflowType === "single_conversation") return;
+    const coordinator = getCoordinator();
+    if (!coordinator) throw new Error("工作区尚未准备好，请登录后重试。");
+    const entries = (await listEntries()).filter((entry) => entry.workflowType === "single_conversation")
+      .sort((a, b) => String(b.updatedAt || "").localeCompare(String(a.updatedAt || "")));
+    if (getCoordinator() !== coordinator) return;
+    if (entries[0]) return coordinator.activate(entries[0]);
+    await showEmpty();
+  };
+}
+
 function createGenerationWorkflowEntry({
   getCoordinator = () => null,
   getTaskList = () => null,
@@ -618,6 +631,7 @@ if (typeof module !== "undefined" && module.exports) {
     mergeReferenceLibrarySelection,
     createGenerationWorkspaceFacade,
     createGenerationWorkflowEntry,
+    createConversationNavigation,
     createProductStandardizationAvailability,
     createSingleWorkspaceState,
     dispatchGenerationWorkspace,
@@ -872,6 +886,24 @@ const launchGenerationWorkflow = createGenerationWorkflowEntry({
   resetSku: () => window.FrameSkuImageWorkspace?.newTask?.(),
   showView
 });
+const openConversationWorkflow = createConversationNavigation({
+  getCoordinator: () => generationWorkspaceCoordinator,
+  getActiveRef: () => generationActiveWorkspaceRef,
+  listEntries: async () => {
+    const [drafts, response] = await Promise.all([
+      generationDraftStore.list(currentUser.id),
+      apiRequest("/api/tasks/summaries", { method: "GET" })
+    ]);
+    return window.FrameWorkspaceTaskList.mergeWorkspaceEntries({ drafts, tasks: response.tasks || [] });
+  },
+  showEmpty: async () => {
+    const coordinator = generationWorkspaceCoordinator;
+    await coordinator.deactivate();
+    if (coordinator !== generationWorkspaceCoordinator) return;
+    generationActiveWorkspaceRef = null;
+    singleConversationWorkspace?.openEmpty?.();
+  }
+});
 const generationDraftAutosave = createDraftAutosaveController({
   isCurrent: (ref) => generationActiveWorkspaceRef?.source === ref?.source && generationActiveWorkspaceRef?.id === ref?.id
 });
@@ -1052,6 +1084,11 @@ async function initializeGenerationWorkspace(user, sessionToken = generationWork
       if (deleted.workflowType === "sku_image") window.FrameSkuImageWorkspace?.newTask?.();
       if (!targetStillActive()) return;
       generationActiveWorkspaceRef = null;
+      if (deleted.workflowType === "single_conversation") {
+        singleConversationWorkspace?.openEmpty?.();
+        showView("singleConversation");
+        return;
+      }
       showView("request");
     },
     intervalMs: 3000
@@ -1298,6 +1335,13 @@ function showView(requestedName) {
         saveHistoryBlob(blob, fileName);
       },
       getDraftHandle: (workspaceRef) => window.FrameGenerationWorkspace?.captureDraftHandle?.(workspaceRef),
+      ensureDraft: async (projection) => {
+        if (generationActiveWorkspaceRef?.workflowType === "single_conversation") return;
+        if (!generationWorkspaceCoordinator) throw new Error("工作区尚未准备好，请登录后重试。");
+        const draft = await generationWorkspaceCoordinator.createDraft("single_conversation", projection);
+        await generationWorkspaceTaskList?.refresh();
+        return draft;
+      },
       pollJob: ({ jobId, onUpdate }) => GenerationLifecycle.pollJob({
         jobId,
         onUpdate,
@@ -1347,11 +1391,8 @@ function showView(requestedName) {
 document.querySelectorAll(".nav-item").forEach((item) => {
   item.addEventListener("click", () => {
     if (item.dataset.view === "singleConversation") {
-      if (generationActiveWorkspaceRef?.workflowType === "single_conversation") {
-        showView("singleConversation");
-        return;
-      }
-      void launchGenerationWorkflow("single_conversation").catch((error) => {
+      showView("singleConversation");
+      void openConversationWorkflow().catch((error) => {
         const message = document.querySelector("#workspaceMessage");
         if (message) message.textContent = error.message || "新建任务失败，请重试。";
       });

@@ -223,8 +223,14 @@
       activeRef = null;
     }
 
-    async function createDraft(workflowType) {
-      const draft = draftModel.createDraft({ userId: currentUserId, workflowType });
+    async function createDraft(workflowType, initialState = {}) {
+      const draft = {
+        ...draftModel.createDraft({ userId: currentUserId, workflowType }),
+        title: initialState.title || "",
+        formState: initialState.formState || {},
+        selectedAssets: initialState.selectedAssets || [],
+        attachments: initialState.attachments || []
+      };
       await draftStore.put(currentUserId, draft);
       async function removeIfInactive() {
         const save = pendingSaveForDraft(draft.id);

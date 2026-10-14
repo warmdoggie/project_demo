@@ -4,7 +4,6 @@ const { contractInstruction } = require("./promptResponseContracts");
 const { runPromptContract } = require("./promptContractRunner");
 const { getPromptContract, unwrapContractEnvelope } = require("./promptResponseContracts");
 const { REPAIR_INSTRUCTION } = require("./exampleGuard");
-const { requestStructuredChatCompletionWithConfig } = require("./openaiCompatibleTemuPromptAgent");
 const {
   DEFAULT_COPY_LANGUAGE,
   DEFAULT_TARGET_MARKET,
@@ -16,6 +15,7 @@ const {
   styleReferenceVocabularyText
 } = require("../visualOntology/suiteStyleContract");
 const { slotObligationSummary } = require("../visualOntology/slotRoleCards");
+const { suiteUserMessage, requestSuiteCompletion } = require("./suiteVisualContext");
 
 /**
  * L1 extraction — one LLM call per suite.
@@ -41,6 +41,7 @@ const STYLE_CONTRACT_POLICY = [
   "Describe every style field in your own concrete words. There is no list you must choose from: the reference vocabulary in the task is inspiration only, and saying something it does not contain is expected whenever it describes the intent better.",
   "Be specific rather than tidy. 'a large softbox high and slightly left, feathered so the highlight never blooms' beats 'soft light'; 'dusty rose, close to #C98B8B, matte with a faint powdery finish' beats 'pink'.",
   "The user's explicit brief is the highest-priority visual specification. Treat every explicit request and prohibition in it as binding. Do not add a different background, prop, graphic, typography scale or composition when the brief specifies one; infer only what the brief leaves open.",
+  "Read userNegatives before choosing any visual device. Respect the scope of each instruction: a request specifically for the usage_scene slot is not a suite-wide requirement. Keep slot-specific subjects, poses and compositions out of the shared contract; they belong only to that slot's plan.",
   "typography describes type that handles Latin script: name the typeface character, the size hierarchy and the alignment rule. Give the copy room to breathe rather than merely limiting its length.",
   "graphicLanguage is optional supporting guidance. If the brief asks for no graphics or a very restrained treatment, honour that exactly; otherwise describe a reusable visual vocabulary without fixing one device, path or position across all slots.",
   // The brand mark needs a place in the graphic language, and the form has to stay free.
@@ -219,11 +220,13 @@ function buildStyleContractTask(input = {}) {
     copyLanguage,
     copyLanguageNote: "Every word that appears inside the image must be in this language. The style values you write are also in English, because the image generator receives them directly.",
     userStyleBrief,
+    aspectRatio: input.aspectRatio || "1:1",
+    userNegatives: Array.isArray(input.userNegatives) ? [...input.userNegatives] : [],
     // The slots this suite will actually produce, and what each must show. Until 2026-09-14 this was not
     // sent, so L1 wrote a suite-wide ban list without knowing what it was banning against: it forbade
     // "hands or lips" while the before/after slot requires a half-face. A suite-wide list cannot be
     // written correctly by a model that has not been told what the suite contains.
-    slots: slotObligationSummary(),
+    slots: slotObligationSummary().filter((slot) => !Array.isArray(input.slotTypes) || input.slotTypes.includes(slot.slotId)),
     slotsNote: "These are the images this suite produces and what each one must show. Check every negative against this list before writing it.",
     referenceVocabulary: styleReferenceVocabularies(),
     // The list is long on purpose and contains extremes on purpose. The previous note ("仅作灵感参考") was
@@ -265,8 +268,9 @@ function safeProvenance(data, config) {
 
 async function extractSuiteStyleContract(input = {}, options = {}) {
   const config = options.config || assertPromptRoleReady("creative_concept_planner");
-  const request = options.requestCompletion || ((messages) => requestStructuredChatCompletionWithConfig(messages, config));
+  const request = options.requestCompletion || ((messages) => requestSuiteCompletion(messages, config));
   const task = buildStyleContractTask(input);
+  task.correctionFeedback = input.correctionFeedback || [];
   const styleInput = {
     userStyleBrief: task.userStyleBrief,
     targetMarket: task.targetMarket,
@@ -276,18 +280,18 @@ async function extractSuiteStyleContract(input = {}, options = {}) {
   try {
     first = await request([
       { role: "system", content: `${STYLE_CONTRACT_POLICY} ${contractInstruction("suite_style_contract", SUITE_CONTRACT_SCHEMA_EXAMPLE)}` },
-      { role: "user", content: JSON.stringify(task) }
+      suiteUserMessage(task, input.visualContext)
     ]);
     const contracted = await runPromptContract({
       contractName: "suite_style_contract",
       rawContent: first.rawContent,
       validate: (payload) => {
-        return createSuiteStyleContract({ ...payload, targetMarket: task.targetMarket, copyLanguage: task.copyLanguage });
+        return createSuiteStyleContract({ ...payload, userStyleBrief: task.userStyleBrief, targetMarket: task.targetMarket, copyLanguage: task.copyLanguage });
       },
       repair: async ({ rawResponse, issues }) => {
         const repaired = await request([
           { role: "system", content: `${STYLE_CONTRACT_POLICY} ${REPAIR_INSTRUCTION} ${contractInstruction("suite_style_contract", SUITE_CONTRACT_SCHEMA_EXAMPLE)} ${SUITE_CONTRACT_SCHEMA_NOTE}` },
-          { role: "user", content: JSON.stringify({ task, rawResponse, issues }) }
+          suiteUserMessage({ task, rawResponse, issues }, input.visualContext)
         ]);
         return repaired.rawContent;
       }

@@ -123,7 +123,7 @@
     "verify:template-library-ui": "node server/scripts/verifyTemplateLibraryUi.js",
     "verify:workspace-result-reads": "node server/scripts/verifyWorkspaceResultReadStore.js",
     "verify:workspace-coordinator": "node server/scripts/verifyWorkspaceCoordinator.js",
-    "verify:multi-task-workspace-ui": "node server/scripts/verifyMultiTaskWorkspaceUi.js",
+    "verify:multi-task-workspace-ui": "node server/scripts/verifyMultiTaskWorkspaceUi.js && node server/scripts/verifyConversationDraftLifecycle.js",
     "verify:sidebar-task-visual": "node server/scripts/verifySidebarTaskVisual.js",
     "verify:sidebar-scroll-layout": "node server/scripts/verifySidebarScrollLayout.js",
     "verify:image-processing-state": "node server/scripts/verifyImageProcessingState.js",
@@ -228,6 +228,7 @@
     "verify:suite-pipeline": "node server/scripts/verifySuitePipeline.js",
     "verify:suite-consistency-gate": "node server/scripts/verifySuiteConsistencyGate.js",
     "verify:suite-ontology-pipeline": "node server/scripts/verifySuiteOntologyPipeline.js",
+    "verify:suite-design-quality": "node server/scripts/verifySuiteDesignQuality.js && node server/scripts/verifySuiteDesignFlow.js",
     "compare:suite-images": "node server/scripts/compareSuiteImages.js"
   },
   "engines": {

@@ -1,6 +1,7 @@
 const { applyConstraintBudget, isUsablePack, SECTION_KEYS } = require("./constraintBudget");
 const { getOntologyCatalog } = require("./ontologyCatalog");
 const { describeSlotCopy } = require("./slotCopy");
+const { normalizeAspectRatio } = require("../providers/gptImageRequestCompiler");
 
 /**
  * Field ids are precise but unreadable. A designer editing these prompts needs to know that
@@ -77,7 +78,7 @@ function uniquePromptLines(...groups) {
  * person reading and for the image model).
  */
 
-const PROMPT_SEGMENT_VERSION = "prompt-segment-v1";
+const PROMPT_SEGMENT_VERSION = "prompt-segment-v3";
 
 /** Demotion weights, highest kept longest. See the note above: this is not conflict precedence. */
 const DEMOTION_PRIORITY = Object.freeze({
@@ -192,12 +193,15 @@ function describeRule(rule) {
  * photographic vocabulary and the generator knows them; the catalogue has no Chinese label for enum
  * values yet, and inventing one here would be a guess.
  */
-function renderImagePrompt({ facts, styleEn, card, plan, contract, platformNegatives, userNegatives = [], productFactLines, copy }) {
+function renderImagePrompt({ facts, styleEn, card, plan, contract, platformNegatives, userNegatives = [], productFactLines, copy, aspectRatio = "1:1", suiteSlotIds = [] }) {
   const paragraphs = [];
   const languageName = { en: "English", zh: "Chinese" }[contract.copyLanguage] || "English";
   const unit = contract.copyLanguage === "en" ? "words" : "characters";
 
-  const subject = [`A 1:1 square ecommerce product image for the ${String(contract.targetMarket).replace(/_/g, " ")} market.`];
+  const ratio = normalizeAspectRatio(aspectRatio);
+  const [width, height] = ratio.split(":").map(Number);
+  const format = ratio === "auto" ? "an aspect ratio that best fits the composition" : `${ratio} ${width === height ? "square" : width < height ? "portrait" : "landscape"}`;
+  const subject = [`An ecommerce product image in ${format} format for the ${String(contract.targetMarket).replace(/_/g, " ")} market.`];
   if (productFactLines.length) subject.push(productFactLines.join("; ") + ".");
   paragraphs.push(subject.join(" "));
 
@@ -206,6 +210,7 @@ function renderImagePrompt({ facts, styleEn, card, plan, contract, platformNegat
   // The contract's own lines are already descriptive sentences, so they are reused rather than
   // re-authored: one source of truth, two renderings.
   paragraphs.push(styleEn.join(" "));
+  paragraphs.push("Apply the scene palette and thematic styling only to the environment and graphics; preserve the product's own colours, reflectance, shape and printed details from its identity photos. Keep the product sharply legible with believable contact shadows. Use a coherent alignment grid, generous separation between copy and product, readable contrast and clear hierarchy at mobile thumbnail size. Decoration must never obscure product evidence or text.");
 
   const jobs = [`What this frame has to achieve: ${card.job}.`, `Evidence it has to show: ${card.evidenceForm}.`];
   if (card.readingOrder.length) jobs.push(`Reading order: ${card.readingOrder.join(" then ")}.`);
@@ -213,6 +218,11 @@ function renderImagePrompt({ facts, styleEn, card, plan, contract, platformNegat
   // Calling these items "Non-negotiable" turned every useful intent into a compositional wall and made
   // otherwise different suites converge on the same literal answer.
   if (card.mustHave.length) jobs.push(`Key elements to make clear: ${card.mustHave.join("; ")}.`);
+  if (card.slotId === "core_selling_point" && suiteSlotIds.includes("product_detail")) {
+    jobs.push("This suite also has a separate product-detail frame, so this core benefit frame must show the approved practical function on its real application target as the dominant evidence. Do not use magnified crops, circles, inset panels, or leader-line component callouts here. Keep the evidence as one clear application/result scene with the tool identified at realistic scale; the separate product-detail frame owns close-up construction views.");
+  }
+  if (card.productRequired === false) jobs.push("If the product is deliberately absent, still place any required brand wordmark as a separate graphic mark in a clear margin; the mark does not require adding the product or packaging to this frame.");
+  jobs.push("When the packaging is absent, cropped or too small for its brand to read, place any required brand wordmark as a separate graphic mark in a clear margin. A tool-only detail or action demonstration does not require the full tube merely to carry the brand.");
   paragraphs.push(jobs.join(" "));
 
   const craft = [];
@@ -251,11 +261,15 @@ function renderImagePrompt({ facts, styleEn, card, plan, contract, platformNegat
   paragraphs.push(`${copySentence} Every word that appears in the image must be in ${languageName}.`);
 
   // The suite's own negatives live on the contract; the slot contributes its own mustNot list.
-  const avoid = uniquePromptLines(userNegatives, card.mustNot, contract.negatives);
+  const mirrorRequestSource = `${userStyleBrief} ${userNegatives.join(" ")}`;
+  const explicitlyRequestsMirror = [...mirrorRequestSource.matchAll(/(?:加入|添加|带上|摆放|展示|使用).{0,8}(?:化妆镜|镜子)|(?:add|include|show|place|use).{0,24}(?:makeup\s+)?mirror/gi)]
+    .some((match) => !/(?:不要|不加|禁止|别|avoid|without|no\s*)\s*$/i.test(mirrorRequestSource.slice(Math.max(0, match.index - 12), match.index)));
+  const defaultPropBoundary = explicitlyRequestsMirror ? [] : ["unrequested makeup mirrors, vanity fixtures, cosmetic trays, decorative props, countertops and unrelated scenery"];
+  const avoid = uniquePromptLines(userNegatives, card.mustNot, contract.negatives, defaultPropBoundary);
   if (avoid.length) paragraphs.push(`Do not include: ${avoid.join("; ")}.`);
   if (platformNegatives.length) paragraphs.push(`Compliance: ${platformNegatives.join("; ")}.`);
   if (userStyleBrief) {
-    paragraphs.push(`Highest-priority visual specification: follow the user's style brief exactly. If any generated style, background, typography, prop, graphic, copy or slot suggestion conflicts with it, discard the conflicting suggestion. User style brief: ${userStyleBrief}`);
+    paragraphs.push(`Highest-priority visual specification: follow the user's style brief exactly within the product-identity and factual-compliance boundaries above. If any generated style, background, typography, prop, graphic or slot suggestion conflicts with the brief, discard the conflicting suggestion. A named theme needs visible, recognisable theme cues, not just a matching palette; keep those cues in the scene or graphics without changing the product. This brief is direction, not additional on-image copy. User style brief: ${userStyleBrief}`);
   }
 
   return paragraphs.filter((paragraph) => paragraph.trim()).join("\n\n");
@@ -266,12 +280,16 @@ function styleLinesEn(contract) {
   return [
     `Creative intent: ${contract.creativeIntent.thesis}`,
     `Theme recognition goal: ${contract.creativeIntent.recognitionGoal}`,
+    `Background family guidance: ${contract.backgroundFamily.description}. Keep the slot-specific scene consistent with this family unless the user's brief specifies otherwise.`,
     `Palette: primary ${contract.palette.roles.primary}; secondary ${contract.palette.roles.secondary}; neutral ${contract.palette.roles.neutral}; accent ${contract.palette.roles.accent}; overall brightness ${contract.palette.brightness}.`,
     `Lighting: key light ${contract.lighting.keyLight}; fill ${contract.lighting.fillLight}; shadows ${contract.lighting.shadowStyle}; contrast ${contract.lighting.contrast}.`,
     `Material rendering: ${contract.materialRendering.join("; ")}.`,
     `Typography: ${contract.typography.voice}; hierarchy ${contract.typography.scaleRatio}; alignment ${contract.typography.alignment}.`,
     `Density: ${contract.density}.`,
-    `Mood: ${contract.mood.join(", ")}.`
+    `Mood: ${contract.mood.join(", ")}.`,
+    ...(contract.backgroundFamily?.members?.length && contract.backgroundFamily.members.every((member) => /#FFFFFF/i.test(member))
+      ? ["BACKGROUND LOCK: uniform solid pure #FFFFFF from edge to edge across the full frame and every slot. No gradient, off-white cast, colored panel, visible horizon, reflective counter or textured tabletop. Only the product, approved evidence, typography/diagram graphics and natural contact shadow may appear."]
+      : [])
   ];
 }
 
@@ -290,6 +308,13 @@ function dimensionValueEn(value) {
 function productLinesEn(productFacts) {
   if (!productFacts || typeof productFacts !== "object") return [];
   const lines = [REFERENCE_AUTHORITY_EN];
+  if (productFacts.productName) lines.push(`Product: ${productFacts.productName}`);
+  const productCount = productFacts.productImageCount;
+  const styleCount = productFacts.styleReferenceImageCount;
+  if (Number.isInteger(productCount) && productCount > 0) {
+    lines.push(`Reference images 1-${productCount} are product identity images of the supplied product, not a request to show ${productCount} products`);
+    if (Number.isInteger(styleCount) && styleCount > 0) lines.push(`Reference image ${productCount + 1}${styleCount > 1 ? ` through ${productCount + styleCount}` : ""} is style reference only; do not copy its product, logo or claims`);
+  }
   lines.push("Product identity images define the product. Style reference images may influence art direction only and must never replace, redesign or alter the product.");
   lines.push("Reference image roles follow upload order: product identity images are uploaded first, and style reference images follow them. Never use a style reference to redefine the product.");
   const mustAppear = (Array.isArray(productFacts.mustAppear) ? productFacts.mustAppear : [])
@@ -307,6 +332,11 @@ function productLinesEn(productFacts) {
       .forEach((fact) => {
         const value = fact.type === "dimensions" ? dimensionValueEn(fact.value) : fact.value;
         lines.push(`${fact.type || "fact"}: ${value}`);
+        if (["dimensions", "volume", "capacity", "mass"].includes(fact.type)) {
+          const capacityOnly = /^\d+(?:\.\d+)?\s*(?:ml|l|毫升|升|fl\.?\s*oz)$/i.test(String(value).trim());
+          const massOnly = /^\d+(?:\.\d+)?\s*(?:g|kg|oz|lb|克|千克)$/i.test(String(value).trim());
+          if (capacityOnly || massOnly) lines.push(`This specification is ${capacityOnly ? "capacity" : "mass"}, not physical length. Show it as a capacity or weight label only. No height or width measurement arrows, rulers or scale bars are supported by this fact; do not infer physical dimensions from it`);
+        }
       });
   }
   if (productFacts.description) lines.push(String(productFacts.description));
@@ -408,7 +438,11 @@ function compileSlotPrompt(input = {}) {
       lines: copy && copy.headline
         ? [
           `标题（最大字号）：${copy.headline}`,
-          ...(copy.supporting.length ? [`辅助行：${copy.supporting.join(" / ")}`] : []),
+          ...(copy.supporting.length ? [`辅助行：${copy.supporting.join("；")}`] : []),
+          ...(copy.sellingPoints?.length ? [
+            "卖点版式：每条独立成组，配一个小型匹配线性图标、粗体短概括、较小字号的细体简短阐释；统一对齐并保持组间距，不加编号、不合并、不增加文案。",
+            ...copy.sellingPoints.map((point) => `卖点组：图标（仅视觉线索）${point.icon}；粗体概括“${point.title}”；细体阐释“${point.explanation}”`)
+          ] : []),
           ...(copy.badge ? [`角标：${copy.badge}`] : []),
           `位置：${card.textSlot.zone}；共 ${copy.units} ${unit}，上限 ${copy.budget} ${unit}；层次 ${card.textSlot.levels} 级`
         ]
@@ -563,7 +597,9 @@ function compileSlotPrompt(input = {}) {
       plan,
       contract,
       platformNegatives,
-      userNegatives
+      userNegatives,
+      aspectRatio: input.aspectRatio,
+      suiteSlotIds: input.suiteSlotIds || []
     }),
     pack: isUsablePack(budget.pack) ? budget.pack : pack,
     budget: {
@@ -585,7 +621,8 @@ function compileSuitePrompts(input = {}) {
   const prompts = plans.map((plan) => compileSlotPrompt({
     ...input,
     card: cards[plan.slotId],
-    plan
+    plan,
+    suiteSlotIds: plans.map((entry) => entry.slotId)
   }));
   return {
     prompts,

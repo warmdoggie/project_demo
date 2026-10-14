@@ -38,7 +38,7 @@ const CLAIMS = ["12 小时持妆不脱色", "添加保湿成分不拔干"];
 const PRESERVE = "包装上的品牌 logo\n色号名\n瓶身形状";
 const FORBID = "真人模特\n促销角标";
 const SLOT_IDS = ["hero", "core_selling_point", "usage_scene", "product_detail", "comparison", "dimensions"];
-const EIGHT_CHARS = "正好八个字啦哈哈"; // exactly BRIEF_MIN_CHARS characters
+const EIGHT_CHARS = "正好八个字啦哈哈"; // a longer brief remains supported
 
 const SUCCESS_BODY = {
   success: true,
@@ -520,13 +520,12 @@ async function main() {
     /产品名称/, "a missing productName is rejected");
   throws(() => studio.buildSuiteGeneratePayload({ taskId: "t", productName: "p", brief: BRIEF, productAssetIds: ["a"] }),
     /品牌/, "a missing brand is rejected");
-  throws(() => studio.buildSuiteGeneratePayload({ taskId: "t", productName: "p", brand: "b", brief: "太短了", productAssetIds: ["a"] }),
-    /风格简报/, "a brief shorter than the minimum is rejected");
+  eq(studio.buildSuiteGeneratePayload({ taskId: "t", productName: "p", brand: "b", brief: "万圣节", productAssetIds: ["a"] }).brief,
+    "万圣节", "a short named theme is accepted without padding");
   throws(() => studio.buildSuiteGeneratePayload({ taskId: "t", productName: "p", brand: "b", brief: "          ", productAssetIds: ["a"] }),
     /风格简报/, "a whitespace-only brief is rejected");
   throws(() => studio.buildSuiteGeneratePayload({ taskId: "t", productName: "p", brand: "b", brief: BRIEF, productAssetIds: ["  ", ""] }),
     /产品图/, "at least one product asset is required");
-  eq(studio.BRIEF_MIN_CHARS, 8, "the brief minimum is 8 characters");
   eq(studio.buildSuiteGeneratePayload({ taskId: "t", productName: "p", brand: "b", brief: EIGHT_CHARS, productAssetIds: ["a"] })
     .brief.length, 8, "a brief of exactly the minimum is accepted");
 
@@ -563,8 +562,8 @@ async function main() {
   eq(state.isPlanningReady(state.readTask("task-v2")), false, "an empty brief does not unlock generation");
   ok(/风格简报/.test(state.planningBlockingReason(state.readTask("task-v2"))), "the block reason mentions the brief");
 
-  state.setBrief("task-v2", "太短");
-  eq(state.isPlanningReady(state.readTask("task-v2")), false, "a short brief still blocks");
+  state.setBrief("task-v2", "万圣节");
+  eq(state.isPlanningReady(state.readTask("task-v2")), true, "a named theme unlocks planning");
   state.setBrief("task-v2", EIGHT_CHARS);
   eq(state.isPlanningReady(state.readTask("task-v2")), true, "an eight-character brief unlocks the step");
 
@@ -717,9 +716,9 @@ async function main() {
     const firstNext = page.getByRole("button", { name: /保存并进入下一步/ });
     await page.locator("[data-suite-brief]").fill("");
     eq(await firstNext.isDisabled(), true, "an empty brief blocks leaving the first step");
-    await page.locator("[data-suite-brief]").fill("太短");
-    eq(await firstNext.isDisabled(), true, "a short brief still blocks leaving the first step");
     ok(/必填/.test(await page.locator("[data-suite-brief-hint]").innerText()), "the first-step brief hint says it is required");
+    await page.locator("[data-suite-brief]").fill("万圣节");
+    eq(await firstNext.isDisabled(), false, "a short named theme unlocks leaving the first step");
     await page.locator("[data-suite-brief]").fill(BRIEF);
     eq(await firstNext.isDisabled(), false, "a complete brief unlocks leaving the first step");
     eq(await page.locator("[data-suite-brief-count]").innerText(), `${BRIEF.length} / 1000`, "the first-step brief counter tracks length");
