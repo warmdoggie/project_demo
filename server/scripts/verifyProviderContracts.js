@@ -109,6 +109,7 @@ async function main() {
     const generationProvider = require("../providers/generationProvider");
     const apimartProvider = require("../providers/apimartProvider");
     const { downloadGeneratedImage, generateWithConfig } = require("../providers/openaiCompatibleProvider");
+    await require("./verifyGeneratedImageDownloadRetry")();
     const { compileGptImageRequest } = require("../providers/gptImageRequestCompiler");
     const { compileNanoBananaRequest } = require("../providers/nanoBananaRequestCompiler");
     const { validateFinalGenerationRequest } = require("../services/finalGenerationRequestQualityGate");

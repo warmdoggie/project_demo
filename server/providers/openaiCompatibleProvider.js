@@ -841,13 +841,14 @@ async function ensureTransparentImage(image, input, providerLabel, model) {
   };
 }
 
-async function responseBodyWithinLimit(response, maxBytes) {
+async function responseBodyWithinLimit(response, maxBytes, diagnostic = {}) {
   const contentLength = Number(response.headers.get("content-length"));
   if (Number.isFinite(contentLength) && contentLength > maxBytes) {
     throw classifiedDownloadError("generated image download exceeds the size limit", { code: "IMAGE_ASSET_TOO_LARGE" });
   }
   if (!response.body?.getReader) {
     const buffer = Buffer.from(await response.arrayBuffer());
+    diagnostic.bytes = buffer.length;
     if (buffer.length > maxBytes) {
       throw classifiedDownloadError("generated image download exceeds the size limit", { code: "IMAGE_ASSET_TOO_LARGE" });
     }
@@ -861,6 +862,7 @@ async function responseBodyWithinLimit(response, maxBytes) {
     const { done, value } = await reader.read();
     if (done) break;
     total += value.byteLength;
+    diagnostic.bytes = total;
     if (total > maxBytes) {
       await reader.cancel().catch(() => undefined);
       throw classifiedDownloadError("generated image download exceeds the size limit", { code: "IMAGE_ASSET_TOO_LARGE" });
@@ -891,7 +893,7 @@ function isPublicAddress(address) {
   return !blockedDownloadAddresses.check(address, family === 4 ? "ipv4" : "ipv6");
 }
 
-async function validatePublicDownloadTarget(value, lookup = dns.lookup) {
+async function validatePublicDownloadTarget(value, lookup = dns.lookup, diagnostic = {}) {
   let target;
   try {
     target = new URL(value);
@@ -907,9 +909,16 @@ async function validatePublicDownloadTarget(value, lookup = dns.lookup) {
 
   const hostname = target.hostname.replace(/^\[|\]$/g, "");
   const literalFamily = net.isIP(hostname);
-  const resolved = literalFamily
-    ? [{ address: hostname, family: literalFamily }]
-    : await lookup(hostname, { all: true, verbatim: true });
+  diagnostic.hostname = literalFamily ? undefined : hostname;
+  const dnsStartedAt = Date.now();
+  let resolved;
+  try {
+    resolved = literalFamily
+      ? [{ address: hostname, family: literalFamily }]
+      : await lookup(hostname, { all: true, verbatim: true });
+  } finally {
+    diagnostic.dnsMs = (diagnostic.dnsMs || 0) + Date.now() - dnsStartedAt;
+  }
   const addresses = (Array.isArray(resolved) ? resolved : [resolved]).map((item) => ({
     address: String(item?.address || ""),
     family: net.isIP(String(item?.address || ""))
@@ -958,7 +967,10 @@ async function fetchGeneratedImage(target, options) {
     : 3;
   let current = target;
   for (let hop = 0; ; hop += 1) {
-    const validated = await validatePublicDownloadTarget(current, options.lookup || dns.lookup);
+    options.signal.throwIfAborted();
+    options.diagnostic.phase = "dns";
+    const validated = await validatePublicDownloadTarget(current, options.lookup || dns.lookup, options.diagnostic);
+    options.signal.throwIfAborted();
     const pinnedLookup = pinnedLookupFor(validated.hostname, validated.addresses);
     const dispatcher = (options.dispatcherFactory || createPinnedDispatcher)({
       hostname: validated.hostname,
@@ -967,12 +979,15 @@ async function fetchGeneratedImage(target, options) {
     });
     let response;
     try {
+      options.diagnostic.phase = "headers";
       response = await options.fetchImpl(validated.target.href, {
         dispatcher,
         redirect: "manual",
         signal: options.signal,
         headers: options.headers
       });
+      options.diagnostic.headersMs = Date.now() - options.startedAt;
+      options.diagnostic.statusCode = response.status;
     } catch (error) {
       await closeDispatcher(dispatcher);
       throw new Error(`generated image download connection failed for host ${validated.hostname}`, { cause: error });
@@ -990,11 +1005,12 @@ async function fetchGeneratedImage(target, options) {
   }
 }
 
-async function downloadGeneratedImage(url, options = {}) {
+async function downloadGeneratedImageAttempt(url, options, diagnostic) {
   const fetchImpl = options.fetchImpl || undiciFetch;
   const maxBytes = Math.max(1, Number(options.maxBytes ?? process.env.GENERATED_IMAGE_MAX_BYTES) || 30 * 1024 * 1024);
   const timeoutMs = Math.max(1, Number(options.timeoutMs ?? process.env.GENERATED_IMAGE_DOWNLOAD_TIMEOUT_MS) || 120_000);
   const controller = new AbortController();
+  const signal = options.signal ? AbortSignal.any([controller.signal, options.signal]) : controller.signal;
   const timeout = setTimeout(() => controller.abort(), timeoutMs);
   let response;
   let dispatcher;
@@ -1004,7 +1020,9 @@ async function downloadGeneratedImage(url, options = {}) {
       dispatcherFactory: options.dispatcherFactory,
       lookup: options.lookup,
       maxRedirects: options.maxRedirects,
-      signal: controller.signal,
+      signal,
+      diagnostic,
+      startedAt: Date.now(),
       headers: {
         Accept: "image/jpeg,image/png,image/webp,image/gif",
         "User-Agent": "FrameAIImageDownloader/1.0"
@@ -1020,7 +1038,14 @@ async function downloadGeneratedImage(url, options = {}) {
     if (!new Set(["image/jpeg", "image/png", "image/webp", "image/gif"]).has(mimeType)) {
       throw classifiedDownloadError("generated image download returned an unsupported MIME type", { code: "VALIDATION_ERROR" });
     }
-    const body = await responseBodyWithinLimit(response, maxBytes);
+    diagnostic.phase = "body";
+    const bodyStartedAt = Date.now();
+    let body;
+    try {
+      body = await responseBodyWithinLimit(response, maxBytes, diagnostic);
+    } finally {
+      diagnostic.bodyMs = Date.now() - bodyStartedAt;
+    }
     return {
       body,
       fileName: `${options.prefix || "generated"}-generated-${Number(options.index || 0) + 1}.${mimeExtension(mimeType)}`,
@@ -1028,12 +1053,58 @@ async function downloadGeneratedImage(url, options = {}) {
       size: body.length
     };
   } catch (error) {
-    if (controller.signal.aborted) throw new Error("generated image download timed out");
+    if (options.signal?.aborted) throw options.signal.reason;
+    if (controller.signal.aborted) {
+      throw classifiedDownloadError("generated image download timed out", { code: "IMAGE_DOWNLOAD_TIMEOUT" });
+    }
     throw error;
   } finally {
     clearTimeout(timeout);
+    await response?.body?.cancel?.().catch(() => undefined);
     await closeDispatcher(dispatcher);
   }
+}
+
+function retryableImageDownload(error) {
+  if (error.statusCode) return [408, 429, 500, 502, 503, 504].includes(error.statusCode);
+  let cause = error;
+  while (cause) {
+    if (cause.code) return [
+      "IMAGE_DOWNLOAD_TIMEOUT", "ECONNRESET", "ECONNREFUSED", "ETIMEDOUT", "EAI_AGAIN", "ENOTFOUND",
+      "EHOSTUNREACH", "ENETUNREACH", "UND_ERR_SOCKET", "UND_ERR_CONNECT_TIMEOUT",
+      "UND_ERR_HEADERS_TIMEOUT", "UND_ERR_BODY_TIMEOUT"
+    ].includes(cause.code);
+    cause = cause.cause;
+  }
+  return ["network", "timeout", "pre_tls_network"].includes(classifyTransportError(error).failureCategory);
+}
+
+async function downloadGeneratedImage(url, options = {}) {
+  return withTransientRetry(async (attempt) => {
+    options.signal?.throwIfAborted();
+    const startedAt = Date.now();
+    const diagnostic = { attempt, phase: "dns", dnsMs: 0, bytes: 0, transport: "pinned_dispatcher" };
+    try {
+      const result = await downloadGeneratedImageAttempt(url, options, diagnostic);
+      diagnostic.result = "succeeded";
+      return result;
+    } catch (error) {
+      diagnostic.result = options.signal?.aborted ? "cancelled" : "failed";
+      diagnostic.retryable = !options.signal?.aborted && retryableImageDownload(error);
+      throw error;
+    } finally {
+      // Never log signed URLs, paths, query strings, addresses, or raw transport errors.
+      console.info("[generated-image-download]", JSON.stringify({ ...diagnostic, elapsedMs: Date.now() - startedAt }));
+    }
+  }, {
+    maxAttempts: 3,
+    delaysMs: [1000, 2000],
+    sleep: async (ms) => {
+      options.signal?.throwIfAborted();
+      await (options.retrySleep || sleep)(ms, options.signal);
+    },
+    shouldRetry: (error) => !options.signal?.aborted && retryableImageDownload(error)
+  });
 }
 
 function isSupportedImageAsset(asset) {
@@ -1229,7 +1300,8 @@ async function generateWithConfig(input, config = {}) {
         const downloadedImage = await downloadGeneratedImage(payload.url, {
           index,
           prefix: config.filePrefix || providerLabel,
-          fetchImpl: config.downloadFetchImpl
+          fetchImpl: config.downloadFetchImpl,
+          signal: input.signal
         });
         const normalizedImage = await ensureTransparentImage(downloadedImage, input, providerLabel, model);
         return {
