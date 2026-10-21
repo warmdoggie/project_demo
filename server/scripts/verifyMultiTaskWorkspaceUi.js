@@ -839,6 +839,8 @@ assert(workspaceTaskListSource.includes("setActiveWorkflow"),
   "The task list exposes a current-module isolation control");
 assert(html.indexOf('data-generation-task-group="single"') < html.indexOf('data-generation-task-group="sku_image"'));
 assert(html.includes('id="generationTaskDeleteDialog"'));
+assert.equal((html.match(/data-task-group-delete-all/g) || []).length, 4,
+  "Each task module must expose a separate header trash button");
 assert(html.includes("data-confirm-task-delete"));
 assert(html.includes("data-task-delete-title"));
 assert(html.includes("data-task-delete-message"));
@@ -1293,7 +1295,7 @@ function fakeTaskListDom({ withDeleteDialog = false } = {}) {
       showCount += 1;
     },
     close: () => { dialogOpen = false; closeCount += 1; },
-    addEventListener: (_name, handler) => { dialogClickHandler = handler; },
+    addEventListener: (name, handler) => { if (name === "click") dialogClickHandler = handler; },
     removeEventListener: () => {}
   } : null;
   const root = {
@@ -1333,6 +1335,18 @@ function fakeTaskListDom({ withDeleteDialog = false } = {}) {
         closest: (selector) => selector === "[data-confirm-task-delete]" ? controls.confirm : null
       }
     }),
+    openDeleteAll: (workflowType) => rootClickHandler({
+      preventDefault: () => {}, stopPropagation: () => {},
+      target: { closest: (selector) => {
+        if (selector === "[data-task-group-delete-all]") return {};
+        if (selector === "[data-generation-task-group]") return { dataset: { generationTaskGroup: workflowType } };
+        return null;
+      } }
+    }),
+    cancelDelete: () => {
+      dialogClickHandler({ target: { closest: (selector) => selector === "[data-cancel-task-delete]" ? controls.cancel : null } });
+      dialog.close();
+    },
     click: (entry) => rootClickHandler({
       preventDefault: () => {},
       stopPropagation: () => {},
@@ -1345,6 +1359,120 @@ function fakeTaskListDom({ withDeleteDialog = false } = {}) {
 
 async function flushDeleteHandler() {
   await new Promise((resolve) => setImmediate(resolve));
+}
+
+async function verifyDeleteAllWorkflowTasks() {
+  const dom = fakeTaskListDom({ withDeleteDialog: true });
+  let tasks = ["older", "latest", "other_user", "other_module"].map((id) => ({
+    id, title: id, workflowType: id === "other_module" ? "suite" : "single_conversation",
+    ownerUserId: id === "other_user" ? "user_b" : "user_a", state: "completed"
+  }));
+  let drafts = [{ id: "draft_a", workflowType: "single_conversation", status: "draft" }];
+  const removed = [], discarded = [], cleaned = [];
+  let failLatest = true;
+  const controller = mountWorkspaceTaskList({
+    root: dom.root, documentRef: dom.document, userId: "user_a",
+    draftStore: { list: async () => drafts, delete: async (_user, id) => { drafts = drafts.filter(d => d.id !== id); } },
+    fetchSummaries: async () => ({ tasks }), resultReadStore: { list: async () => [] },
+    coordinator: { discard: async (entry) => { discarded.push(entry.id); } },
+    canDeleteServerTask: (entry) => entry.ownerUserId === "user_a",
+    removeServerTaskFromSidebar: async (id) => {
+      removed.push(id);
+      if (id === "latest" && failLatest) throw new Error("network unavailable");
+      tasks = tasks.filter(t => t.id !== id);
+    },
+    onDeleted: async (entry) => { cleaned.push(entry.id); },
+    setTimer: () => 1, clearTimer: () => {}
+  });
+  try {
+    controller.start();
+    await controller.refresh();
+    dom.openDeleteAll("single_conversation");
+    assert.equal(dom.dialog.open(), true, "Bulk trash must open confirmation before any mutation");
+    assert.match(dom.dialog.controls.name.textContent, /3/, "Includes all owned entries and local drafts, excluding other users");
+    dom.cancelDelete();
+    assert.deepEqual(removed, [], "Cancel must leave all tasks intact");
+    dom.openDeleteAll("single_conversation");
+    tasks.push({ id: "new_after_confirmation", workflowType: "single_conversation", ownerUserId: "user_a", state: "completed" });
+    await controller.refresh();
+    dom.confirmDelete();
+    dom.confirmDelete();
+    await flushDeleteHandler();
+    assert.deepEqual(removed.sort(), ["latest", "older"], "Repeated confirmation must not start duplicate batches");
+    assert.equal(drafts.length, 0);
+    assert.equal(dom.dialog.open(), true, "Partial failures remain visible for retry");
+    assert.match(dom.dialog.controls.feedback.textContent, /1/);
+    assert.equal(dom.dialog.controls.confirm.disabled, false);
+    failLatest = false;
+    dom.confirmDelete();
+    await flushDeleteHandler();
+    assert.equal(dom.dialog.open(), false);
+    assert.deepEqual(removed.filter(id => id === "latest").length, 2, "Retry must include only failed entries");
+    assert.deepEqual(tasks.map(t => t.id).sort(), ["new_after_confirmation", "other_module", "other_user"]);
+    assert.deepEqual(discarded.sort(), ["draft_a", "latest", "older"]);
+    assert.deepEqual(cleaned.sort(), ["draft_a", "latest", "older"]);
+  } finally { controller.dispose(); }
+}
+
+async function verifyBulkDeleteDoesNotFlashBackDuringRefresh() {
+  const dom = fakeTaskListDom({ withDeleteDialog: true });
+  const second = deferred();
+  let tasks = ["task_a", "task_b"].map(id => ({ id, workflowType: "single", ownerUserId: "user_a" }));
+  const controller = mountWorkspaceTaskList({
+    root: dom.root, documentRef: dom.document, userId: "user_a",
+    draftStore: { list: async () => [] }, resultReadStore: { list: async () => [] },
+    fetchSummaries: async () => ({ tasks }), coordinator: { discard: async () => {} },
+    removeServerTaskFromSidebar: async id => {
+      if (id === "task_b") { await second.promise; tasks = []; }
+    }, setTimer: () => 1, clearTimer: () => {}
+  });
+  try {
+    controller.start();
+    await controller.refresh();
+    dom.openDeleteAll("single");
+    dom.confirmDelete();
+    await flushDeleteHandler();
+    await controller.refresh();
+    assert(!dom.rendered().some(entry => entry.dataset.workspaceId === "task_a"),
+      "Stale polling results must not resurrect entries removed by the running batch");
+    second.resolve();
+    await flushDeleteHandler();
+    assert.equal(dom.rendered().length, 0);
+  } finally { second.resolve(); controller.dispose(); }
+}
+
+async function verifyBulkDeleteDisposalReleasesDialog() {
+  const dom = fakeTaskListDom({ withDeleteDialog: true });
+  const removal = deferred();
+  const calls = [];
+  const options = {
+    root: dom.root, documentRef: dom.document, userId: "user_a",
+    draftStore: { list: async () => [] }, resultReadStore: { list: async () => [] },
+    fetchSummaries: async () => ({ tasks: ["task_a", "task_b"].map(id => ({ id, workflowType: "single", ownerUserId: "user_a" })) }),
+    coordinator: { discard: async () => {} },
+    removeServerTaskFromSidebar: async id => { calls.push(id); await removal.promise; },
+    setTimer: () => 1, clearTimer: () => {}
+  };
+  const oldController = mountWorkspaceTaskList(options);
+  let nextController;
+  try {
+    oldController.start();
+    await oldController.refresh();
+    dom.openDeleteAll("single");
+    dom.confirmDelete();
+    assert.equal(dom.dialog.controls.cancel.disabled, true);
+    oldController.dispose();
+    assert.equal(dom.dialog.open(), false, "Session disposal must release the blocking bulk-delete modal");
+    nextController = mountWorkspaceTaskList(options);
+    nextController.start();
+    await nextController.refresh();
+    dom.openDeleteAll("single");
+    removal.resolve();
+    await flushDeleteHandler();
+    assert.equal(dom.dialog.open(), true, "Old completion must not close a new session's confirmation");
+    assert.equal(dom.dialog.controls.confirm.disabled, false);
+    assert.equal(calls.length, 1, "A disposed session must not submit the next deletion");
+  } finally { removal.resolve(); nextController?.dispose(); oldController.dispose(); }
 }
 
 async function verifyDeleteDialogPendingFeedback() {
@@ -2108,6 +2236,9 @@ function verifyLatestSessionEpochRejectsStaleInitializer() {
   await verifyRefreshRequestedDuringApplyLoadsAgain();
   await verifyDeleteSuccessSurvivesRefreshFailure();
   await verifyDeleteDialogPendingFeedback();
+  await verifyDeleteAllWorkflowTasks();
+  await verifyBulkDeleteDoesNotFlashBackDuringRefresh();
+  await verifyBulkDeleteDisposalReleasesDialog();
   await verifyFailedServerDeleteRefreshesCurrentState();
   await verifyOverlappingServerDeleteFailuresDoNotRestoreStaleDialogs();
   await verifyFailedServerDeleteSurvivesRefreshFailure();
@@ -2119,7 +2250,7 @@ function verifyLatestSessionEpochRejectsStaleInitializer() {
   await verifyCapturedDraftHandleNeverMutatesNewSession();
   verifyLatestSessionEpochRejectsStaleInitializer();
 })()
-  .then(() => process.stdout.write(`${JSON.stringify({ ok: true, cases: 159 })}\n`))
+  .then(() => process.stdout.write(`${JSON.stringify({ ok: true, cases: 162 })}\n`))
   .catch((error) => {
     process.stderr.write(`${error.stack || error.message}\n`);
     process.exitCode = 1;

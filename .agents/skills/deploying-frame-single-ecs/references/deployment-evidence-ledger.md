@@ -6,9 +6,23 @@ This is a current non-secret state ledger, not a substitute for root-only eviden
 
 | Item | Current record |
 | --- | --- |
-| Current deployment SHA | `e0d6276d548263b0d3cae25fd415ca8b8c9493af` |
+| Current deployment SHA | `37355cf516661c4830c1992ba013ba869ba17fc8` |
 | Approved application rollback SHA | `6918f33ad3f9e445b70d97a078d7b7c4efdb876e` |
 | GitLab `main` at release | `e0d6276d548263b0d3cae25fd415ca8b8c9493af` |
+
+## Read-only identity reconciliation (2026-10-16)
+
+Before preparing the image-download retry release, the production state file,
+both running application OCI labels, the clean ECS checkout, and freshly queried
+GitLab `main` independently identified
+`37355cf516661c4830c1992ba013ba869ba17fc8`. The state file's previous release was
+`5707f41a8365007d7b03f47d9f418dfbc9a6b814`; this observation does not replace the
+separately approved rollback policy. The installed root operations snapshot was
+`289ce0487c9f4afd563c27907e9f6a6c17673b89`. Local `main` independently identified
+`82a9f5cc` (short display only) and contains unrelated newer changes; it is not
+the release baseline. GitHub is not a configured remote in this checkout.
+This reconciliation updates stale current-production records only; no release
+or acceptance of the pending retry candidate is claimed.
 
 ## Authorization context
 

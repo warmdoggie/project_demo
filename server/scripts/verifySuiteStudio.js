@@ -47,6 +47,22 @@ async function main() {
 
   const studio = require(path.join(projectRoot, "suiteStudio"));
   const state = studio.createSuiteStudioState();
+  const purposeState = studio.createSuiteStudioState();
+  purposeState.createTask("purpose");
+  const stepFile = imageFile("steps.png");
+  purposeState.addImages("purpose", "reference", [stepFile]);
+  assert.deepEqual(purposeState.readTask("purpose").stepReferenceIdentities, []);
+  const payloadBase = { taskId: "purpose", productName: "Brush", brand: "TEST", brief: "白底", productAssetIds: ["p1"], referenceAssetIds: ["r1"] };
+  assert.deepEqual(studio.buildSuiteGeneratePayload({ ...payloadBase, stepReferenceAssetIds: ["r1"] }).stepReferenceAssetIds, ["r1"]);
+  assert.equal(studio.buildSuiteGeneratePayload(payloadBase).stepReferenceAssetIds, undefined);
+  assert.throws(() => studio.buildSuiteGeneratePayload({ ...payloadBase, stepReferenceAssetIds: ["p1"] }), /步骤参考/);
+  purposeState.setStepReference("purpose", identityOf(stepFile), true);
+  assert.deepEqual(purposeState.readTask("purpose").stepReferenceIdentities, [identityOf(stepFile)]);
+  const purposeSnapshot = purposeState.snapshotTask("purpose");
+  purposeState.restoreTask("restored-purpose", purposeSnapshot);
+  assert.deepEqual(purposeState.readTask("restored-purpose").stepReferenceIdentities, [identityOf(stepFile)]);
+  purposeState.removeImage("purpose", "reference", identityOf(stepFile));
+  assert.deepEqual(purposeState.readTask("purpose").stepReferenceIdentities, []);
 
   const firstTask = state.createTask("task-a");
   const secondTask = state.createTask("task-b");
@@ -56,10 +72,10 @@ async function main() {
   state.selectMode("task-a", "single");
   state.selectMode("task-b", "multi");
   assert.deepEqual(state.readTask("task-a"), {
-    id: "task-a", mode: "single", currentStep: 1, totalSteps: 2, productImages: [], referenceImages: [], prompt: ""
+    id: "task-a", mode: "single", currentStep: 1, totalSteps: 2, productImages: [], referenceImages: [], stepReferenceIdentities: [], prompt: ""
   });
   assert.deepEqual(state.readTask("task-b"), {
-    id: "task-b", mode: "multi", currentStep: 1, totalSteps: 3, productImages: [], referenceImages: [], prompt: ""
+    id: "task-b", mode: "multi", currentStep: 1, totalSteps: 3, productImages: [], referenceImages: [], stepReferenceIdentities: [], prompt: ""
   });
   assert.equal(state.removeTask("task-b").id, "task-b", "A suite task can be removed from local state");
   assert.equal(state.readTask("task-b"), null, "Removed suite tasks are no longer readable");
@@ -323,6 +339,14 @@ async function main() {
     assert.equal(await page.locator('[data-suite-image-count="reference"]').innerText(), "已添加 1 / 4 张");
     assert.equal(await page.locator('[data-suite-image-thumb="reference"] > span').first().innerText(), "R1");
     assert.equal(await page.locator('[data-suite-image-note="reference"]').innerText(), "1 张图片已加入参考图");
+    const stepReference = page.locator("[data-suite-step-reference]");
+    assert.equal(await stepReference.count(), 1);
+    assert.equal(await stepReference.isChecked(), false, "Ordinary reference uploads must not silently authorize steps");
+    await stepReference.check();
+    assert.equal(await stepReference.isChecked(), true);
+    const stepReferenceBox = await stepReference.boundingBox();
+    assert.ok(stepReferenceBox.width <= 18 && stepReferenceBox.height <= 18, "Step evidence uses a compact checkbox, not the global text-input sizing");
+    await page.screenshot({ path: path.join(projectRoot, ".local", "suite-step-reference-preview.png") });
     assert.equal(await page.locator('[data-suite-image-thumb="product"]').count(), 3,
       "参考图 must not absorb 产品图");
 
@@ -361,6 +385,7 @@ async function main() {
     assert.equal(await backButton.isDisabled(), true);
     assert.equal(await page.locator('[data-suite-image-thumb="product"]').count(), 3, "产品图 must survive a step rollback");
     assert.equal(await page.locator('[data-suite-image-thumb="reference"]').count(), 1, "参考图 must survive a step rollback");
+    assert.equal(await page.locator("[data-suite-step-reference]").isChecked(), true, "Step reference intent must survive page rerender and step rollback");
     assert.equal(await page.locator('[data-suite-image-zone="product"]').evaluate((element) => element.classList.contains("is-focused")), false,
       "重新渲染后不应残留聚焦态");
     await page.getByRole("button", { name: /保存并进入下一步/ }).click();

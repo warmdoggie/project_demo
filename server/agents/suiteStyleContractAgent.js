@@ -226,7 +226,9 @@ function buildStyleContractTask(input = {}) {
     // sent, so L1 wrote a suite-wide ban list without knowing what it was banning against: it forbade
     // "hands or lips" while the before/after slot requires a half-face. A suite-wide list cannot be
     // written correctly by a model that has not been told what the suite contains.
-    slots: slotObligationSummary().filter((slot) => !Array.isArray(input.slotTypes) || input.slotTypes.includes(slot.slotId)),
+    usageEvidence: input.productFacts?.usageEvidence,
+    slots: slotObligationSummary().filter((slot) => !Array.isArray(input.slotTypes) || input.slotTypes.includes(slot.slotId))
+      .map((slot) => input.cards?.[slot.slotId] ? { slotId: slot.slotId, job: input.cards[slot.slotId].job, mustHave: input.cards[slot.slotId].mustHave } : slot),
     slotsNote: "These are the images this suite produces and what each one must show. Check every negative against this list before writing it.",
     referenceVocabulary: styleReferenceVocabularies(),
     // The list is long on purpose and contains extremes on purpose. The previous note ("仅作灵感参考") was

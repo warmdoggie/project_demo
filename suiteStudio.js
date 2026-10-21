@@ -132,7 +132,7 @@
   const SUITE_POLL_ERROR_LIMIT = 3;
 
   // Step 01 · 基础资料 keeps exactly two paste windows plus one prompt. Images are never
-  // classified by type: each window just collects whatever the user drops into it.
+  // classified by type; reference images can explicitly opt into operation-step evidence.
   const IMAGE_FIELDS = Object.freeze({
     product: {
       key: "product",
@@ -155,7 +155,7 @@
       required: false,
       emptyTitle: "把参考图粘贴到这里",
       action: "选择图片",
-      hintEmpty: "选填。点进框内即可按 Ctrl+V 粘贴，也可以拖入或点「选择图片」；风格 / 配色 / 构图参考都可以。",
+      hintEmpty: "选填。可粘贴、拖入或选择图片。风格 / 配色 / 构图均可；实际操作步骤图可添加后单独勾选。",
       hintReady: (count) => `已添加 ${count} 张参考图。`
     }
   });
@@ -294,6 +294,7 @@
     const forbid = parseLineList(input.forbid);
     const productAssetIds = parseLineList(input.productAssetIds);
     const referenceAssetIds = parseLineList(input.referenceAssetIds);
+    const stepReferenceAssetIds = parseLineList(input.stepReferenceAssetIds);
     const slotIds = parseLineList(input.slotIds);
     const modelProvider = String(input.modelConfig?.provider ?? "").trim();
     const model = String(input.modelConfig?.model ?? "").trim();
@@ -305,6 +306,7 @@
     if (!brand) throw new Error("请先填写品牌。");
     if (brief.length < BRIEF_MIN_CHARS) throw new Error("请先填写风格简报，可直接写主题名称。");
     if (!productAssetIds.length) throw new Error("请先添加至少 1 张产品图。");
+    if (stepReferenceAssetIds.some((id) => !referenceAssetIds.includes(id))) throw new Error("步骤参考必须来自本次参考图。");
 
     const payload = {
       taskId,
@@ -318,6 +320,7 @@
       referenceAssetIds
     };
     if (volume) payload.volume = volume;
+    if (stepReferenceAssetIds.length) payload.stepReferenceAssetIds = stepReferenceAssetIds;
     if (slotIds.length) payload.slotIds = slotIds;
     if (modelProvider && model) {
       const outputFormat = String(input.modelConfig?.outputFormat ?? "").trim().toLowerCase();
@@ -405,6 +408,7 @@
       return {
         ...task,
         productImages: [...task.productImages],
+        stepReferenceIdentities: [...task.stepReferenceIdentities],
         referenceImages: [...task.referenceImages]
       };
     }
@@ -418,6 +422,7 @@
         totalSteps: 0,
         productImages: [],
         referenceImages: [],
+        stepReferenceIdentities: [],
         prompt: ""
       };
       tasks.set(taskId, task);
@@ -448,6 +453,8 @@
         totalSteps,
         productImages: Array.isArray(sourceTask.productImages) ? [...sourceTask.productImages] : [],
         referenceImages: Array.isArray(sourceTask.referenceImages) ? [...sourceTask.referenceImages] : [],
+        stepReferenceIdentities: (Array.isArray(sourceTask.stepReferenceIdentities) ? sourceTask.stepReferenceIdentities : [])
+          .filter((id) => (sourceTask.referenceImages || []).some((file) => fileIdentity(file) === id)),
         prompt: String(sourceTask.prompt || "").slice(0, PROMPT_LIMIT)
       });
       const sourcePlan = snapshot.planning || {};
@@ -525,7 +532,15 @@
       if (!task) throw new Error("套图任务不存在");
       const removed = task[config.stateKey].filter((file) => fileIdentity(file) === identity);
       task[config.stateKey] = task[config.stateKey].filter((file) => fileIdentity(file) !== identity);
+      if (field === "reference") task.stepReferenceIdentities = task.stepReferenceIdentities.filter((id) => id !== identity);
       return removed;
+    }
+
+    function setStepReference(taskId, identity, enabled) {
+      const task = requireTask(taskId);
+      if (!task.referenceImages.some((file) => fileIdentity(file) === identity)) throw new Error("步骤参考图片不存在");
+      task.stepReferenceIdentities = task.stepReferenceIdentities.filter((id) => id !== identity);
+      if (enabled === true) task.stepReferenceIdentities.push(identity);
     }
 
     function setPrompt(taskId, value) {
@@ -650,6 +665,7 @@
       setDeliveryField,
       setPlanningText,
       setPrompt,
+      setStepReference,
       snapshotTask,
       updateClaim
     };
@@ -1271,7 +1287,9 @@
       const addTile = files.length < config.limit
         ? `<button type="button" class="suite-studio-thumb-add" data-suite-image-add="${field}"><span aria-hidden="true">＋</span><small>添加</small></button>`
         : "";
-      return `<div class="suite-studio-thumbs">${thumbs}${addTile}</div>`;
+      const purposes = field === "reference" ? `<div class="suite-studio-reference-purposes">${files.map((file, index) =>
+        `<label><input type="checkbox" data-suite-step-reference="${escapeHtml(fileIdentity(file))}"${task.stepReferenceIdentities.includes(fileIdentity(file)) ? " checked" : ""}> R${index + 1} 用作步骤参考</label>`).join("")}</div>` : "";
+      return `<div class="suite-studio-thumbs">${thumbs}${addTile}</div>${purposes}`;
     }
 
     function imageHintCopy(config, count, focused) {
@@ -2031,6 +2049,9 @@
           ? await uploadAssets(serverTaskId, task.referenceImages, REFERENCE_ASSET_TYPE, controller.signal)
           : [];
         const referenceAssetIds = referenceAssets.map((asset) => String(asset?.id || "").trim()).filter(Boolean);
+        if (referenceAssetIds.length !== task.referenceImages.length) throw new Error("参考图上传结果不完整，请重试。");
+        const stepReferenceAssetIds = referenceAssets.filter((_asset, index) =>
+          task.stepReferenceIdentities.includes(fileIdentity(task.referenceImages[index]))).map((asset) => asset.id);
 
         // 从这里开始，这次请求内部依次完成风格与图位的编译，耗时最长；界面切成「已用时长」等待态。
         setGeneration(genTaskId, { status: "running", stage: "生成中" });
@@ -2050,6 +2071,7 @@
           forbid: plan.forbid,
           productAssetIds,
           referenceAssetIds,
+          stepReferenceAssetIds,
           modelConfig: selectedModelConfig && {
             ...selectedModelConfig,
             resolution: normalizeImageResolution(root.querySelector("[data-suite-image-resolution]")?.value),
@@ -2492,6 +2514,12 @@
     root.addEventListener("input", scheduleWorkspaceSave);
 
     root.addEventListener("change", (event) => {
+      const stepReference = event.target.closest?.("[data-suite-step-reference]");
+      if (stepReference) {
+        state.setStepReference(activeTaskId, stepReference.dataset.suiteStepReference, stepReference.checked);
+        scheduleWorkspaceSave();
+        return;
+      }
       const modelSelect = event.target.closest?.("[data-suite-image-model]");
       if (modelSelect) {
         selectedImageModels.set(activeTaskId, modelSelect.value);

@@ -14,6 +14,7 @@
   const GROUPED_WORKFLOWS = Object.freeze(["suite", "single", "single_conversation", "sku_image"]);
   const SUMMARY_ACTIVE_STATES = new Set(["submitting", "queued", "generating", "partial_completed"]);
   const DEFAULT_TITLES = { suite: "未命名套图", single: "未命名单图", single_conversation: "未命名对话式单图", sku_image: "未命名 SKU 图" };
+  const GROUP_LABELS = { suite: "套图任务", single: "单图任务", single_conversation: "对话式单图任务", sku_image: "SKU 图任务" };
   const SINGLE_STAGE_LABELS = {
     running: "生成中",
     submitting: "正在提交 APIMart",
@@ -137,6 +138,7 @@
     let initializedExpansion = false;
     let lastGroups = groupWorkspaceEntries();
     let pendingDelete = null;
+    let deletingAll = false;
     let deleteRequestVersion = 0;
     const pendingServerRemovals = new Set();
     let activatingKey = null;
@@ -211,6 +213,8 @@
         const all = root.querySelector("[data-task-group-all]");
         all.hidden = group.count <= 1;
         all.textContent = isShowAll ? "收起，仅显示最近任务" : `查看全部 ${group.count} 个任务`;
+        const deleteAll = root.querySelector("[data-task-group-delete-all]");
+        if (deleteAll) deleteAll.disabled = deletingAll || !deletableGroupEntries(workflowType).length;
       });
     }
 
@@ -273,7 +277,13 @@
 
     function stopEvent(event) { event.preventDefault?.(); event.stopPropagation?.(); }
 
+    function deletableGroupEntries(workflowType) {
+      return (lastGroups[workflowType]?.entries || []).filter((entry) => entry.source === "local-draft"
+        || (entry.ownerUserId === userId && canDeleteServerTask(entry)));
+    }
+
     function showDelete(target) {
+      if (deletingAll) return;
       pendingDelete = target;
       dialog.querySelector("[data-task-delete-name]").textContent = pendingDelete.title;
       const isDraft = pendingDelete.source === "local-draft";
@@ -298,7 +308,94 @@
       });
     }
 
+    function openDeleteAll(workflowType) {
+      if (deletingAll || !dialog) return;
+      const entries = deletableGroupEntries(workflowType);
+      if (!entries.length) return;
+      pendingDelete = { workflowType, entries: [...entries] };
+      dialog.querySelector("[data-task-delete-title]").textContent = "删除全部任务？";
+      dialog.querySelector("[data-task-delete-name]").textContent = `${GROUP_LABELS[workflowType]} · 共 ${entries.length} 个任务`;
+      dialog.querySelector("[data-task-delete-message]").textContent = "将清空你在当前模块的全部任务列表（含草稿）。未开始的图片将取消；正在生成的图片可能继续完成。历史图片会保留。";
+      dialog.querySelector("[data-task-delete-feedback]").textContent = "";
+      const confirm = dialog.querySelector("[data-confirm-task-delete]");
+      confirm.textContent = "确认全部删除";
+      confirm.disabled = false;
+      dialog.querySelector("[data-cancel-task-delete]").disabled = false;
+      if (!dialog.open) dialog.showModal();
+    }
+
+    async function confirmDeleteAll() {
+      if (deletingAll || disposed || !pendingDelete?.entries) return;
+      deletingAll = true;
+      const target = pendingDelete;
+      const confirm = dialog.querySelector("[data-confirm-task-delete]");
+      const cancel = dialog.querySelector("[data-cancel-task-delete]");
+      const feedback = dialog.querySelector("[data-task-delete-feedback]");
+      confirm.disabled = true;
+      cancel.disabled = true;
+      render(lastGroups);
+      const failed = [];
+      let syncError = null;
+      try {
+        for (const [index, entry] of target.entries.entries()) {
+          if (disposed) return;
+          confirm.textContent = `正在删除 ${index + 1}/${target.entries.length}…`;
+          const removalKey = `${entry.source}:${entry.id}`;
+          pendingServerRemovals.add(removalKey);
+          try {
+            const result = await deleteWorkspaceEntry({
+              remove: async () => {
+                try {
+                  if (entry.source === "local-draft") await draftStore.delete(userId, entry.id);
+                  else await removeServerTaskFromSidebar(entry.id);
+                } catch (error) { if (error.status !== 404) throw error; }
+              },
+              discard: () => disposed ? undefined : coordinator.discard?.(entry),
+              commit: async () => {
+                if (disposed) return;
+                const group = lastGroups[entry.workflowType];
+                const entries = group.entries.filter((item) => !(item.source === entry.source && item.id === entry.id));
+                render({ ...lastGroups, [entry.workflowType]: { ...group, entries, count: entries.length, latest: entries[0] || null } });
+              },
+              onDeleted: () => disposed ? undefined : onDeleted(entry),
+              refresh: async () => {}
+            });
+            syncError ||= result.syncError;
+          } catch (error) {
+            pendingServerRemovals.delete(removalKey);
+            failed.push({ entry, error });
+          }
+        }
+        if (disposed) return;
+        try { await refresh(); } catch (error) { syncError ||= error; }
+        if (disposed) return;
+        if (failed.length) {
+          pendingDelete = { ...target, entries: failed.map(({ entry }) => entry) };
+          dialog.querySelector("[data-task-delete-name]").textContent = `${GROUP_LABELS[target.workflowType]} · 剩余 ${failed.length} 个任务`;
+          feedback.textContent = `已删除 ${target.entries.length - failed.length} 个，${failed.length} 个失败：${failed[0].error.message}`;
+          confirm.textContent = "重试未删除的任务";
+        } else if (syncError) {
+          pendingDelete = null;
+          feedback.textContent = `任务已删除，界面同步失败，请刷新页面：${syncError.message}`;
+          confirm.textContent = "已删除";
+        } else {
+          pendingDelete = null;
+          dialog.close();
+        }
+      } finally {
+        deletingAll = false;
+        target.entries.forEach((entry) => pendingServerRemovals.delete(`${entry.source}:${entry.id}`));
+        if (!disposed) {
+          confirm.disabled = !pendingDelete;
+          cancel.disabled = false;
+          render(lastGroups);
+        }
+      }
+    }
+
     async function confirmDelete() {
+      if (deletingAll) return;
+      if (pendingDelete?.entries) return confirmDeleteAll();
       if (!pendingDelete) return;
       const target = pendingDelete;
       const requestVersion = ++deleteRequestVersion;
@@ -381,10 +478,19 @@
     }
 
     async function onClick(event) {
+      if (event.target.closest?.("[data-task-group-delete-all]")) {
+        stopEvent(event);
+        openDeleteAll(event.target.closest("[data-generation-task-group]")?.dataset.generationTaskGroup);
+        return;
+      }
       const remove = event.target.closest?.("[data-delete-workspace]");
       if (remove) { stopEvent(event); openDelete(remove.closest(".generation-task-entry")); return; }
       if (event.target.closest?.("[data-confirm-task-delete]")) { stopEvent(event); void confirmDelete(); return; }
-      if (event.target.closest?.("[data-cancel-task-delete]")) { pendingDelete = null; return; }
+      if (event.target.closest?.("[data-cancel-task-delete]")) {
+        if (deletingAll) stopEvent(event);
+        else pendingDelete = null;
+        return;
+      }
       const groupRoot = event.target.closest?.("[data-generation-task-group]");
       const workflowType = groupRoot?.dataset.generationTaskGroup;
       if (event.target.closest?.("[data-task-group-all]")) { stopEvent(event); setShowAll(workflowType, !showAll.get(workflowType)); return; }
@@ -473,11 +579,17 @@
       void refresh().catch(() => undefined).finally(scheduleRefresh);
     }
 
+    function onDialogCancel(event) {
+      if (deletingAll) event.preventDefault();
+      else pendingDelete = null;
+    }
+
     function start() {
       if (disposed || started) return;
       started = true;
       rootElement.addEventListener("click", onClick);
       dialog?.addEventListener?.("click", onClick);
+      dialog?.addEventListener?.("cancel", onDialogCancel);
       documentRef?.addEventListener?.("visibilitychange", onVisibilityChange);
       if (documentRef?.visibilityState !== "hidden") {
         void refresh().catch(() => undefined).finally(scheduleRefresh);
@@ -486,9 +598,14 @@
     function dispose() {
       disposed = true;
       started = false;
+      if (pendingDelete) {
+        pendingDelete = null;
+        if (dialog?.open) dialog.close();
+      }
       clearScheduledRefresh();
       rootElement.removeEventListener("click", onClick);
       dialog?.removeEventListener?.("click", onClick);
+      dialog?.removeEventListener?.("cancel", onDialogCancel);
       documentRef?.removeEventListener?.("visibilitychange", onVisibilityChange);
       render(groupWorkspaceEntries());
     }

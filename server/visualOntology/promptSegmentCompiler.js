@@ -193,7 +193,7 @@ function describeRule(rule) {
  * photographic vocabulary and the generator knows them; the catalogue has no Chinese label for enum
  * values yet, and inventing one here would be a guess.
  */
-function renderImagePrompt({ facts, styleEn, card, plan, contract, platformNegatives, userNegatives = [], productFactLines, copy, aspectRatio = "1:1", suiteSlotIds = [] }) {
+function renderImagePrompt({ facts, styleEn, card, plan, contract, platformNegatives, userNegatives = [], productFactLines, copy, aspectRatio = "1:1", suiteSlotIds = [], usageEvidence }) {
   const paragraphs = [];
   const languageName = { en: "English", zh: "Chinese" }[contract.copyLanguage] || "English";
   const unit = contract.copyLanguage === "en" ? "words" : "characters";
@@ -272,6 +272,7 @@ function renderImagePrompt({ facts, styleEn, card, plan, contract, platformNegat
     paragraphs.push(`Highest-priority visual specification: follow the user's style brief exactly within the product-identity and factual-compliance boundaries above. If any generated style, background, typography, prop, graphic or slot suggestion conflicts with the brief, discard the conflicting suggestion. A named theme needs visible, recognisable theme cues, not just a matching palette; keep those cues in the scene or graphics without changing the product. This brief is direction, not additional on-image copy. User style brief: ${userStyleBrief}`);
   }
 
+  if (usageEvidence?.policy) paragraphs.push(`Product fidelity and usage evidence boundary (overrides creative directions): ${usageEvidence.policy}`);
   return paragraphs.filter((paragraph) => paragraph.trim()).join("\n\n");
 }
 
@@ -313,7 +314,15 @@ function productLinesEn(productFacts) {
   const styleCount = productFacts.styleReferenceImageCount;
   if (Number.isInteger(productCount) && productCount > 0) {
     lines.push(`Reference images 1-${productCount} are product identity images of the supplied product, not a request to show ${productCount} products`);
-    if (Number.isInteger(styleCount) && styleCount > 0) lines.push(`Reference image ${productCount + 1}${styleCount > 1 ? ` through ${productCount + styleCount}` : ""} is style reference only; do not copy its product, logo or claims`);
+    if (Number.isInteger(styleCount) && styleCount > 0) {
+      if (productFacts.usageEvidence?.allowSteps) {
+        for (let index = productCount + 1; index <= productCount + styleCount; index += 1) {
+          lines.push(productFacts.usageEvidence.referenceImageNumbers.includes(index)
+            ? `Reference image ${index} is user-designated step evidence only; preserve the current product's structure from identity photos`
+            : `Reference image ${index} is style reference only; never copy its product, claims or operating sequence`);
+        }
+      } else lines.push(`Reference image ${productCount + 1}${styleCount > 1 ? ` through ${productCount + styleCount}` : ""} is style reference only; do not copy its product, logo or claims`);
+    }
   }
   lines.push("Product identity images define the product. Style reference images may influence art direction only and must never replace, redesign or alter the product.");
   lines.push("Reference image roles follow upload order: product identity images are uploaded first, and style reference images follow them. Never use a style reference to redefine the product.");
@@ -592,6 +601,7 @@ function compileSlotPrompt(input = {}) {
       facts,
       styleEn: styleLinesEn(contract),
       productFactLines: productLinesEn(input.productFacts),
+      usageEvidence: input.productFacts?.usageEvidence,
       copy: input.copy?.[card.slotId] || null,
       card,
       plan,

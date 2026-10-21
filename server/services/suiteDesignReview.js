@@ -17,7 +17,7 @@ const REVIEW_POLICY = [
   "Judge commercial usefulness even for minimalist briefs. Reject a token product under an oversized title, multiple frames repeating title-plus-packshot without new purchase information, or whitespace replacing required evidence. A clean design can still contain organised detail panels, feature callouts, controlled comparison or clear application steps; do not prescribe one fixed layout or decoration density.",
   "When both core_selling_point and product_detail are requested, compare their actual evidence and messages. Reject a duplicated component overview with the same part macros and captions in both, even when the layout shifts from centred to diagonal. The benefit frame should explain a supported practical value, while the detail frame explains anatomy or construction; each must add information to the suite.",
   "When core_selling_point and product_detail are both present, the core frame must show the approved practical function or outcome on its real application target as the dominant evidence. Fail it if it uses isolated component inventories, magnified crops, circular insets, inset panels or leader-line part callouts; the detail frame owns close-up construction views. The core must remain visibly different even when its copy is valid and its angle changes.",
-  "Cross-check every actual headline and supporting caption against the concrete visible evidence. If a detail headline names a dual-sided comb, a lone spoolie macro fails; if multiple parts are named, require each matching part to be shown. For usage, require a physically plausible intended action: contact tools touch their target, while sprays or other products show their appropriate output or operational state. A hand merely holding it nearby fails as an action demonstration unless the user specifically requests that pose. When action captions imply a sequence, require a matching ordered demonstration of those actions, without inventing extra steps or results.",
+  "Cross-check every actual headline and supporting caption against concrete reference evidence. Obey usageEvidence.policy before generic slot goals. Without user-designated step references, reject inferred procedures, action sequences, detached/recombined parts or unsupported states, even if copy and layout agree. A clear intact-product display is sufficient for usage_scene; never demand an action merely to fill it. With step references, verify every action and its order against the designated images and current-product structure. Another product's construction must not transfer. Missing evidence requires removing an action, not making it more detailed. For detail slots, show only parts and connections visible in product identity photos.",
   "Read the complete compiled prompt before reporting missing branding: an explicit instruction anywhere in it to render the required wordmark as a standalone graphic when packaging is absent or unreadable fulfils the placement requirement. Do not demand the same instruction again inside the Layout paragraph. Still reject a conflicting instruction that forbids or hides the mark.",
   "This is a design/prompt review, not a certificate of generated-image fidelity. Fail a slot with a concrete issue and an actionable correction. A passing slot has an empty issues array. Review all slots even if the first fails."
 ].join(" ");
@@ -108,15 +108,20 @@ function validateSuiteDesignReview(payload, slotIds) {
 
 async function reviewSuiteDesign(input, options = {}) {
   const config = options.config || assertPromptRoleReady("creative_concept_planner");
-  const request = options.requestCompletion || ((messages) => requestSuiteCompletion(messages, config));
-  const task = { userStyleBrief: input.userStyleBrief, userNegatives: input.userNegatives, productFacts: input.productFacts, aspectRatio: input.aspectRatio || "1:1",
+  const request = options.requestCompletion || requestSuiteCompletion;
+  const task = { usageEvidence: input.usageEvidence || input.productFacts?.usageEvidence, userStyleBrief: input.userStyleBrief, userNegatives: input.userNegatives, productFacts: input.productFacts, aspectRatio: input.aspectRatio || "1:1",
     approvedClaims: input.approvedClaims, prompts: input.prompts.map((prompt) => ({ slotId: prompt.slotId, imagePrompt: prompt.imagePrompt })) };
   const messages = [{ role: "system", content: REVIEW_POLICY }, suiteUserMessage(task, input.visualContext)];
-  const first = await request(messages);
+  let first;
   try {
+    first = await request(messages, config);
     return validateSuiteDesignReview(parseJsonContent(first.rawContent), input.slotIds);
-  } catch {
-    const repair = await request([...messages, { role: "user", content: "Your review response was invalid or incomplete. Return the complete JSON slots array with boolean verdicts and consistent issues arrays. Do not omit any requested slot." }]);
+  } catch (error) {
+    if (!first && error?.code !== "INCOMPLETE_RESPONSE") throw error;
+    const budget = Number(config.maxTokens || 8000);
+    const repairConfig = error?.finishReason === "length" && Number.isFinite(budget) && budget >= 1
+      ? { ...config, maxTokens: budget * 2 } : config;
+    const repair = await request([...messages, { role: "user", content: "Your review response was invalid or incomplete. Return the complete JSON slots array with boolean verdicts and consistent issues arrays. Do not omit any requested slot." }], repairConfig);
     return validateSuiteDesignReview(parseJsonContent(repair.rawContent), input.slotIds);
   }
 }

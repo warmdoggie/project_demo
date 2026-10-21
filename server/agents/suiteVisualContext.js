@@ -5,7 +5,7 @@ const { requestStructuredChatCompletionWithConfig, selectPromptFetch, getProxyDi
 const { assertLocalProxyAvailable } = require("../providers/providerTransport");
 
 // This transport belongs exclusively to the new suite chain. Keep shared planners unchanged.
-async function buildSuiteVisualContext({ productAssets = [], styleAssets = [], readImage = readImageAsset } = {}) {
+async function buildSuiteVisualContext({ productAssets = [], styleAssets = [], stepReferenceAssetIds = [], readImage = readImageAsset } = {}) {
   const references = [];
   for (const [role, assets] of [["product_identity", productAssets], ["style_reference", styleAssets]]) {
     for (const asset of assets) {
@@ -14,7 +14,7 @@ async function buildSuiteVisualContext({ productAssets = [], styleAssets = [], r
         const buffer = await sharp(image.body, { limitInputPixels: 40000000 }).rotate()
           .resize({ width: 1600, height: 1600, fit: "inside", withoutEnlargement: true })
           .png().toBuffer();
-        references.push({ role, assetId: asset.id, url: `data:image/png;base64,${buffer.toString("base64")}` });
+        references.push({ role: role === "style_reference" && stepReferenceAssetIds.includes(asset.id) ? "step_reference" : role, assetId: asset.id, url: `data:image/png;base64,${buffer.toString("base64")}` });
       } catch {
         throw createHttpError(400, "SUITE_REFERENCE_UNAVAILABLE", "套图参考图无法读取，请重新上传该图片。", { assetId: asset.id, role });
       }
@@ -29,14 +29,23 @@ function suiteUserMessage(task, context) {
   return { role: "user", content: [
     { type: "text", text: JSON.stringify(task) },
     ...references.flatMap((reference, index) => [
-      { type: "text", text: `Image ${index + 1}: ${reference.role}. ${reference.role === "product_identity" ? "Exact product appearance; do not redesign. Different views describe the same supplied product, not extra products to add." : "Art direction only; never copy its product, logo or claims."}` },
+      { type: "text", text: `Image ${index + 1}: ${reference.role}. ${reference.role === "product_identity" ? "Exact product appearance; do not redesign. Different views describe the same supplied product, not extra products to add." : reference.role === "step_reference" ? "User-designated operation reference: only demonstrated actions and order may be referenced. The current product identity photos still define all parts and connections. Never copy another product's anatomy or invent missing steps." : "Art direction only; never copy its product, logo, claims or operating sequence."}` },
       { type: "image_url", image_url: { url: reference.url, detail: "high" } }
     ])
   ] };
 }
 
 async function requestSuiteCompletion(messages, config = {}) {
-  if (config.apiStyle !== "responses") return requestStructuredChatCompletionWithConfig(messages, config);
+  if (config.apiStyle !== "responses") {
+    try {
+      return await requestStructuredChatCompletionWithConfig(messages, config);
+    } catch (error) {
+      if (error?.code !== "INCOMPLETE_RESPONSE") throw error;
+      throw Object.assign(createHttpError(503, error.code, "套图提示词模型返回不完整，请稍后重试。", {
+        provider: error.provider, model: error.model, finishReason: error.finishReason
+      }), { provider: error.provider, model: error.model, finishReason: error.finishReason, failureCategory: error.failureCategory });
+    }
+  }
   const input = messages.map((message) => ({ role: message.role, content: (Array.isArray(message.content)
     ? message.content : [{ type: "text", text: message.content }]).map((block) => block.type === "image_url"
     ? { type: "input_image", image_url: block.image_url.url, detail: block.image_url.detail || "high" }

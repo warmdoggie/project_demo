@@ -22,6 +22,7 @@ function classifyTransportError(error, context = {}) {
   if (!failureCategory && /ENOTFOUND|EAI_AGAIN|getaddrinfo/i.test(message)) failureCategory = "network";
   if (!failureCategory && /ECONNREFUSED/i.test(message) && proxyConfigured) failureCategory = "proxy_unavailable";
   if (!failureCategory && PRE_TLS_NETWORK_FAILURE.test(message)) failureCategory = "pre_tls_network";
+  if (!failureCategory && (transportCode === "UND_ERR_SOCKET" || /other side closed/i.test(message))) failureCategory = "network";
   if (!failureCategory && /ECONNRESET|socket disconnected|TLS|network|fetch failed|temporary reset|NGHTTP2_PROTOCOL_ERROR|Stream closed with error code/i.test(message)) {
     failureCategory = "network";
   }

@@ -413,6 +413,14 @@ function cancelGenerationSlots(slots = []) {
   return scheduler.cancel((value) => values.has(value));
 }
 
+function canResumeAcceptedTask(slot, job) {
+  if (!slot?.upstreamTaskId || ["failed", "timeout", "cancelled"].includes(slot.providerStatus)) return false;
+  if (["waiting_recovery", "polling"].includes(slot.status)) return true;
+  if (slot.status !== "failed" || job?.fidelityRepairPlan || (job?.pipelineVersion || "legacy_v5") !== "legacy_v5") return false;
+  return ["network", "pre_tls_network", "timeout"].includes(slot.failureCategory)
+    || (slot.failureCategory === "unknown" && /task status request failed:.*(?:other side closed|fetch failed|socket disconnected)/i.test(slot.errorMessage || ""));
+}
+
 async function retryGenerationSlot(jobId, slotId, actorInput) {
   const actor = normalizeActor(actorInput);
   const current = await readDatabase();
@@ -427,8 +435,7 @@ async function retryGenerationSlot(jobId, slotId, actorInput) {
     }
     assertPipelineExecutionEnabled(currentJob.pipelineVersion || "legacy_v5");
   }
-  const resumableAcceptedRepair = ["waiting_recovery", "polling"].includes(currentSlot?.status)
-    && currentSlot?.upstreamTaskId && currentSlot.providerStatus !== "failed";
+  const resumableAcceptedRepair = canResumeAcceptedTask(currentSlot, currentJob);
   if (currentJob?.fidelityRepairPlan && Number(currentSlot?.attemptCount || 0) > 0
     && !resumableAcceptedRepair) {
     throw createHttpError(409, "FIDELITY_REPAIR_ATTEMPT_ALREADY_USED",
@@ -452,8 +459,7 @@ async function retryGenerationSlot(jobId, slotId, actorInput) {
     }
     const slot = jobRecord.slots.find((item) => item.id === slotId);
     if (!slot) throw createHttpError(404, "NOT_FOUND", "Generation slot was not found");
-    const shouldResumeAcceptedTask = ["waiting_recovery", "polling"].includes(slot.status)
-      && Boolean(slot.upstreamTaskId) && slot.providerStatus !== "failed";
+    const shouldResumeAcceptedTask = canResumeAcceptedTask(slot, jobRecord);
     const slots = patchSlot(jobRecord.slots, slotId, shouldResumeAcceptedTask ? {
       status: "polling",
       providerStatus: slot.providerStatus || "submitted",

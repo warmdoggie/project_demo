@@ -31,6 +31,10 @@ async function main() {
     const profile = path.join(temporaryRoot, "profile");
     const fixture = path.join(temporaryRoot, "fixture.html");
     const stylesheet = pathToFileURL(path.join(projectRoot, "styles.css")).href;
+    const page = await fs.readFile(path.join(projectRoot, "index.html"), "utf8");
+    const conversationHeader = page.match(/data-generation-task-group="single_conversation">\s*(<div class="generation-task-group-heading">[^\n]+<\/div>)/)?.[1]
+      .replace('data-task-group-count hidden>0', 'data-task-group-count>143').replace(' disabled>', '>');
+    assert(conversationHeader, "Conversation tasks must expose a real bulk-delete header");
     const html = `<!doctype html><html data-theme="day"><head><meta charset="utf-8"><link rel="stylesheet" href="${stylesheet}"><style>body{margin:0}.fixture{width:214px}.generation-task-group-panel{padding-left:8px}.generation-task-entry{transition:none}</style></head><body>
     <div class="fixture generation-nav-group expanded" data-generation-task-group="sku_image">
       <button class="nav-item" data-task-workflow="sku_image"><span class="nav-label">AI SKU 图</span><b class="generation-task-count">2</b></button>
@@ -55,6 +59,7 @@ async function main() {
       <button class="generation-task-all">查看全部 18 个任务</button>
       </section>
     </div>
+    <div id="bulk-header-fixture" style="width:214px">${conversationHeader}</div>
     <dialog class="generation-task-delete-dialog">
       <form method="dialog">
         <div class="generation-task-delete-heading">
@@ -176,7 +181,10 @@ async function main() {
         darkRowWithinFixture: rowElement.getBoundingClientRect().right <= fixture.getBoundingClientRect().right,
         skuGroupVisible: document.querySelector('[data-generation-task-group="sku_image"]').getBoundingClientRect().height > 0,
         skuTaskVisible: document.querySelector('[data-sku-task]').getBoundingClientRect().height > 0,
-        skuTaskOverlapsDelete: copyElement.getBoundingClientRect().right > trashElement.getBoundingClientRect().left
+        skuTaskOverlapsDelete: copyElement.getBoundingClientRect().right > trashElement.getBoundingClientRect().left,
+        bulkHeaderFits: document.querySelector('#bulk-header-fixture').scrollWidth <= 214,
+        bulkTrashVisible: document.querySelector('[data-task-group-delete-all]').getBoundingClientRect().width >= 26,
+        bulkTitleFits: document.querySelector('#bulk-header-fixture strong').getBoundingClientRect().right <= document.querySelector('[data-task-group-delete-all]').getBoundingClientRect().left
       });
     </script>
   </body></html>`;
@@ -250,7 +258,10 @@ async function main() {
       darkRowWithinFixture: true,
       skuGroupVisible: true,
       skuTaskVisible: true,
-      skuTaskOverlapsDelete: false
+      skuTaskOverlapsDelete: false,
+      bulkHeaderFits: true,
+      bulkTrashVisible: true,
+      bulkTitleFits: true
     });
     const narrowResult = renderFixture(480);
     if (narrowResult.error) throw narrowResult.error;
@@ -260,6 +271,8 @@ async function main() {
     const narrowVisual = JSON.parse(narrowMatch[1].replaceAll("&quot;", '"'));
     assert.equal(narrowVisual.dialogWithinViewport, true);
     assert.equal(narrowVisual.narrowActionsEqual, true);
+    assert.equal(narrowVisual.bulkHeaderFits, true);
+    assert.equal(narrowVisual.bulkTitleFits, true);
     process.stdout.write(`${JSON.stringify({ ok: true, taskVisual }, null, 2)}\n`);
   } finally {
     await fs.rm(temporaryRoot, { recursive: true, force: true });

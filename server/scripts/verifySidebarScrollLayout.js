@@ -39,14 +39,30 @@ async function main() {
       const account = document.querySelector('.user-card');
       const dockRect = dock.getBoundingClientRect();
       const accountRect = account.getBoundingClientRect();
-      document.querySelector('#dockScrollResult').textContent = JSON.stringify({
+      const result = {
         sidebarRemoved: !document.querySelector('.sidebar'),
         dockFixed: getComputedStyle(dock).position === 'fixed',
         dockInsideViewport: dockRect.left >= 0 && dockRect.right <= innerWidth && dockRect.bottom <= innerHeight,
         navFitsOrScrollsHorizontally: nav.scrollWidth <= nav.clientWidth || getComputedStyle(nav).overflowX === 'auto',
         accountVisible: accountRect.width > 0 && accountRect.left >= dockRect.left && accountRect.right <= dockRect.right,
         pageDoesNotOverflowHorizontally: document.documentElement.scrollWidth <= innerWidth
-      });
+      };
+      document.body.dataset.view = 'singleConversation';
+      const group = document.querySelector('[data-generation-task-group="single_conversation"]');
+      const count = group.querySelector('[data-task-group-count]');
+      count.hidden = false;
+      count.textContent = '143';
+      const header = group.querySelector('.generation-task-group-heading');
+      const trash = group.querySelector('[data-task-group-delete-all]');
+      result.mobileBulkHeaderFits = header.scrollWidth <= header.clientWidth;
+      result.mobileBulkTrashInsideHeader = trash.getBoundingClientRect().right <= header.getBoundingClientRect().right;
+      result.mobileBulkHeaderInsideTrack = header.getBoundingClientRect().width <= 132;
+      const title = header.querySelector('strong').getBoundingClientRect();
+      const icon = trash.getBoundingClientRect();
+      result.mobileBulkTitleNotOverlappingTrash = title.right <= icon.left || title.bottom <= icon.top || title.top >= icon.bottom;
+      const countRect = count.getBoundingClientRect();
+      result.mobileBulkCountNotOverlappingTrash = countRect.right <= icon.left || countRect.bottom <= icon.top || countRect.top >= icon.bottom;
+      document.querySelector('#dockScrollResult').textContent = JSON.stringify(result);
     </script>`;
     await fs.writeFile(fixture, withStylesheet.replace("</body>", `${inspection}</body>`), "utf8");
 
@@ -65,7 +81,12 @@ async function main() {
       dockInsideViewport: true,
       navFitsOrScrollsHorizontally: true,
       accountVisible: true,
-      pageDoesNotOverflowHorizontally: true
+      pageDoesNotOverflowHorizontally: true,
+      mobileBulkHeaderFits: true,
+      mobileBulkTrashInsideHeader: true,
+      mobileBulkHeaderInsideTrack: true,
+      mobileBulkTitleNotOverlappingTrash: true,
+      mobileBulkCountNotOverlappingTrash: true
     });
     process.stdout.write(`${JSON.stringify({ ok: true })}\n`);
   } finally {

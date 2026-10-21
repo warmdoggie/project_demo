@@ -1614,6 +1614,31 @@ async function main() {
     generationProvider.generate = originalTimeoutRetryGenerate;
   }
 
+  const originalNetworkRetryGenerate = generationProvider.generate;
+  try {
+    let receivedTaskId;
+    generationProvider.generate = async (input) => {
+      receivedTaskId = input.upstreamTaskId;
+      return { outputs: [{ body: Buffer.from("recovered-image"), fileName: "recovered.png", mimeType: "image/png" }] };
+    };
+    const task = await taskService.createTask({ title: "Recover failed accepted network task", workflowType: "single", imageTypes: ["main"] });
+    const created = await generationService.createGenerationJob(task.id, {
+      requestedCount: 1, imageType: "main", prompt: { userPrompt: "recover" },
+      modelConfig: { provider: "apimart", model: "gpt-image-2" }
+    });
+    const slotId = created.job.slots[0].id;
+    await generationService.markSlotSubmitting(created.job.id, slotId);
+    await generationService.markSlotPolling(created.job.id, slotId, { upstreamTaskId: "existing-network-task", providerStatus: "processing" });
+    await generationService.failSlot(created.job.id, slotId, Object.assign(new Error("task status request failed: other side closed"), {
+      upstreamTaskId: "existing-network-task", failureCategory: "unknown"
+    }));
+    await generationRunner.retryGenerationSlot(created.job.id, slotId);
+    await waitFor(async () => (await generationService.getGenerationJob(created.job.id)).job.status === "succeeded");
+    expect(receivedTaskId === "existing-network-task", "A historical failed socket query must resume its accepted task instead of submitting again");
+  } finally {
+    generationProvider.generate = originalNetworkRetryGenerate;
+  }
+
   // Exercise the final Provider -> runner -> job/audit boundary without making a billable external request.
   const originalGenerate = generationProvider.generate;
   let structuredFailure;

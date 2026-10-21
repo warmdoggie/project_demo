@@ -8528,6 +8528,32 @@ body[data-view="suiteStudio"] .topbar {
   gap: 8px;
 }
 
+.suite-studio-reference-purposes {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 14px;
+  margin-top: 10px;
+  color: #52627e;
+  font-size: 12px;
+}
+
+.suite-studio-reference-purposes label {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.suite-studio-reference-purposes input[type="checkbox"] {
+  flex: 0 0 14px;
+  width: 14px;
+  height: 14px;
+  min-height: 14px;
+  margin: 0;
+  padding: 0;
+}
+
 .suite-studio-thumb {
   position: relative;
   margin: 0;
@@ -13111,18 +13137,36 @@ body[data-view="skuImage"] .context-task-sidebar [data-generation-task-group="sk
   transform: none;
 }
 
+.generation-task-group-heading {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  border-bottom: 1px solid rgba(130, 145, 174, .2);
+}
+
 .context-task-heading {
+  flex: 1;
+  min-width: 0;
   width: 100%;
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 12px;
-  padding: 4px 4px 14px;
+  padding: 4px 0 14px;
   border: 0;
-  border-bottom: 1px solid rgba(130, 145, 174, .2);
   color: var(--text);
   background: transparent;
   text-align: left;
+}
+
+.generation-task-delete-all {
+  flex: 0 0 28px;
+  margin-bottom: 10px;
+}
+
+.generation-task-delete-all:disabled {
+  opacity: .35;
+  cursor: not-allowed;
 }
 
 .context-task-heading > span {
@@ -13447,11 +13491,23 @@ body[data-view="skuImage"] .context-task-sidebar [data-generation-task-group="sk
     margin-left: 0;
   }
 
+  .generation-task-group-heading {
+    flex-direction: column;
+    align-items: stretch;
+    border-right: 1px solid rgba(130, 145, 174, .2);
+    border-bottom: 0;
+  }
+
   .context-task-heading {
     align-self: stretch;
     padding: 4px 10px 4px 2px;
-    border-right: 1px solid rgba(130, 145, 174, .2);
+    border-right: 0;
     border-bottom: 0;
+  }
+
+  .generation-task-delete-all {
+    align-self: flex-end;
+    margin: 0 10px 0 0;
   }
 
   .context-task-sidebar .generation-task-group-panel {

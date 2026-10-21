@@ -1238,7 +1238,7 @@ cp() {
     printf 'partial policy backup\\n' > "$destination"
     return 1
   fi
-  command cat "$3" > "$destination"
+  command cp "$@"
 }
 dpkg() { printf 'amd64\\n'; }
 DISTRO_COMPOSE_STATE=\${DISTRO_COMPOSE_STATE:-absent}

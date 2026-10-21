@@ -110,6 +110,41 @@ async function main() {
   assert.equal(response.rawContent, '{"ok":true}');
   assert.equal(body.input[0].content.filter((entry) => entry.type === "input_image").length, 3);
   assert.equal(body.messages, undefined, "Responses routes must receive native input, not a Chat payload");
+  await assert.rejects(requestSuiteCompletion([message], {
+    provider: "test", model: "qwen3.7-plus", baseUrl: "https://provider.invalid/v1",
+    fetchImpl: async () => ({ ok: true, json: async () => ({ choices: [{ finish_reason: "length" }] }) })
+  }), (error) => error.status === 503 && error.code === "INCOMPLETE_RESPONSE"
+    && error.finishReason === "length" && /提示词.*不完整/.test(error.message),
+  "Chat truncation must reach the UI as an actionable error instead of Unexpected server error");
+  const { reviewSuiteDesign } = require("../services/suiteDesignReview");
+  const reviewInput = { slotIds: ["hero"], prompts: [{ slotId: "hero", imagePrompt: "Product on white" }] };
+  const reviewBudgets = [];
+  const reviewConfig = {
+    provider: "test", model: "qwen3.7-plus", baseUrl: "https://provider.invalid/v1", maxTokens: 100,
+    fetchImpl: async (_url, options) => {
+      reviewBudgets.push(JSON.parse(options.body).max_tokens);
+      return { ok: true, json: async () => ({ choices: [{
+        finish_reason: reviewBudgets.length === 1 ? "length" : "stop",
+        message: { content: JSON.stringify({ slots: [{ slotId: "hero", passed: true, issues: [] }] }) }
+      }] }) };
+    }
+  };
+  assert.equal((await reviewSuiteDesign(reviewInput, { config: reviewConfig })).slots[0].passed, true);
+  assert.deepEqual(reviewBudgets, [100, 200], "Review truncation gets one repair with a larger budget");
+  reviewBudgets.length = 0;
+  await assert.rejects(reviewSuiteDesign(reviewInput, { config: { ...reviewConfig,
+    fetchImpl: async () => {
+      reviewBudgets.push(1);
+      return { ok: true, json: async () => ({ choices: [{ finish_reason: "length" }] }) };
+    }
+  } }), (error) => error.status === 503 && error.code === "INCOMPLETE_RESPONSE");
+  assert.equal(reviewBudgets.length, 2, "Incomplete reviews cannot retry indefinitely or approve images");
+  let deniedCalls = 0;
+  await assert.rejects(reviewSuiteDesign(reviewInput, { config: reviewConfig, requestCompletion: async () => {
+    deniedCalls += 1;
+    throw Object.assign(new Error("denied"), { code: "INVALID_API_KEY" });
+  } }), (error) => error.code === "INVALID_API_KEY");
+  assert.equal(deniedCalls, 1, "Authentication errors must not enter review repair");
   await assert.rejects(requestSuiteCompletion([message], { apiStyle: "responses", model: "gpt-5.6-sol", baseUrl: "https://provider.invalid/v1", proxyPreflight: async () => {},
     fetchImpl: async () => ({ ok: true, json: async () => ({ status: "incomplete", incomplete_details: { reason: "max_output_tokens" } }) })
   }), (error) => error.code === "INCOMPLETE_RESPONSE" && error.finishReason === "length", "Responses truncation must preserve the planner's token-budget recovery signal");

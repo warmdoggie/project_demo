@@ -1,5 +1,61 @@
 # FRAME Error Catalog
 
+## New suite plans invent usage steps without a user-designated step reference
+
+- Module: `suiteStudio.js`, `server/services/suiteUsageEvidence.js`, `server/services/suiteOntologyPipelineService.js`, suite style/copy/creative/review agents and `promptSegmentCompiler.js`.
+- Trigger: Submit product and ordinary style images; generated usage copy introduces ordered actions and the plan constructs a tutorial with unsupported product-part arrangements.
+- Error signature: An unreferenced numbered usage sequence can reach generation; product fidelity text exists but does not define whether steps are authorized.
+- Misleading wrapper: A slot marked completed means an image was saved, not that its physical product construction is correct.
+- Root cause: Reference images had only style roles, copy could infer a multi-action procedure, usage obligations demanded demonstrations, and review checked copy/layout agreement without a shared explicit step-evidence boundary.
+- Fix: Opt in per reference image; validate step asset IDs as a subset of owned request references. Propagate one server-derived evidence policy and image-role mapping through all suite planning stages and execution manifest. Without references use an intact-product display card; reject explicit unsupported numbered/tutorial plans through the existing bounded design-repair gate. Semantic review checks other unsupported actions and part arrangements. Keep identity-photo authority when references are supplied.
+- Regression test: `verifySuiteStudio.js` RED/GREEN for missing purpose state, role persistence and checkbox sizing; `verifySuiteDesignFlow.js` RED/GREEN for invalid step asset IDs and lost Job manifest role. Integrated checks cover both evidence modes, no Jobs after unsupported numbered plans even with a permissive reviewer, and non-procedural/negative-clause false positives.
+- Verification: `npm.cmd run verify:suite-studio`; `npm.cmd run verify:suite-design-quality`; `npm.cmd run verify:suite-ontology-pipeline`; `npm.cmd run verify:suite-style-contract`; `npm.cmd run verify:suite-pipeline`; `npm.cmd run verify:suite-consistency-gate`; `npm.cmd run verify:prompt-copy-agent`; `npm.cmd run verify:prompt-suite-generation`; `npm.cmd run verify:prompt-optimization-ui`; `git diff --check`.
+- Evidence: Working-tree checks on 2026-10-20; `docs/operations/2026-10-20-suite-step-reference-boundary.md`. This repairs planning authorization, not generated-image fidelity certification. Unnumbered procedures still depend on semantic review. Global UI V2 has an unrelated pre-existing Dock SVG-count failure.
+- Confirmed: `2026-10-20`
+- Supersedes: None
+
+## Suite slots fail with `other side closed` or `fetch failed` during APIMart network interruption
+
+- Module: `server/providers/providerTransport.js`, `server/providers/openaiCompatibleProvider.js`, `server/services/generationRunner.js`, `server/services/generationFailureDiagnostics.js`, `server/services/generationService.js`
+- Trigger: APIMart status GET loses its socket, or reference-image multipart upload encounters a temporary network failure.
+- Error signature: `task status request failed: other side closed` or bare `fetch failed`, persisted as `failureCategory: unknown`; an accepted provider task may already be completed while the local slot is failed.
+- Misleading wrapper: The slot appears to have failed image generation although it failed during upload or status retrieval.
+- Root cause: Socket-close code/signature was absent from transport classification, bypassing query retries and accepted-task recovery. Reference upload had no bounded retry and lost transport context. Retrying a locally failed accepted query cleared its upstream ID and could submit generation again.
+- Fix: Classify `UND_ERR_SOCKET` / `other side closed` as network errors; reuse existing query recovery. Restore failed legacy network-query tasks by original upstream ID, excluding terminal provider failures/timeouts and fidelity repairs. Retry temporary reference uploads at most three times with fresh multipart bodies, 1s/2s backoff and parent cancellation. Preserve whitelisted stage/code diagnostics in failed slots and audit logs. Do not broaden automatic generation POST retries.
+- Regression test: `verifySuiteNetworkRecovery.js` observed RED/GREEN for classification, upload recovery, HTTP 408, response-body interruption and diagnostics; verifies bounded attempts, authentication rejection, cancellation and a single generation submission. `verifyAsyncGeneration.js` observed RED/GREEN for a failed historical query retaining its task ID; existing terminal-timeout and fidelity cases remain passing.
+- Verification: `node server/scripts/verifySuiteNetworkRecovery.js`; `npm.cmd run verify:providers`; `npm.cmd run verify:async-generation`; `npm.cmd run verify:generation-state`; `npm.cmd run verify:suite-ontology-pipeline`; changed-file encoding check using `checkEncoding.js`; `git diff --check`.
+- Evidence: Local task `task_1792462103534_357633119874`, existing upstream task read returned `completed`, matching proxy timeout log, offline RED/GREEN. After local restart, the authenticated retry preserved the original upstream ID and saved usage_scene as `succeeded` with version `version_1792467699763_e110e26d1842`; three existing successful versions were unchanged. See `docs/operations/2026-10-20-local-suite-network-failure-investigation.md` for historical evidence limits. Loaded locally only; no production deployment.
+- Confirmed: `2026-10-20`
+- Supersedes: None
+
+## Suite design review returns `Unexpected server error` on an incomplete model response
+
+- Module: `server/services/suiteDesignReview.js`, `server/agents/suiteVisualContext.js`
+- Trigger: Submit the new suite wizard and receive `INCOMPLETE_RESPONSE` during pre-generation design review.
+- Error signature: `Prompt agent response was incomplete` at `reviewSuiteDesign`; the API returns `INTERNAL_ERROR` with `Unexpected server error`.
+- Misleading wrapper: The page reports a generic server failure before image jobs are submitted.
+- Root cause: The initial review request ran outside its existing repair block, so transport-level incomplete responses bypassed repair. Chat completion errors also lacked the HTTP status required by the API error middleware. The retained historical event does not establish whether truncation, missing choices, or another finish reason caused the incomplete response.
+- Fix: Include the initial review request in the bounded repair flow, retry incomplete responses once, and double the output budget only for an explicit `length` finish reason. Keep all review validation and propagate other request errors without repair. Convert suite Chat incomplete errors to HTTP 503 with readable copy and preserve provider/model/finish-reason diagnostics.
+- Regression test: `server/scripts/verifySuiteDesignQuality.js` observed RED for the missing HTTP status, then RED for the escaped review request, then GREEN. Covers real Chat transport length recovery, two-attempt cap, and no authentication retry. `verifySuiteDesignFlow.js` verifies failed reviews queue no image jobs.
+- Verification: `node server/scripts/verifySuiteDesignQuality.js`; `node server/scripts/verifySuiteDesignFlow.js`; `npm.cmd run verify:suite-studio` (126 cases); `npm.cmd run verify:suite-ontology-pipeline` (129 cases); `npm.cmd run verify:prompt-agent-provider` (79 cases).
+- Evidence: Local event `error_1792379409539_4bbd7f97a489` on `2026-10-19`; working-tree regression checks on `2026-10-20`. The current screenshot has not yet been correlated with this event. Local repair only, with no live provider acceptance or production release.
+- Confirmed: `2026-10-20`
+- Supersedes: None
+
+## `generated image download timed out` immediately terminates an otherwise completed generation
+
+- Module: `server/providers/openaiCompatibleProvider.js`, `server/scripts/verifyGeneratedImageDownloadRetry.js`, `server/scripts/verifyProviderContracts.js`
+- Trigger: The provider returns an image URL, then fetching that image encounters a temporary timeout, connection/body interruption, or HTTP 408/429/500/502/503/504.
+- Error signature: `generated image download timed out`, `generated image download connection failed for host ...`, or `failed to download generated image: ...` followed by a failed generation slot.
+- Misleading wrapper: The UI reports generation failure although the failure occurred while retrieving the provider's existing image.
+- Root cause: Image retrieval previously executed once outside provider submission/polling recovery. A temporary retrieval failure escaped directly to slot failure. The network/source cause of the historical 2026-10-16 timeouts remains unproven because those records contain neither image hostnames nor transfer-stage timings.
+- Fix: Retry only the same image URL at most three times with 1-second/2-second backoff, preserve public-DNS validation and pinning for every attempt/redirect, release response resources, and honor parent cancellation. Reject permanent HTTP, certificate, MIME, size, and SSRF errors without retry. Emit sanitized hostname and DNS/header/body/total timings without signed URLs or resolved addresses.
+- Regression test: `server/scripts/verifyGeneratedImageDownloadRetry.js` demonstrates RED/GREEN for temporary connection failure; proves bounded attempts, error classification, interrupted-body/timeout recovery, rebinding rejection, cancellation, diagnostic privacy/timings, and one generation submission despite multiple downloads. Invoked by `verifyProviderContracts.js`.
+- Verification: `node server/scripts/verifyGeneratedImageDownloadRetry.js`; `npm.cmd run verify:providers`; `npm.cmd run verify:async-generation`; `npm.cmd run verify:generation-state`; `npm.cmd run encoding:check`; `git diff --check`
+- Evidence: Working-tree RED/GREEN on 2026-10-16; read-only production evidence and limitations in `docs/operations/2026-10-16-generated-image-download-investigation.md`. Local repair only; not deployed.
+- Confirmed: `2026-10-16`
+- Supersedes: None
+
 ## New suite page is blank after starting FRAME with `npm.cmd start`
 
 - Module: `index.html`, `server/index.js`, `suiteStudio.js`, `server/scripts/verifySuiteStudio.js`

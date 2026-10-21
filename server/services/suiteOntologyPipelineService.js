@@ -23,6 +23,7 @@ const {
 } = require("../visualOntology/suiteStyleContract");
 const { buildProductColorProfile, productColourFactFromProfile } = require("../visualOntology/productColorProfile");
 const { buildSuiteVisualContext } = require("../agents/suiteVisualContext");
+const { buildUsageEvidence, applyUsageEvidence, unsupportedUsageIssues } = require("./suiteUsageEvidence");
 const { prepareSuiteDesign, findUnapprovedPlanCopy, findSuiteCopyRepetition, sanitizeSlotPlanCopy } = require("./suiteDesignReview");
 const { normalizeAspectRatio } = require("../providers/gptImageRequestCompiler");
 const { assertPromptRoleReady } = require("../config/promptModelRoles");
@@ -327,7 +328,7 @@ function buildSuiteItem({
     ...standardAssetIds.map((assetId, index) => ({ assetId, role: "product_identity", order: index })),
     ...styleReferenceAssetIds.map((assetId, index) => ({
       assetId,
-      role: "style_reference",
+      role: (plan.stepReferenceAssetIds || []).includes(assetId) ? "step_reference" : "style_reference",
       order: standardAssetIds.length + index
     }))
   ];
@@ -1132,13 +1133,14 @@ function validateSuiteGenerationInput(input = {}) {
   if (!input || typeof input !== "object" || Array.isArray(input)) reject("input");
   if (input.forbid !== undefined && !(typeof input.forbid === "string" && input.forbid.length <= SUITE_STYLE_INPUT_LIMIT)
     && !(Array.isArray(input.forbid) && input.forbid.length <= 20 && input.forbid.every((value) => typeof value === "string" && value.length <= 1000))) reject("forbid");
-  for (const [field, maximum] of [["productAssetIds", 8], ["referenceAssetIds", 4], ["slotIds", 6], ["claims", 20]]) {
+  for (const [field, maximum] of [["productAssetIds", 8], ["referenceAssetIds", 4], ["stepReferenceAssetIds", 4], ["slotIds", 6], ["claims", 20]]) {
     const values = input[field];
     if (values === undefined) continue;
     if (!Array.isArray(values) || values.length > maximum || values.some((value) => typeof value !== "string" || !value.trim() || value.length > 1000)
       || new Set(values.map(text)).size !== values.length) reject(field);
   }
   if ((input.referenceAssetIds || []).some((id) => (input.productAssetIds || []).map(text).includes(text(id)))) reject("referenceAssetIds");
+  if ((input.stepReferenceAssetIds || []).some((id) => !(input.referenceAssetIds || []).map(text).includes(text(id)))) reject("stepReferenceAssetIds");
   const selectedModel = assertSelectableImageModel({ provider: text(input.modelConfig?.provider) || undefined, model: input.modelConfig?.model || DEFAULT_IMAGE_MODEL_ID });
   if (!LEGACY_SUITE_IMAGE_MODEL_IDS.includes(selectedModel.id)) reject("modelConfig.model");
   const configuredReferenceLimit = Number(process.env[`${selectedModel.provider.toUpperCase()}_MAX_REFERENCE_IMAGES`] || 10);
@@ -1239,18 +1241,20 @@ async function generateSuiteFromInput({ input = {}, actorInput } = {}) {
   });
   productFacts.productImageCount = productAssets.length;
   productFacts.styleReferenceImageCount = styleReferenceAssets.length;
-  const visualContext = await buildSuiteVisualContext({ productAssets, styleAssets: styleReferenceAssets });
+  const usageEvidence = buildUsageEvidence(productAssetIds, referenceAssetIds, (input.stepReferenceAssetIds || []).map(text));
+  productFacts.usageEvidence = usageEvidence;
+  const visualContext = await buildSuiteVisualContext({ productAssets, styleAssets: styleReferenceAssets, stepReferenceAssetIds: usageEvidence.stepReferenceAssetIds });
   const allCards = buildSlotRoleCards({});
-  const cards = Object.fromEntries(supportedSlotIds.map((slotId) => [slotId, allCards[slotId]]));
+  const cards = applyUsageEvidence(Object.fromEntries(supportedSlotIds.map((slotId) => [slotId, allCards[slotId]])), usageEvidence);
   const aspectRatio = normalizeAspectRatio(input.modelConfig?.size);
   const design = await prepareSuiteDesign({
-    slotIds: supportedSlotIds, userStyleBrief: styleInput, userNegatives, productFacts, approvedClaims, visualContext, aspectRatio
+    slotIds: supportedSlotIds, userStyleBrief: styleInput, userNegatives, productFacts, approvedClaims, visualContext, aspectRatio, usageEvidence
   }, {
     build: async (correctionFeedback) => {
       if (await suiteGenerationCancellationRequested({ taskId, actor })) {
         throw createHttpError(409, "GENERATION_CANCELLED", "用户已取消生成");
       }
-      const l1 = await extractSuiteStyleContract({ userStyleBrief: styleInput, productFacts, visualContext, correctionFeedback, userNegatives, slotTypes: supportedSlotIds, aspectRatio,
+      const l1 = await extractSuiteStyleContract({ userStyleBrief: styleInput, productFacts, visualContext, correctionFeedback, userNegatives, cards, slotTypes: supportedSlotIds, aspectRatio,
         targetMarket: DEFAULT_TARGET_MARKET, copyLanguage: DEFAULT_COPY_LANGUAGE });
       const contract = lockExplicitWhiteBackground({ ...l1.contract, userStyleBrief: styleInput }, styleInput);
       // Plan evidence against the actual captions, rather than independently inventing a subject.
@@ -1265,6 +1269,7 @@ async function generateSuiteFromInput({ input = {}, actorInput } = {}) {
       const gate = verifySuiteConsistency({ prompts: compiled.prompts, plans: l3.plans, contract, cards,
         platformNegatives: [...PLATFORM_REQUIRED_NEGATIVES] });
       const qualityIssues = [
+        ...unsupportedUsageIssues({ plans: l3.plans, copy }, usageEvidence),
         ...findSuiteCopyRepetition(copy),
         ...findUnapprovedPlanCopy({ plans: l3.plans, copy, productFacts }),
         ...(l1.degraded ? ["L1: style extraction degraded to defaults; regenerate a complete brief-specific contract"] : []),
@@ -1285,6 +1290,7 @@ async function generateSuiteFromInput({ input = {}, actorInput } = {}) {
     id: `suite_direct:${taskId}`,
     taskId,
     styleReferenceAssetIds: styleReferenceAssets.map((asset) => asset.id),
+    stepReferenceAssetIds: usageEvidence.stepReferenceAssetIds,
     factsSnapshot: { productName, brand, sourceAssetIds: productAssetIds, lockedText: [] }
   };
 

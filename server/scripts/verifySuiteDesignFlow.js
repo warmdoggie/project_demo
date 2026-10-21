@@ -35,12 +35,18 @@ async function main() {
     let failReview = false;
     let calls = 0;
     let copyRound = 0;
+    assert.throws(() => require("../services/suiteOntologyPipelineService").validateSuiteGenerationInput({
+      ...input, stepReferenceAssetIds: ["p1"]
+    }), (error) => error.code === "VALIDATION_ERROR", "Only explicitly selected reference assets may authorize steps");
     globalThis.fetch = async (endpoint, options) => {
       assert.match(endpoint, /^https:\/\/suite-test\.invalid\/v1\/chat\/completions$/);
       calls += 1;
       const body = JSON.parse(options.body);
       const content = body.messages[1].content;
       const task = JSON.parse(Array.isArray(content) ? content[0].text : content);
+      if (task.kind === "slot_copy" || task.kind === "slot_creative_plans" || !task.kind) {
+        assert.equal(task.usageEvidence.allowSteps, false, "Ordinary references and product photos must not authorize steps");
+      }
       let result;
       if (task.kind === "suite_style_contract") {
         assert.equal(task.aspectRatio, "4:5");
@@ -101,6 +107,60 @@ async function main() {
     await assert.rejects(generateSuiteFromInput({ input, actorInput: { id: "other", role: "designer" } }), (error) => error.status === 404);
     await assert.rejects(generateSuiteFromInput({ input: { ...input, productAssetIds: ["missing"] }, actorInput: { id: "designer", role: "designer" } }), (error) => error.code === "ASSET_REQUIRED");
     assert.equal(calls, callsBefore, "Invalid ownership and missing assets must fail before model calls");
+    let inventSteps = false;
+    let expectSteps = false;
+    const { unsupportedUsageIssues } = require("../services/suiteUsageEvidence");
+    for (const layoutGrammar of ["A single intact product; no step-by-step tutorial or triptych", "Product display triptych showing only supplied product views with descriptive copy"]) {
+      assert.deepEqual(unsupportedUsageIssues({ plans: [{ slotId: "usage_scene", expressions: { layoutGrammar } }] }, { allowSteps: false }), [],
+        "A prohibition or non-procedural multi-view display must not be mistaken for an invented tutorial");
+    }
+    const observedStages = new Set();
+    globalThis.fetch = async (_endpoint, options) => {
+      const body = JSON.parse(options.body);
+      const content = body.messages[1].content;
+      const task = JSON.parse(Array.isArray(content) ? content[0].text : content);
+      assert.equal(task.usageEvidence.allowSteps, expectSteps);
+      assert.deepEqual(task.usageEvidence.stepReferenceAssetIds, expectSteps ? ["r1"] : []);
+      assert.equal(content.filter((block) => block.type === "text").some((block) => /step_reference/.test(block.text)), expectSteps);
+      observedStages.add(task.kind || "review");
+      let result;
+      if (task.kind === "suite_style_contract") {
+        if (!expectSteps) assert.match(task.slots[0].job, /intact/);
+        result = buildDefaultSuiteStyleContract({ userStyleBrief: task.userStyleBrief });
+      } else if (task.kind === "slot_copy") {
+        if (!expectSteps) assert.doesNotMatch(task.slots[0].mustHave.join(" "), /visible interaction|each supplied action/);
+        result = { slots: [{ slotId: "usage_scene", headline: "Travel Brush", supporting: inventSteps || expectSteps ? ["1. Brush upward", "2. Shape brows"] : ["Compact Format"], labels: [], badge: "" }] };
+      } else if (task.kind === "slot_creative_plans") {
+        result = { plans: [{ slotId: "usage_scene", rationale: "evidence-based presentation", variations: [], expressions: {
+          layoutGrammar: inventSteps || expectSteps ? "Horizontal triptych with three panels" : "Intact product centred with a descriptive headline",
+          productPlacement: "the whole product in its photographed state", productBase: "natural contact shadow", props: [],
+          graphicTreatment: "simple type on white", themeExpression: "clean white composition"
+        } }] };
+      } else {
+        assert.match(body.messages[0].content, /Missing evidence requires removing an action/);
+        result = { slots: [{ slotId: "usage_scene", passed: true, issues: [] }] };
+      }
+      return { ok: true, json: async () => ({ choices: [{ finish_reason: "stop", message: { content: JSON.stringify(result) } }] }) };
+    };
+    const usageInput = { ...input, brief: "简洁白底", forbid: [], slotIds: ["usage_scene"] };
+    const display = await generateSuiteFromInput({ input: usageInput, actorInput: { id: "designer", role: "designer" } });
+    assert.match(display.prompts[0].imagePrompt, /No user-designated step reference/);
+    assert.doesNotMatch(display.prompts[0].imagePrompt, /holding the product nearby alone is insufficient|each supplied action caption/);
+    assert.deepEqual([...observedStages].sort(), ["review", "slot_copy", "slot_creative_plans", "suite_style_contract"].sort());
+    const beforeUnsupported = (await readDatabase()).generationJobs.length;
+    inventSteps = true;
+    await assert.rejects(generateSuiteFromInput({ input: usageInput, actorInput: { id: "designer", role: "designer" } }),
+      (error) => error.code === "SUITE_DESIGN_REVIEW_FAILED", "A permissive model reviewer must not approve an unsupported numbered tutorial");
+    assert.equal((await readDatabase()).generationJobs.length, beforeUnsupported);
+    inventSteps = false;
+    expectSteps = true;
+    const referenced = await generateSuiteFromInput({ input: { ...usageInput, stepReferenceAssetIds: ["r1"] }, actorInput: { id: "designer", role: "designer" } });
+    assert.match(referenced.prompts[0].imagePrompt, /Reference image 3 is user-designated step evidence only/);
+    assert.doesNotMatch(referenced.prompts[0].imagePrompt, /Reference image 3 is style reference only/);
+    assert.match(referenced.prompts[0].imagePrompt, /Do not copy another product's anatomy/);
+    const referencedJob = (await readDatabase()).generationJobs.find((job) => job.id === referenced.jobs[0].jobId);
+    assert.equal(referencedJob.prompt.assetManifest.find((asset) => asset.assetId === "r1").role, "step_reference",
+      "Persist the step role all the way to generation execution, not only planner context");
     console.log(JSON.stringify({ ok: true, suiteDesignFlow: true, automaticRepair: true, failedReviewQueuesNothing: true }));
   } finally {
     globalThis.fetch = previousFetch;
