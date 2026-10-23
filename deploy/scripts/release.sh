@@ -334,24 +334,33 @@ verify_running_release() {
 refresh_and_verify_mihomo_route() {
   [[ "$MIHOMO_ROUTE_ACTIVE" == "true" ]] || return 0
   systemctl restart mihomo.service || return 1
-  local attempt route_ready="false"
+  local attempt route_ready="false" last_stage="service"
   local -a tun_links=()
   for (( attempt = 1; attempt <= HEALTH_ATTEMPTS; attempt += 1 )); do
+    last_stage="service"
     if systemctl is-active --quiet mihomo.service; then
+      last_stage="tun"
       tun_links=()
       mapfile -t tun_links < <(ip -o link show type tun 2>/dev/null) || return 1
-      if [[ "${#tun_links[@]}" -eq 1 ]] \
-        && curl --silent --show-error --output /dev/null --max-time 10 --noproxy '*' --ipv4 https://api.apimart.ai/; then
-        route_ready="true"
-        break
+      if [[ "${#tun_links[@]}" -eq 1 ]]; then
+        last_stage="host_tls"
+        if curl --silent --show-error --output /dev/null --max-time 10 --noproxy '*' --ipv4 https://api.apimart.ai/; then
+          last_stage="container_tls"
+          if docker exec frame-app node -e 'const tls=require("tls");const socket=tls.connect({host:"api.apimart.ai",port:443,servername:"api.apimart.ai",family:4,rejectUnauthorized:true},()=>{socket.end();process.exit(0)});socket.setTimeout(10000,()=>socket.destroy(new Error("timeout")));socket.on("error",()=>process.exit(1));'; then
+            route_ready="true"
+            break
+          fi
+        fi
       fi
     fi
     sleep "$HEALTH_DELAY_SECONDS"
   done
+  if [[ "$route_ready" != "true" ]]; then
+    printf 'APIMart route readiness failed: stage=%s attempts=%s\n' "$last_stage" "$HEALTH_ATTEMPTS" >&2
+    return 1
+  fi
   systemctl is-active --quiet mihomo.service || return 1
   [[ "${#tun_links[@]}" -eq 1 ]] || return 1
-  [[ "$route_ready" == "true" ]] || return 1
-  docker exec frame-app node -e 'const tls=require("tls");const socket=tls.connect({host:"api.apimart.ai",port:443,servername:"api.apimart.ai",family:4,rejectUnauthorized:true},()=>{socket.end();process.exit(0)});socket.setTimeout(10000,()=>socket.destroy(new Error("timeout")));socket.on("error",()=>process.exit(1));' || return 1
 }
 
 activate_image() {
@@ -462,6 +471,16 @@ production_containers_match_unpublished_release() {
 recover_recorded_application() {
   local recorded_sha="$1"
   if [[ -n "$recorded_sha" ]] && activate_image "$recorded_sha"; then
+    return 0
+  fi
+  if [[ -n "$recorded_sha" ]] \
+    && restore_original_app_version \
+    && wait_container_health frame-postgres \
+    && wait_container_health frame-app \
+    && poll_health_url "$LOOPBACK_HEALTH_URL" 5 "$recorded_sha" \
+    && poll_health_url "$PUBLIC_HEALTH_URL" 10 "$recorded_sha" \
+    && verify_running_release "$recorded_sha"; then
+    printf 'warning: recorded app recovered; APIMart route verification remains failed\n' >&2
     return 0
   fi
   restore_original_app_version || true

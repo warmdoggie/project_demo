@@ -42,6 +42,8 @@ function createFailureDiagnostic(error, context = {}) {
   if (statusCode) diagnostic.statusCode = statusCode;
   if (upstreamTaskId) diagnostic.upstreamTaskId = upstreamTaskId;
   if (providerStatus) diagnostic.providerStatus = providerStatus;
+  if (["reference_upload", "generation_submit", "task_status", "image_download"].includes(error?.requestStage)) diagnostic.requestStage = error.requestStage;
+  if (/^[A-Z0-9_]{1,64}$/.test(error?.transportCode || "")) diagnostic.transportCode = error.transportCode;
   if (Number.isFinite(context.elapsedMs)) diagnostic.elapsedMs = Math.max(0, Math.round(context.elapsedMs));
   if (error?.code === "FINAL_REQUEST_REJECTED" && Array.isArray(error?.details?.checks)) {
     diagnostic.errorCode = "FINAL_REQUEST_REJECTED";

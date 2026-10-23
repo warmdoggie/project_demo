@@ -1626,6 +1626,8 @@ async function main() {
         statusCode: 502,
         upstreamTaskId: "task_audit_contract",
         providerStatus: "failed",
+        requestStage: "task_status",
+        transportCode: "UND_ERR_SOCKET",
         failureCategory: "upstream"
       });
       throw error;
@@ -1653,6 +1655,8 @@ async function main() {
   expect(structuredSlot.statusCode === 502, "A failed slot should retain the Provider HTTP status");
   expect(structuredSlot.upstreamTaskId === "task_audit_contract", "A failed slot should retain the APIMart task_id");
   expect(structuredSlot.providerStatus === "failed", "A failed slot should retain the APIMart terminal status");
+  expect(structuredSlot.requestStage === "task_status" && structuredSlot.transportCode === "UND_ERR_SOCKET",
+    "A failed slot should retain the safe request stage and transport code");
   const structuredAudits = await auditService.listAuditLogs({
     action: "generation.failed",
     entityId: structuredFailure.job.id
@@ -1661,6 +1665,8 @@ async function main() {
   expect(structuredAudit?.metadata.statusCode === 502, "Failure audit should retain the Provider HTTP status");
   expect(structuredAudit?.metadata.upstreamTaskId === "task_audit_contract", "Failure audit should retain the APIMart task_id");
   expect(structuredAudit?.metadata.providerStatus === "failed", "Failure audit should retain the APIMart terminal status");
+  expect(structuredAudit?.metadata.requestStage === "task_status" && structuredAudit?.metadata.transportCode === "UND_ERR_SOCKET",
+    "Failure audit should retain the safe request stage and transport code");
 
   const progressTask = await taskService.createTask({
     title: "Per-image APIMart progress",

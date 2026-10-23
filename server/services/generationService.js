@@ -1045,6 +1045,8 @@ async function failSlot(jobId, slotId, error, context = {}) {
       statusCode: diagnostic.statusCode,
       errorCode: diagnostic.errorCode,
       details: diagnostic.details,
+      requestStage: diagnostic.requestStage,
+      transportCode: diagnostic.transportCode,
       upstreamTaskId: diagnostic.upstreamTaskId,
       providerStatus: diagnostic.providerStatus,
       completedAt
