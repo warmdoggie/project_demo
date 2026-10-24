@@ -71,8 +71,8 @@ assert.equal(layerList.includes("素材 02"), false,
   "the layer panel must not expose source material names");
 assert.equal(/<i\b/.test(layerList), false,
   "the layer panel must not add type or lock icons beside the simple labels");
-assert.equal(layerList.includes("data-layer-action"), false,
-  "the layer panel must keep its default view free of per-layer control buttons");
+assert.equal(layerList.includes("data-layer-action"), true,
+  "the layer panel must expose basic layer controls");
 
 const canvasLayers = controller.renderTemplateCanvasLayers(original, "material-1");
 assert.equal((canvasLayers.match(/data-layer-resize-handle=/g) || []).length, 4,

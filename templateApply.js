@@ -279,6 +279,12 @@
         <button type="button" class="template-apply-layer-select" data-layer-select="${escapeHtml(layer.id)}" aria-label="${label}">
           <span class="template-apply-layer-name">${label}</span>
         </button>
+        ${layer.type === "background" ? '<small>白色底色</small>' : `<div class="template-apply-layer-actions">
+          <button type="button" data-layer-action="visibility" aria-label="${layer.visible === false ? "显示" : "隐藏"}${label}" aria-pressed="${layer.visible === false}">${layer.visible === false ? "显示" : "隐藏"}</button>
+          <button type="button" data-layer-action="lock" aria-label="${layer.locked ? "解锁" : "锁定"}${label}" aria-pressed="${!!layer.locked}">${layer.locked ? "解锁" : "锁定"}</button>
+          <button type="button" data-layer-action="raise" aria-label="上移${label}"${layer.locked ? " disabled" : ""}>上移</button>
+          <button type="button" data-layer-action="lower" aria-label="下移${label}"${layer.locked ? " disabled" : ""}>下移</button>
+        </div>`}
       </div>`;
     }).join("");
   }
@@ -293,9 +299,11 @@
           <strong>${escapeHtml(layer.name)}</strong>
           <small>单图层编辑</small>
         </div>
+        ${layer.sourceTemplateTitle ? `<p class="template-apply-layer-source">来自：${escapeHtml(layer.sourceTemplateTitle)}</p>` : ""}
+        <button type="button" data-layer-background="${escapeHtml(layer.id)}"${layer.locked ? " disabled" : ""}>${layer.isCanvasBackground ? "恢复为普通素材" : "设为画布背景"}</button>
         <label class="template-apply-layer-scale">
           <span>缩放 <output>${Math.round(Number(layer.scalePercent) || 100)}%</output></span>
-          <input type="range" min="25" max="250" step="5" value="${Math.round(Number(layer.scalePercent) || 100)}" data-layer-scale="${escapeHtml(layer.id)}">
+          <input type="range" min="25" max="250" step="5" value="${Math.round(Number(layer.scalePercent) || 100)}" data-layer-scale="${escapeHtml(layer.id)}"${layer.locked || layer.isCanvasBackground ? " disabled" : ""}>
         </label>
         <label class="template-apply-layer-field">
           <span>修改提示词</span>
@@ -313,7 +321,7 @@
         </div>
         <button type="button" class="template-apply-layer-generate" data-layer-generate="${escapeHtml(layer.id)}"${layer.generating ? " disabled" : ""}>${layer.generating ? "正在生成…" : "生成并替换此图层"}</button>
         <p class="template-apply-layer-generation-status" data-layer-status="${escapeHtml(layer.id)}">${escapeHtml(layer.generationStatus || "只修改当前图层，不改变其他图层。")}</p>
-        <button type="button" class="template-apply-layer-delete" data-layer-delete="${escapeHtml(layer.id)}">删除图层</button>
+        <button type="button" class="template-apply-layer-delete" data-layer-delete="${escapeHtml(layer.id)}"${layer.locked ? " disabled" : ""}>删除图层</button>
       </section>`;
   }
 
@@ -349,7 +357,7 @@
 
   function moveTemplateCanvasLayer(layers = [], layerId, deltaX = 0, deltaY = 0) {
     return (Array.isArray(layers) ? layers : []).map((layer) => {
-      if (layer.id !== layerId || layer.locked) return { ...layer };
+      if (layer.id !== layerId || layer.locked || layer.isCanvasBackground) return { ...layer };
       return {
         ...layer,
         x: Math.max(0, Math.min(100 - layer.width, layer.x + Number(deltaX || 0))),
@@ -361,7 +369,7 @@
   function scaleTemplateCanvasLayer(layers = [], layerId, scalePercent = 100) {
     const scale = Math.max(10, Math.min(300, Number(scalePercent) || 100)) / 100;
     return (Array.isArray(layers) ? layers : []).map((layer) => {
-      if (layer.id !== layerId || layer.locked) return { ...layer };
+      if (layer.id !== layerId || layer.locked || layer.isCanvasBackground) return { ...layer };
       const width = Math.max(5, Math.min(100, layer.width * scale));
       const height = Math.max(5, Math.min(100, layer.height * scale));
       const centerX = layer.x + layer.width / 2;
@@ -409,8 +417,9 @@
     const next = (Array.isArray(layers) ? layers : []).map((layer) => ({ ...layer }));
     const index = next.findIndex((layer) => layer.id === layerId);
     if (index < 0 || next[index].locked || next[index].type === "background") return next;
+    if (next[index].isCanvasBackground) return next;
     const targetIndex = direction === "raise" ? index + 1 : direction === "lower" ? index - 1 : index;
-    const minimumIndex = next[0]?.type === "background" ? 1 : 0;
+    const minimumIndex = next.findIndex((layer) => layer.type !== "background" && !layer.isCanvasBackground);
     if (targetIndex < minimumIndex || targetIndex >= next.length || targetIndex === index) return next;
     [next[index], next[targetIndex]] = [next[targetIndex], next[index]];
     return next;
@@ -418,7 +427,7 @@
 
   function removeTemplateCanvasLayer(layers = [], layerId) {
     return (Array.isArray(layers) ? layers : []).filter((layer) => (
-      layer.id !== layerId || layer.type === "background"
+      layer.id !== layerId || layer.type === "background" || layer.locked
     ));
   }
 
@@ -436,6 +445,7 @@
         id: layer.id,
         type: layer.type,
         assetUrl: layer.assetUrl || "",
+        ...(layer.isCanvasBackground ? { fit: "cover" } : {}),
         x: outputSize * (Number(layer.x) || 0) / 100,
         y: outputSize * (Number(layer.y) || 0) / 100,
         width: outputSize * (Number(layer.width) || 0) / 100,
@@ -516,18 +526,17 @@
   }
 
   function renderTemplateCanvasLayers(layers = [], selectedId = "") {
-    return layers.filter((layer) => layer.visible !== false).map((layer, index) => `
-      <div class="template-apply-layer-object${layer.id === selectedId ? " is-selected" : ""}${layer.type === "background" ? " is-background" : ""}${layer.editable && !layer.locked ? " is-movable" : " is-fixed"}"
+    const selected = layers.find((layer) => layer.id === selectedId && layer.visible !== false && layer.type !== "background");
+    const objects = layers.filter((layer) => layer.visible !== false).map((layer, index) => `
+      <div class="template-apply-layer-object${layer.id === selectedId ? " is-selected" : ""}${layer.type === "background" ? " is-background" : ""}${layer.isCanvasBackground ? " is-image-background" : ""}${layer.editable && !layer.locked ? " is-movable" : " is-fixed"}"
         data-canvas-layer-id="${escapeHtml(layer.id)}"
         style="left:${layer.x}%;top:${layer.y}%;width:${layer.width}%;height:${layer.height}%;z-index:${index + 1};">
-        ${layer.assetUrl ? `<img src="${escapeHtml(layer.assetUrl)}" alt="${escapeHtml(layer.name)}">` : ""}
-        ${layer.id === selectedId && layer.type !== "background" && !layer.locked
-          ? ["nw", "ne", "sw", "se"].map((handle) => `<i class="template-apply-layer-resize-handle is-${handle}" data-layer-resize-handle="${handle}" aria-hidden="true"></i>`).join("")
-          : ""}
+        ${layer.assetUrl ? `<img src="${escapeHtml(layer.assetUrl)}" alt="${escapeHtml(layer.name)}" draggable="false">` : ""}
       </div>`).join("");
+    return objects + (selected ? `<div class="template-apply-canvas-selection" data-canvas-selection-id="${escapeHtml(selected.id)}" style="left:${selected.x}%;top:${selected.y}%;width:${selected.width}%;height:${selected.height}%;z-index:${layers.length + 1}">${!selected.locked && !selected.isCanvasBackground ? ["nw", "ne", "sw", "se"].map((handle) => `<i class="template-apply-layer-resize-handle is-${handle}" data-layer-resize-handle="${handle}" aria-hidden="true"></i>`).join("") : ""}</div>` : "");
   }
 
-  function createTemplateApplyState(initial = {}) {
+  function createTemplateApplyState(initial = {}, onChange = () => {}) {
     let value = {
       selectedTemplateId: null,
       filter: "all",
@@ -537,6 +546,7 @@
       get() { return { ...value }; },
       update(changes = {}) {
         value = { ...value, ...changes };
+        onChange(value);
         return { ...value };
       },
       capture() { return { ...value }; },
@@ -645,9 +655,35 @@
     return merged;
   }
 
-  function mount({ root, templates = IMPORTED_TEMPLATES, generationApi = null, libraryApi = null, imageModelSelection = null } = {}) {
+  function mount({ root, templates = IMPORTED_TEMPLATES, generationApi = null, libraryApi = null, imageModelSelection = null, ownerKey = "guest" } = {}) {
     if (!root) return null;
     let allTemplates = Array.isArray(templates) ? templates.map((template) => ({ ...template })) : [];
+    const storageKey = `frame:material-canvases:v1:${ownerKey}`;
+    let savedCanvasDraft = null;
+    let canvasStorageMessage = "";
+    let canvasSaveTimer;
+    let destroyed = false;
+    try {
+      const saved = JSON.parse(localStorage.getItem(storageKey) || "null");
+      if (saved?.version === 1 && Array.isArray(saved.canvasDocuments) && saved.canvasDocuments.length
+        && saved.canvasLayers && typeof saved.canvasLayers === "object"
+        && saved.canvasDocuments.every((doc) => typeof doc.id === "string" && typeof doc.name === "string")
+        && saved.canvasDocuments.some((doc) => doc.id === saved.activeCanvasId)) {
+        Object.values(saved.canvasLayers).forEach((layers) => {
+          if (!Array.isArray(layers)) return;
+          layers.forEach((layer) => {
+            if (layer.generating) layer.generationStatus = "上次生成未恢复，可重新生成此图层。";
+            else if (layer.referenceFileName) layer.generationStatus = "参考文件未保存在草稿中，请重新上传参考图。";
+            layer.generating = false;
+            layer.referenceFileName = "";
+          });
+        });
+        savedCanvasDraft = saved;
+      }
+    } catch (error) {
+      canvasStorageMessage = "本机草稿暂时无法读取，本次仍可编辑和导出。";
+    }
+    const firstCanvasId = savedCanvasDraft?.activeCanvasId || crypto.randomUUID();
     const state = createTemplateApplyState({
       shades: [],
       productSelected: false,
@@ -659,14 +695,21 @@
       pageTextAnnotations: {},
       pageEdits: {},
       generatedPages: {},
-      canvasLayers: {},
-      selectedCanvasLayerIds: {},
+      canvasDocuments: savedCanvasDraft?.canvasDocuments || [{ id: firstCanvasId, name: "画布 1" }],
+      activeCanvasId: firstCanvasId,
+      canvasLayers: savedCanvasDraft?.canvasLayers || {},
+      selectedCanvasLayerIds: savedCanvasDraft?.selectedCanvasLayerIds || {},
+      materialSourceId: "all",
       lipColorMode: "keep",
       lipColorValue: "",
       lipPanels: Array.from({ length: 4 }, () => ({ mode: "keep", value: "" })),
       textMode: "keep",
       textOverride: "",
       workflowStatus: "上传产品图后，可添加多个色号。"
+    }, () => {
+      if (destroyed) return;
+      clearTimeout(canvasSaveTimer);
+      canvasSaveTimer = setTimeout(saveCanvasDraft, 200);
     });
     const gallery = root.querySelector("#templateApplyGallery");
     const filters = root.querySelector("#templateApplyFilters");
@@ -692,6 +735,15 @@
     const setLayerList = root.querySelector("#templateApplySetLayerList");
     const setLayerEditor = root.querySelector("#templateApplySetLayerEditor");
     const setBack = root.querySelector("#templateApplySetBack");
+    const canvasSelect = root.querySelector("#templateApplyCanvasSelect");
+    const canvasName = root.querySelector("#templateApplyCanvasName");
+    const canvasNew = root.querySelector("#templateApplyCanvasNew");
+    const canvasOpen = root.querySelector("#templateApplyCanvasOpen");
+    const materialSource = root.querySelector("#templateApplyMaterialSource");
+    const canvasCopy = root.querySelector("#templateApplyCanvasCopy");
+    const canvasPaste = root.querySelector("#templateApplyCanvasPaste");
+    const canvasUpload = root.querySelector("#templateApplyCanvasUpload");
+    let copiedCanvasLayer = null;
     const productInput = root.querySelector("#templateApplyProductInput");
     const productName = root.querySelector("#templateApplyProductName");
     const productPreview = root.querySelector("#templateApplyProductPreview");
@@ -847,12 +899,46 @@
       }
     }
 
-    function canvasKey(templateId, pageIndex) {
-      return `${templateId}:${Number(pageIndex) || 0}`;
+    function saveCanvasDraft() {
+      clearTimeout(canvasSaveTimer);
+      const current = state.get();
+      try {
+        localStorage.setItem(storageKey, JSON.stringify({
+          version: 1,
+          canvasDocuments: current.canvasDocuments,
+          activeCanvasId: current.activeCanvasId,
+          canvasLayers: current.canvasLayers,
+          selectedCanvasLayerIds: current.selectedCanvasLayerIds
+        }, (key, value) => key === "referenceFile" ? undefined : value));
+        canvasStorageMessage = "";
+      } catch (error) {
+        canvasStorageMessage = "本机草稿保存失败，请先导出图片，避免刷新后丢失修改。";
+        setFooterStatus.textContent = canvasStorageMessage;
+      }
+    }
+
+    function canvasKey() {
+      return state.get().activeCanvasId;
+    }
+
+    function currentSourceTemplate() {
+      return allTemplates.find((entry) => entry.id === state.get().selectedTemplateId)
+        || { id: "independent", title: "自由画布", pages: [], materials: [] };
+    }
+
+    function availableMaterials() {
+      const sourceId = state.get().materialSourceId;
+      const entries = [];
+      allTemplates.filter((template) => template.enabled !== false && (sourceId === "all" || template.id === sourceId)).forEach((template) => {
+        (template.materials || []).filter((material) => material?.url).forEach((material) => {
+          entries.push({ ...material, sourceTemplateId: template.id, sourceTemplateTitle: template.title });
+        });
+      });
+      return entries;
     }
 
     function getCanvasLayers(template, pageIndex) {
-      const key = canvasKey(template.id, pageIndex);
+      const key = canvasKey();
       const current = state.get().canvasLayers?.[key];
       if (Array.isArray(current) && current.length) return current;
       const layers = createTemplateCanvasState([{
@@ -871,22 +957,32 @@
       return layers;
     }
 
-    function addMaterialToCanvas(template, pageIndex, materialIndex) {
-      const material = template.materials?.[materialIndex];
+    function addMaterialToCanvas(template, pageIndex, materialIndex, position) {
+      const material = availableMaterials()[materialIndex];
       if (!material?.url) return;
-      const key = canvasKey(template.id, pageIndex);
-      const layers = getCanvasLayers(template, pageIndex);
+      addCanvasImage(material.url, { ...material, ...position });
+    }
+
+    function addCanvasImage(url, options = {}) {
+      if (destroyed) return;
+      const template = currentSourceTemplate();
+      const pageIndex = state.get().currentPageIndex || 0;
+      const key = options.canvasId || canvasKey();
+      const layers = state.get().canvasLayers[key] || getCanvasLayers(template, pageIndex);
       const materialNumber = layers.filter((layer) => layer.type === "material").length + 1;
       const layer = {
-        id: `${key}:material:${materialNumber}`,
+        id: crypto.randomUUID(),
         name: `素材 ${String(materialNumber).padStart(2, "0")}`,
         type: "material",
-        assetUrl: material.url,
+        assetUrl: url,
+        sourceTemplateId: options.sourceTemplateId || "",
+        sourceTemplateTitle: options.sourceTemplateTitle || "本地上传",
+        sourceFile: options.sourceFile || "",
         editable: true,
         locked: false,
         visible: true,
-        x: 10 + ((materialNumber - 1) % 3) * 8,
-        y: 10 + ((materialNumber - 1) % 3) * 8,
+        x: options.x ?? 10 + ((materialNumber - 1) % 3) * 8,
+        y: options.y ?? 10 + ((materialNumber - 1) % 3) * 8,
         width: 40,
         height: 40,
         scalePercent: 100,
@@ -900,25 +996,48 @@
         canvasLayers: { ...state.get().canvasLayers, [key]: nextLayers },
         selectedCanvasLayerIds: { ...state.get().selectedCanvasLayerIds, [key]: layer.id }
       });
-      renderSetWorkspace(template, pageIndex);
+      if (canvasKey() === key) renderSetWorkspace(currentSourceTemplate(), state.get().currentPageIndex || 0);
+      const image = new Image();
+      image.onload = () => {
+        if (destroyed) return;
+        const width = image.naturalWidth >= image.naturalHeight ? 40 : 40 * image.naturalWidth / image.naturalHeight;
+        const height = image.naturalHeight >= image.naturalWidth ? 40 : 40 * image.naturalHeight / image.naturalWidth;
+        const existing = state.get().canvasLayers[key] || [];
+        const currentLayer = existing.find((item) => item.id === layer.id);
+        if (!currentLayer || currentLayer.isCanvasBackground || currentLayer.width !== layer.width || currentLayer.height !== layer.height
+          || currentLayer.x !== layer.x || currentLayer.y !== layer.y) return;
+        const fitted = updateTemplateCanvasLayer(existing, layer.id, { width, height,
+          x: Math.max(0, Math.min(100 - width, layer.x)), y: Math.max(0, Math.min(100 - height, layer.y)) });
+        state.update({ canvasLayers: { ...state.get().canvasLayers, [key]: fitted } });
+        if (canvasKey() === key) renderSetWorkspace(currentSourceTemplate(), state.get().currentPageIndex || 0);
+      };
+      image.src = url;
     }
 
-    function updateCanvasLayer(template, pageIndex, layerId, changes, { render = true } = {}) {
-      const key = canvasKey(template.id, pageIndex);
-      const nextLayers = updateTemplateCanvasLayer(getCanvasLayers(template, pageIndex), layerId, changes);
+    function updateCanvasLayer(template, pageIndex, layerId, changes, { render = true, canvasId = canvasKey() } = {}) {
+      if (destroyed) return;
+      const key = canvasId;
+      const nextLayers = updateTemplateCanvasLayer(state.get().canvasLayers[key] || [], layerId, changes);
       state.update({ canvasLayers: { ...state.get().canvasLayers, [key]: nextLayers } });
-      if (render) renderSetWorkspace(template, pageIndex);
+      if (render && canvasKey() === key) renderSetWorkspace(currentSourceTemplate(), state.get().currentPageIndex || 0);
       return nextLayers.find((layer) => layer.id === layerId);
     }
 
     function selectedCanvasContext(layerId = "") {
       const current = state.get();
-      const template = allTemplates.find((entry) => entry.id === current.selectedTemplateId);
+      const template = currentSourceTemplate();
       const pageIndex = current.currentPageIndex || 0;
-      const key = template ? canvasKey(template.id, pageIndex) : "";
+      const key = template ? canvasKey() : "";
       const selectedId = layerId || current.selectedCanvasLayerIds?.[key] || "";
       const layers = template ? getCanvasLayers(template, pageIndex) : [];
       return { current, template, pageIndex, key, selectedId, layers, layer: layers.find((item) => item.id === selectedId) };
+    }
+
+    function renderCanvasLayerGeometry(layer) {
+      const id = CSS.escape(layer.id);
+      setCanvasLayers.querySelectorAll(`[data-canvas-layer-id="${id}"], [data-canvas-selection-id="${id}"]`).forEach((node) => {
+        Object.assign(node.style, { left: `${layer.x}%`, top: `${layer.y}%`, width: `${layer.width}%`, height: `${layer.height}%` });
+      });
     }
 
     function applyLayerReferenceFile(file, layerId) {
@@ -936,19 +1055,20 @@
       const context = selectedCanvasContext(layerId);
       const { template, pageIndex, layer } = context;
       if (!template || !layer || layer.type === "background" || !layer.assetUrl) return;
+      const updateLayer = (changes) => updateCanvasLayer(template, pageIndex, layer.id, changes, { canvasId: context.key });
       if (!String(layer.prompt || "").trim()) {
-        updateCanvasLayer(template, pageIndex, layer.id, { generationStatus: "请先填写希望如何修改这个图层。" });
+        updateLayer({ generationStatus: "请先填写希望如何修改这个图层。" });
         return;
       }
       if (!generationApi?.createTask || !generationApi?.createAssets || !generationApi?.createGeneration || !generationApi?.pollJob) {
-        updateCanvasLayer(template, pageIndex, layer.id, { generationStatus: "生图服务尚未连接。" });
+        updateLayer({ generationStatus: "生图服务尚未连接。" });
         return;
       }
       const providerSelect = setLayerEditor.querySelector("[data-layer-provider]");
       const modelSelect = setLayerEditor.querySelector("[data-layer-model]");
       const modelConfig = imageModelSelection?.resolveModelConfig?.(modelSelect)
         || { provider: providerSelect?.value || "apimart", model: modelSelect?.value || "gpt-image-2.5-flare" };
-      updateCanvasLayer(template, pageIndex, layer.id, { generating: true, generationStatus: "正在读取当前图层并提交生成…" });
+      updateLayer({ generating: true, generationStatus: "正在读取当前图层并提交生成…" });
       try {
         const result = await runTemplateLayerGeneration({
           layer,
@@ -958,19 +1078,19 @@
           modelConfig,
           prepareFile: rasterizeTemplateReference,
           onProgress: (progress) => {
-            updateCanvasLayer(template, pageIndex, layer.id, {
+            updateLayer({
               generating: true,
               generationStatus: `正在生成当前图层…${progress}%`
             });
           }
         });
-        updateCanvasLayer(template, pageIndex, layer.id, {
+        updateLayer({
           assetUrl: result.imageUrl,
           generating: false,
           generationStatus: "图层已生成并替换，可继续调整位置和大小。"
         });
       } catch (error) {
-        updateCanvasLayer(template, pageIndex, layer.id, {
+        updateLayer({
           generating: false,
           generationStatus: `生成失败：${error.message || "请稍后重试"}`
         });
@@ -1005,17 +1125,24 @@
         for (const item of plan) {
           if (item.type === "background" || !item.assetUrl) continue;
           const image = await loadCanvasExportImage(item.assetUrl);
-          const scale = Math.min(item.width / image.naturalWidth, item.height / image.naturalHeight);
+          const scale = item.fit === "cover"
+            ? Math.max(item.width / image.naturalWidth, item.height / image.naturalHeight)
+            : Math.min(item.width / image.naturalWidth, item.height / image.naturalHeight);
           const width = image.naturalWidth * scale;
           const height = image.naturalHeight * scale;
+          drawing.save();
+          drawing.beginPath();
+          drawing.rect(item.x, item.y, item.width, item.height);
+          drawing.clip();
           drawing.drawImage(image, item.x + (item.width - width) / 2, item.y + (item.height - height) / 2, width, height);
+          drawing.restore();
         }
         const blob = await new Promise((resolve) => output.toBlob(resolve, "image/png"));
         if (!blob) throw new Error("无法生成导出图片");
         const url = URL.createObjectURL(blob);
         const link = document.createElement("a");
         link.href = url;
-        link.download = `${context.template.title}-${context.pageIndex + 1}.png`;
+        link.download = `${state.get().canvasDocuments.find((doc) => doc.id === context.key)?.name || "画布"}.png`;
         link.click();
         URL.revokeObjectURL(url);
         setFooterStatus.textContent = "当前画布已合并并导出。";
@@ -1028,22 +1155,31 @@
     }
 
     function renderSetWorkspace(template, pageIndex = state.get().currentPageIndex || 0) {
-      const key = canvasKey(template.id, pageIndex);
+      const key = canvasKey();
       const layers = getCanvasLayers(template, pageIndex);
       const workspace = renderTemplateSetWorkspace(template, pageIndex, layers, state.get().selectedCanvasLayerIds?.[key] || "");
-      setWorkspaceTitle.textContent = workspace.title;
-      setWorkspaceMeta.textContent = workspace.meta;
+      const current = state.get();
+      const canvasDocument = current.canvasDocuments.find((doc) => doc.id === current.activeCanvasId);
+      setWorkspaceTitle.textContent = "自由画布";
+      setWorkspaceMeta.textContent = "跨模板组合素材 · 草稿保存在当前浏览器";
+      canvasSelect.innerHTML = current.canvasDocuments.map((doc) => `<option value="${escapeHtml(doc.id)}">${escapeHtml(doc.name)}</option>`).join("");
+      canvasSelect.value = current.activeCanvasId;
+      canvasName.value = canvasDocument.name;
+      materialSource.innerHTML = '<option value="all">全部模板素材</option>' + allTemplates.filter((entry) => entry.enabled !== false).map((entry) => `<option value="${escapeHtml(entry.id)}">${escapeHtml(entry.title)}</option>`).join("");
+      materialSource.value = current.materialSourceId;
       setPageCount.textContent = `${workspace.pageCount} 张`;
       setPageRail.innerHTML = workspace.pageRail;
-      setMaterialCount.textContent = `${workspace.materialCount} 项`;
-      setMaterials.innerHTML = workspace.materials;
+      setWorkspace.classList.toggle("has-template-reference", workspace.pageCount > 0);
+      const materials = availableMaterials();
+      setMaterialCount.textContent = `${materials.length} 项`;
+      setMaterials.innerHTML = materials.length ? materials.map((material, index) => `<button type="button" class="template-apply-set-material" draggable="true" data-template-material-index="${index}" aria-label="添加 ${escapeHtml(material.sourceTemplateTitle)} 素材 ${index + 1}"><img src="${escapeHtml(material.url)}" alt="" draggable="false" loading="lazy"><span>${escapeHtml(material.sourceTemplateTitle)} · ${index + 1}</span></button>`).join("") : '<p class="template-apply-set-material-empty">暂无素材，可切换来源或加入自己的图片。</p>';
       setCanvasImage.hidden = true;
       setCanvasImage.removeAttribute("src");
       setCanvasLayers.innerHTML = workspace.canvas;
       const canvasEmpty = setCanvas.querySelector(".template-apply-set-canvas-empty");
       if (canvasEmpty) canvasEmpty.hidden = layers.some((layer) => layer.type === "material");
       setCanvasImage.alt = `${workspace.title} 第 ${workspace.index + 1} 张`;
-      setCanvasLabel.textContent = `第 ${workspace.index + 1} 张 / ${workspace.pageCount} 张`;
+      setCanvasLabel.textContent = `${canvasDocument.name} · 1024 × 1024`;
       setLayerList.innerHTML = workspace.layers;
       setLayerEditor.innerHTML = workspace.layerEditor;
       const providerSelect = setLayerEditor.querySelector("[data-layer-provider]");
@@ -1053,13 +1189,15 @@
       const selectedLayer = layers.find((layer) => layer.id === state.get().selectedCanvasLayerIds?.[key]);
       if (providerSelect && selectedLayer?.providerId) providerSelect.value = selectedLayer.providerId;
       if (modelSelect && selectedLayer?.modelId) modelSelect.value = selectedLayer.modelId;
+      canvasCopy.disabled = !selectedLayer || selectedLayer.type === "background";
+      canvasPaste.disabled = !copiedCanvasLayer;
+      setFooterStatus.textContent = canvasStorageMessage || "白底画布 · 支持 Ctrl+C / Ctrl+V 跨画布复制素材";
       setCanvas.dataset.pageIndex = String(workspace.index);
     }
 
     function openTemplateWorkspace(id) {
-      const template = allTemplates.find((entry) => entry.id === id);
-      if (!template) return;
-      state.update({ selectedTemplateId: id, currentPageIndex: 0 });
+      const template = allTemplates.find((entry) => entry.id === id) || currentSourceTemplate();
+      state.update({ selectedTemplateId: template.id, materialSourceId: id ? template.id : "all", currentPageIndex: 0 });
       modalTitle.textContent = template.title;
       const workflow = createTemplateWorkflow(template);
       workflowSummary.innerHTML = `<span>替换：${workflow.replace.map(escapeHtml).join("、")}</span><span>保留：${workflow.preserve.map(escapeHtml).join("、")}</span>`;
@@ -1669,10 +1807,128 @@
       state.update({ currentPageIndex: pageIndex });
       renderSetWorkspace(template, pageIndex);
     });
+    canvasOpen.addEventListener("click", () => openTemplateWorkspace());
+    canvasNew.addEventListener("click", () => {
+      const current = state.get();
+      const id = crypto.randomUUID();
+      state.update({
+        activeCanvasId: id,
+        canvasDocuments: [...current.canvasDocuments, { id, name: `画布 ${current.canvasDocuments.length + 1}` }]
+      });
+      renderSetWorkspace(currentSourceTemplate());
+    });
+    canvasSelect.addEventListener("change", () => {
+      state.update({ activeCanvasId: canvasSelect.value });
+      renderSetWorkspace(currentSourceTemplate());
+    });
+    canvasName.addEventListener("change", () => {
+      const current = state.get();
+      const name = canvasName.value.trim() || "未命名画布";
+      state.update({ canvasDocuments: current.canvasDocuments.map((doc) => doc.id === current.activeCanvasId ? { ...doc, name } : doc) });
+      renderSetWorkspace(currentSourceTemplate());
+    });
+    materialSource.addEventListener("change", () => {
+      state.update({ materialSourceId: materialSource.value, ...(materialSource.value === "all" ? {} : { selectedTemplateId: materialSource.value, currentPageIndex: 0 }) });
+      renderSetWorkspace(currentSourceTemplate());
+    });
+    function copyCanvasLayer() {
+      const { layer } = selectedCanvasContext();
+      if (!layer || layer.type === "background") return false;
+      copiedCanvasLayer = { ...layer };
+      canvasPaste.disabled = false;
+      setFooterStatus.textContent = "素材已复制，可粘贴到当前或其他画布。";
+      return true;
+    }
+    function pasteCanvasLayer() {
+      if (!copiedCanvasLayer) return;
+      const context = selectedCanvasContext();
+      const layer = {
+        ...copiedCanvasLayer,
+        id: crypto.randomUUID(),
+        isCanvasBackground: false,
+        locked: false,
+        visible: true,
+        generating: false,
+        generationStatus: "",
+        width: copiedCanvasLayer.isCanvasBackground ? 40 : copiedCanvasLayer.width,
+        height: copiedCanvasLayer.isCanvasBackground ? 40 : copiedCanvasLayer.height
+      };
+      layer.x = Math.min(100 - layer.width, copiedCanvasLayer.x + 4);
+      layer.y = Math.min(100 - layer.height, copiedCanvasLayer.y + 4);
+      state.update({ canvasLayers: { ...state.get().canvasLayers, [context.key]: [...context.layers, layer] },
+        selectedCanvasLayerIds: { ...state.get().selectedCanvasLayerIds, [context.key]: layer.id } });
+      renderSetWorkspace(context.template, context.pageIndex);
+    }
+    function importCanvasFile(file, position = {}) {
+      if (!file?.type.startsWith("image/")) return;
+      const canvasId = canvasKey();
+      const reader = new FileReader();
+      reader.onload = () => addCanvasImage(reader.result, { ...position, canvasId, sourceFile: file.name });
+      reader.onerror = () => { setFooterStatus.textContent = "图片读取失败，请重新加入图片。"; };
+      reader.readAsDataURL(file);
+    }
+    canvasCopy.addEventListener("click", copyCanvasLayer);
+    canvasPaste.addEventListener("click", pasteCanvasLayer);
+    canvasUpload.addEventListener("change", () => {
+      importCanvasFile(canvasUpload.files?.[0]);
+      canvasUpload.value = "";
+    });
+    const canvasClipboardActive = (event) => root.classList.contains("active") && !setWorkspace.hidden
+      && !event.target?.isContentEditable && !event.target?.closest?.("input, textarea, select, [role='textbox'], [data-layer-paste]");
+    const handleCanvasCopy = (event) => {
+      if (!canvasClipboardActive(event) || !copyCanvasLayer()) return;
+      event.clipboardData?.setData("text/plain", "FRAME_CANVAS_LAYER");
+      event.preventDefault();
+    };
+    const handleCanvasPaste = (event) => {
+      if (!canvasClipboardActive(event)) return;
+      const file = Array.from(event.clipboardData?.items || []).find((item) => item.type.startsWith("image/"))?.getAsFile();
+      if (file) {
+        event.preventDefault();
+        importCanvasFile(file);
+      } else if (copiedCanvasLayer && (!event.clipboardData?.types.length || event.clipboardData.getData("text/plain") === "FRAME_CANVAS_LAYER")) {
+        event.preventDefault();
+        pasteCanvasLayer();
+      }
+    };
+    root.ownerDocument.addEventListener("copy", handleCanvasCopy);
+    root.ownerDocument.addEventListener("paste", handleCanvasPaste);
+    root.ownerDocument.defaultView.addEventListener("pagehide", saveCanvasDraft);
+    setMaterials.addEventListener("dragstart", (event) => {
+      const material = event.target.closest("[data-template-material-index]");
+      if (!material) return;
+      event.dataTransfer.setData("application/x-frame-material", JSON.stringify(availableMaterials()[Number(material.dataset.templateMaterialIndex)]));
+      event.dataTransfer.effectAllowed = "copy";
+    });
+    setCanvas.addEventListener("dragover", (event) => {
+      if (!Array.from(event.dataTransfer.types).some((type) => type === "application/x-frame-material" || type === "Files")) return;
+      event.preventDefault();
+      event.dataTransfer.dropEffect = "copy";
+      setCanvas.classList.add("is-drop-target");
+    });
+    setCanvas.addEventListener("dragleave", () => setCanvas.classList.remove("is-drop-target"));
+    setCanvas.addEventListener("drop", (event) => {
+      event.preventDefault();
+      setCanvas.classList.remove("is-drop-target");
+      const rect = setCanvas.getBoundingClientRect();
+      const position = { x: Math.max(0, Math.min(60, (event.clientX - rect.left) / rect.width * 100 - 20)), y: Math.max(0, Math.min(60, (event.clientY - rect.top) / rect.height * 100 - 20)) };
+      const payload = event.dataTransfer.getData("application/x-frame-material");
+      if (payload) {
+        const material = JSON.parse(payload);
+        if (material?.url) addCanvasImage(material.url, { ...material, ...position });
+      } else {
+        Array.from(event.dataTransfer.files).forEach((file) => importCanvasFile(file, position));
+      }
+    });
+    setCanvas.addEventListener("pointerdown", (event) => {
+      if (event.target.closest("[data-canvas-layer-id]:not(.is-background), [data-canvas-selection-id]")) return;
+      state.update({ selectedCanvasLayerIds: { ...state.get().selectedCanvasLayerIds, [canvasKey()]: "" } });
+      renderSetWorkspace(currentSourceTemplate());
+    });
     setMaterials.addEventListener("click", (event) => {
       const material = event.target.closest("[data-template-material-index]");
       const current = state.get();
-      const template = allTemplates.find((entry) => entry.id === current.selectedTemplateId);
+      const template = currentSourceTemplate();
       if (!material || !template) return;
       addMaterialToCanvas(template, current.currentPageIndex || 0, Number(material.dataset.templateMaterialIndex));
     });
@@ -1718,13 +1974,7 @@
       nextLayers = updateTemplateCanvasLayer(nextLayers, layerId, { scalePercent: nextScale });
       state.update({ canvasLayers: { ...state.get().canvasLayers, [context.key]: nextLayers } });
       const nextLayer = nextLayers.find((layer) => layer.id === layerId);
-      const layerNode = setCanvasLayers.querySelector(`[data-canvas-layer-id="${CSS.escape(layerId)}"]`);
-      if (nextLayer && layerNode) {
-        layerNode.style.left = `${nextLayer.x}%`;
-        layerNode.style.top = `${nextLayer.y}%`;
-        layerNode.style.width = `${nextLayer.width}%`;
-        layerNode.style.height = `${nextLayer.height}%`;
-      }
+      if (nextLayer) renderCanvasLayerGeometry(nextLayer);
       const output = scaleInput.closest("label")?.querySelector("output");
       if (output) output.textContent = `${nextScale}%`;
     });
@@ -1733,6 +1983,22 @@
       if (referenceInput?.files?.[0]) applyLayerReferenceFile(referenceInput.files[0], referenceInput.dataset.layerReference);
     });
     setLayerEditor.addEventListener("click", (event) => {
+      const backgroundButton = event.target.closest("[data-layer-background]");
+      if (backgroundButton) {
+        const context = selectedCanvasContext(backgroundButton.dataset.layerBackground);
+        if (!context.layer || context.layer.locked) return;
+        const isCanvasBackground = !context.layer.isCanvasBackground;
+        const normalLayers = context.layers.filter((layer) => layer.id !== context.layer.id).map((layer) => layer.isCanvasBackground ? { ...layer, ...layer.canvasPlacement, isCanvasBackground: false, canvasPlacement: null } : layer);
+        const nextLayer = { ...context.layer, isCanvasBackground,
+          ...(isCanvasBackground ? { x: 0, y: 0, width: 100, height: 100, scalePercent: 100,
+            canvasPlacement: { x: context.layer.x, y: context.layer.y, width: context.layer.width, height: context.layer.height, scalePercent: context.layer.scalePercent } }
+            : { ...context.layer.canvasPlacement, canvasPlacement: null }) };
+        if (isCanvasBackground) normalLayers.splice(1, 0, nextLayer);
+        else normalLayers.push(nextLayer);
+        state.update({ canvasLayers: { ...state.get().canvasLayers, [context.key]: normalLayers } });
+        renderSetWorkspace(context.template, context.pageIndex);
+        return;
+      }
       const pasteTarget = event.target.closest("[data-layer-paste]");
       if (pasteTarget) pasteTarget.focus();
       const deleteButton = event.target.closest("[data-layer-delete]");
@@ -1762,16 +2028,22 @@
       applyLayerReferenceFile(file, pasteTarget.dataset.layerPaste);
     });
     setCanvasLayers.addEventListener("pointerdown", (event) => {
-      const target = event.target.closest("[data-canvas-layer-id]");
+      const selection = event.target.closest("[data-canvas-selection-id]");
+      const target = selection ? setCanvasLayers.querySelector(`[data-canvas-layer-id="${CSS.escape(selection.dataset.canvasSelectionId)}"]`) : event.target.closest("[data-canvas-layer-id]");
       const resizeHandle = event.target.closest("[data-layer-resize-handle]");
       const current = state.get();
-      const template = allTemplates.find((entry) => entry.id === current.selectedTemplateId);
+      const template = currentSourceTemplate();
       const pageIndex = current.currentPageIndex || 0;
       if (!target || !template || target.classList.contains("is-fixed")) return;
-      const key = canvasKey(template.id, pageIndex);
+      const key = canvasKey();
       const layers = getCanvasLayers(template, pageIndex);
       const layer = layers.find((item) => item.id === target.dataset.canvasLayerId);
       if (!layer || layer.locked) return;
+      if (layer.isCanvasBackground) {
+        state.update({ selectedCanvasLayerIds: { ...state.get().selectedCanvasLayerIds, [key]: layer.id } });
+        renderSetWorkspace(template, pageIndex);
+        return;
+      }
       setCanvas.tabIndex = -1;
       setCanvas.focus({ preventScroll: true });
       canvasDrag = {
@@ -1804,12 +2076,7 @@
         : moveTemplateCanvasLayer(drag.startLayers, drag.layerId, deltaX, deltaY);
       state.update({ canvasLayers: { ...state.get().canvasLayers, [drag.key]: nextLayers } });
       const layer = nextLayers.find((item) => item.id === drag.layerId);
-      if (layer && drag.target?.isConnected) {
-        drag.target.style.left = `${layer.x}%`;
-        drag.target.style.top = `${layer.y}%`;
-        drag.target.style.width = `${layer.width}%`;
-        drag.target.style.height = `${layer.height}%`;
-      }
+      if (layer && drag.target?.isConnected) renderCanvasLayerGeometry(layer);
       event.preventDefault();
     });
     const finishCanvasDrag = (event) => {
@@ -1948,7 +2215,7 @@
     modal.addEventListener("click", (event) => {
       if (event.target === modal) closeModal();
     });
-    root.ownerDocument?.addEventListener("keydown", (event) => {
+    const handleWorkspaceKeydown = (event) => {
       if (event.key === "Backspace") {
         if (!root.classList.contains("active") || setWorkspace.hidden || event.defaultPrevented || event.isComposing
           || event.repeat || event.ctrlKey || event.metaKey || event.altKey) return;
@@ -1963,7 +2230,8 @@
       if (event.key !== "Escape" || modal.hidden) return;
       if (!pagePreview.hidden) closePagePreview();
       else closeModal();
-    });
+    };
+    root.ownerDocument?.addEventListener("keydown", handleWorkspaceKeydown);
     productInput.addEventListener("change", () => {
       const file = productInput.files?.[0];
       if (!file) return;
@@ -2004,6 +2272,13 @@
       openTemplateWorkspace,
       closeModal,
       destroy() {
+        if (destroyed) return;
+        saveCanvasDraft();
+        destroyed = true;
+        root.ownerDocument.removeEventListener("keydown", handleWorkspaceKeydown);
+        root.ownerDocument.removeEventListener("copy", handleCanvasCopy);
+        root.ownerDocument.removeEventListener("paste", handleCanvasPaste);
+        root.ownerDocument.defaultView.removeEventListener("pagehide", saveCanvasDraft);
         if (productObjectUrl) URL.revokeObjectURL(productObjectUrl);
       }
     };

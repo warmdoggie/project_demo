@@ -729,6 +729,7 @@ const views = {
 let selectedLayout = "reference";
 let suiteStudioWorkspace = null;
 let templateApplyWorkspace = null;
+let templateApplyWorkspaceMarkup = null;
 let singleConversationWorkspace = null;
 let singleConversationTemplateDock = null;
 let hasReferenceFile = false;
@@ -1291,8 +1292,10 @@ function showView(requestedName) {
     });
   }
   if (name === "templateApply" && !templateApplyWorkspace) {
+    templateApplyWorkspaceMarkup ??= views.templateApply.el.innerHTML;
     templateApplyWorkspace = window.FrameTemplateApply?.mount({
       root: views.templateApply.el,
+      ownerKey: currentUser?.id || "guest",
       imageModelSelection,
       generationApi: {
         createTask: (input) => createBackendTask("single", input),
@@ -3366,6 +3369,13 @@ function updateAuthUI(user) {
       suiteStudioWorkspace = null;
       views.suiteStudio.el.replaceChildren();
       if (views.suiteStudio.el.classList.contains("active")) showView("suiteStudio");
+    }
+    if (templateApplyWorkspace) {
+      templateApplyWorkspace.destroy();
+      templateApplyWorkspace = null;
+      views.templateApply.el.innerHTML = templateApplyWorkspaceMarkup;
+      views.templateApply.el.classList.remove("is-set-workspace");
+      if (views.templateApply.el.classList.contains("active")) showView("templateApply");
     }
   }
   visualAnnotationWorkspace?.onCurrentUserChanged(currentUser);

@@ -7,6 +7,7 @@
     "verify:template-apply-refresh": "node server/scripts/verifyTemplateApplyRefresh.js",
     "verify:template-workflow": "node server/scripts/verifyTemplateWorkflow.js",
     "verify:template-canvas-editing": "node server/scripts/verifyTemplateCanvasEditing.js",
+    "verify:independent-canvas": "node server/scripts/verifyIndependentCanvas.js",
     "verify:template-layer-generation": "node server/scripts/verifyTemplateLayerGeneration.js",
     "start": "node server/index.js",
     "dev": "node server/index.js",

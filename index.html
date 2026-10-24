@@ -287,6 +287,7 @@
         <div class="template-apply-shell">
           <div class="template-apply-content">
             <aside class="template-apply-categories" aria-label="模板分类筛选">
+              <button type="button" class="template-apply-refresh" id="templateApplyCanvasOpen">打开自由画布</button>
               <button type="button" class="template-apply-refresh" id="templateApplyRefresh">更新图库</button>
               <p class="template-apply-refresh-status" id="templateApplyRefreshStatus" role="status"></p>
               <div class="template-apply-filters" id="templateApplyFilters">
@@ -304,36 +305,43 @@
         <div class="template-apply-modal" id="templateApplyModal" hidden aria-hidden="true">
           <div class="template-apply-modal-dialog" role="dialog" aria-modal="true" aria-labelledby="templateApplySetWorkspaceTitle">
             <button type="button" class="template-apply-modal-close" id="templateApplyModalClose" aria-label="关闭模板预览">×</button>
-            <section class="template-apply-set-workspace template-apply-set-view" id="templateApplySetWorkspace" hidden aria-label="套图编辑工作台">
+            <section class="template-apply-set-workspace template-apply-set-view" id="templateApplySetWorkspace" hidden aria-label="自由画布工作台">
               <header class="template-apply-set-header">
                 <div>
-                  <span class="template-apply-modal-kicker">SET WORKSPACE / FIXED ELEMENTS</span>
-                  <h2 id="templateApplySetWorkspaceTitle">套图工作台</h2>
-                  <p id="templateApplySetWorkspaceMeta">整套页面共享同一组固定元素，先调整一张再扩展到其他页面。</p>
+                  <span class="template-apply-canvas-brand">FRAME · 素材组合</span>
+                  <h1 id="templateApplySetWorkspaceTitle">自由画布</h1>
+                  <p id="templateApplySetWorkspaceMeta">跨模板取用素材，自由组合。</p>
                 </div>
-                <div class="template-apply-set-header-status">画布待组合</div>
+                <div class="template-apply-canvas-documents">
+                  <label>当前作品<select id="templateApplyCanvasSelect" aria-label="切换画布"></select></label>
+                  <input id="templateApplyCanvasName" aria-label="画布名称" maxlength="60" placeholder="画布名称">
+                  <button type="button" id="templateApplyCanvasNew">新建画布</button>
+                </div>
               </header>
               <div class="template-apply-set-workspace-body">
                 <aside class="template-apply-set-page-panel" aria-label="套图页面">
                   <div class="template-apply-set-panel-heading">
-                    <span>套图页面</span>
+                    <span>模板参考</span>
                     <small id="templateApplySetPageCount">0 张</small>
                   </div>
                   <div class="template-apply-set-page-rail" id="templateApplySetPageRail"></div>
                 </aside>
-                <aside class="template-apply-set-material-library" id="templateApplySetMaterialLibrary" aria-label="template materials">
+                <aside class="template-apply-set-material-library" id="templateApplySetMaterialLibrary" aria-label="共享素材库">
                   <div class="template-apply-set-panel-heading">
-                    <span>模板素材</span>
+                    <span>素材库</span>
                     <small id="templateApplySetMaterialCount">0 项</small>
                   </div>
-                  <p class="template-apply-set-panel-help">只显示属于当前模板的素材，暂不进入模板库。</p>
+                  <label class="template-apply-material-source">素材来源<select id="templateApplyMaterialSource" aria-label="素材来源"></select></label>
+                  <p class="template-apply-set-panel-help">点击或拖入素材，可跨模板组合。</p>
                   <div class="template-apply-set-materials" id="templateApplySetMaterials"></div>
                 </aside>
-                <section class="template-apply-set-canvas-panel" aria-label="套图画布">
+                <section class="template-apply-set-canvas-panel" aria-label="自由组合画布">
                   <div class="template-apply-set-canvas-toolbar">
                     <span id="templateApplySetCanvasLabel">新建画布</span>
                     <div class="template-apply-set-canvas-actions">
-                      <span class="template-apply-set-canvas-note">空白画布 · 从左侧素材开始组合</span>
+                      <button type="button" id="templateApplyCanvasCopy" title="复制素材（Ctrl+C）">复制</button>
+                      <button type="button" id="templateApplyCanvasPaste" title="粘贴素材（Ctrl+V）">粘贴</button>
+                      <label class="template-apply-canvas-upload">加入图片<input type="file" accept="image/*" id="templateApplyCanvasUpload" hidden></label>
                       <button type="button" id="templateApplySetExport">导出当前图片</button>
                     </div>
                   </div>
@@ -342,13 +350,13 @@
                     <div class="template-apply-layer-objects" id="templateApplySetCanvasLayers"></div>
                     <div class="template-apply-set-canvas-empty">
                       <strong>新建画布</strong>
-                      <span>从左侧素材库选择素材后放入画布</span>
+                      <span>从素材库拖入素材，或加入自己的背景图片</span>
                     </div>
                   </div>
                 </section>
-                <aside class="template-apply-set-layer-library" id="templateApplySetLayerLibrary" aria-label="当前页面图层">
+                <aside class="template-apply-set-layer-library" id="templateApplySetLayerLibrary" aria-label="当前画布图层">
                   <div class="template-apply-set-panel-heading">
-                    <span>当前页面图层</span>
+                    <span>当前画布图层</span>
                     <small>可见与顺序</small>
                   </div>
                   <div class="template-apply-set-layer-list" id="templateApplySetLayerList"></div>

@@ -3,7 +3,7 @@ const fs = require("node:fs");
 const vm = require("node:vm");
 
 const source = fs.readFileSync(require.resolve("../../templateApply.js"), "utf8");
-const listener = source.match(/root\.ownerDocument\?\.addEventListener\("keydown", (\(event\) => \{[\s\S]*?)\n    \}\);/)[1] + "\n}";
+const listener = source.match(/const handleWorkspaceKeydown = (\(event\) => \{[\s\S]*?)\n    \};/)[1] + "\n}";
 let deletes = 0;
 let prevented = 0;
 // The inline workspace is visible while the legacy modal remains hidden.
