@@ -271,9 +271,117 @@
     ]).map((layer) => ({ ...layer }));
   }
 
+  const CANVAS_TEXT_FONTS = [
+    { id: "sans", name: "清晰无衬线 · Arial", family: 'Arial, "Microsoft YaHei", sans-serif' },
+    { id: "serif", name: "经典衬线 · Georgia", family: 'Georgia, "SimSun", serif' },
+    { id: "display", name: "粗体标题 · Impact", family: 'Impact, "Microsoft YaHei", sans-serif' },
+    { id: "hand", name: "轻松手写 · Comic Sans", family: '"Comic Sans MS", "KaiTi", cursive' },
+    { id: "cjk-sans", name: "中文黑体 · 微软雅黑", family: '"Microsoft YaHei", sans-serif' },
+    { id: "cjk-serif", name: "中文宋体 · 宋体", family: '"SimSun", serif' }
+  ];
+  const DEFAULT_CANVAS_TEXT_STYLE = {
+    font: "sans", fontSize: 72, fontWeight: "700", italic: false,
+    color: "#111111", align: "left", letterSpacing: 0, lineHeight: 1.25,
+    strokeWidth: 0, strokeColor: "#ffffff", shadow: false
+  };
+  const CANVAS_TEXT_PRESETS = [
+    { id: "clean", name: "清晰标题", style: { ...DEFAULT_CANVAS_TEXT_STYLE } },
+    { id: "step", name: "步骤标题", style: { ...DEFAULT_CANVAS_TEXT_STYLE, font: "display", fontSize: 88, strokeWidth: 2, shadow: true } },
+    { id: "editorial", name: "编辑感衬线", style: { ...DEFAULT_CANVAS_TEXT_STYLE, font: "serif", fontWeight: "400", italic: true, letterSpacing: 1 } },
+    { id: "handwritten", name: "手写说明", style: { ...DEFAULT_CANVAS_TEXT_STYLE, font: "hand", fontSize: 60, fontWeight: "400" } }
+  ];
+
+  function drawTemplateCanvasText(drawing, item, outputSize = 1024) {
+    const style = { ...DEFAULT_CANVAS_TEXT_STYLE, ...item.textStyle };
+    const font = CANVAS_TEXT_FONTS.find((entry) => entry.id === style.font) || CANVAS_TEXT_FONTS[0];
+    const scale = outputSize / 1024;
+    const padding = (Number(style.strokeWidth) + (style.shadow ? 10 : 2)) * scale;
+    const availableWidth = Math.max(1, item.width - padding * 2);
+    let fontSize = Number(style.fontSize) * scale;
+    drawing.save();
+    drawing.beginPath();
+    drawing.rect(item.x, item.y, item.width, item.height);
+    drawing.clip();
+    drawing.letterSpacing = `${Number(style.letterSpacing) * scale}px`;
+    let lines;
+    for (let attempt = 0; attempt < 32; attempt++) {
+      drawing.font = `${style.italic ? "italic " : ""}${style.fontWeight} ${fontSize}px ${font.family}`;
+      lines = [];
+      String(item.text || "").split("\n").forEach((paragraph) => {
+        let line = "";
+        for (const character of paragraph) {
+          if (line && drawing.measureText(line + character).width > availableWidth) {
+            lines.push(line);
+            line = character;
+          } else line += character;
+        }
+        lines.push(line);
+      });
+      if (lines.length * fontSize * Number(style.lineHeight) <= item.height - padding * 2) break;
+      fontSize *= 0.85;
+    }
+    drawing.textBaseline = "top";
+    drawing.textAlign = style.align;
+    drawing.fillStyle = style.color;
+    drawing.strokeStyle = style.strokeColor;
+    drawing.lineWidth = Number(style.strokeWidth) * scale * 2;
+    drawing.lineJoin = "round";
+    if (style.shadow) {
+      drawing.shadowColor = "rgba(0, 0, 0, 0.35)";
+      drawing.shadowBlur = 4 * scale;
+      drawing.shadowOffsetX = 2 * scale;
+      drawing.shadowOffsetY = 3 * scale;
+    }
+    const x = item.x + (style.align === "center" ? item.width / 2 : style.align === "right" ? item.width - padding : padding);
+    lines.forEach((line, index) => {
+      const y = item.y + padding + index * fontSize * Number(style.lineHeight);
+      if (style.strokeWidth > 0) drawing.strokeText(line, x, y);
+      drawing.fillText(line, x, y);
+    });
+    drawing.restore();
+  }
+
+  function canvasTextPreview(layer) {
+    const canvas = document.createElement("canvas");
+    const width = 1024 * layer.width / 100;
+    const height = 1024 * layer.height / 100;
+    canvas.width = Math.max(1, Math.ceil(width));
+    canvas.height = Math.max(1, Math.ceil(height));
+    drawTemplateCanvasText(canvas.getContext("2d"), { ...layer, x: 0, y: 0, width, height });
+    return canvas.toDataURL("image/png");
+  }
+
+  function renderCanvasTextEditor(layer, savedStyles = []) {
+    const style = { ...DEFAULT_CANVAS_TEXT_STYLE, ...layer.textStyle };
+    const disabled = layer.locked ? " disabled" : "";
+    return `<section class="template-apply-layer-editor template-apply-text-editor" data-layer-editor="${escapeHtml(layer.id)}">
+      <div class="template-apply-layer-editor-heading"><strong>文字图层</strong><small>随时修改内容</small></div>
+      <label>文字内容<textarea rows="3" maxlength="500" data-text-content${disabled}>${escapeHtml(layer.text)}</textarea></label>
+      <label>文字样式<select data-text-style${disabled}><option value="">自定义样式</option>${[...CANVAS_TEXT_PRESETS, ...savedStyles].map((entry) => `<option value="${escapeHtml(entry.id)}"${entry.id === layer.textStyleId ? " selected" : ""}>${escapeHtml(entry.name)}</option>`).join("")}</select></label>
+      <label>字体<select data-text-font${disabled}>${CANVAS_TEXT_FONTS.map((entry) => `<option value="${entry.id}"${entry.id === style.font ? " selected" : ""}>${entry.name}</option>`).join("")}</select></label>
+      <div class="template-apply-text-fields">
+        <label>字号上限<input type="number" min="8" max="512" step="1" data-text-size value="${style.fontSize}"${disabled}></label>
+        <label>文字颜色<input type="color" data-text-color value="${style.color}"${disabled}></label>
+        <label>字重<select data-text-weight${disabled}><option value="400"${style.fontWeight === "400" ? " selected" : ""}>常规</option><option value="700"${style.fontWeight === "700" ? " selected" : ""}>加粗</option></select></label>
+        <label>字距<input type="number" min="-5" max="30" data-text-spacing value="${style.letterSpacing}"${disabled}></label>
+        <label>对齐<select data-text-align${disabled}>${[["left", "左对齐"], ["center", "居中"], ["right", "右对齐"]].map(([value, name]) => `<option value="${value}"${style.align === value ? " selected" : ""}>${name}</option>`).join("")}</select></label>
+        <label>行距<select data-text-line-height${disabled}>${[1, 1.25, 1.5].map((value) => `<option value="${value}"${Number(style.lineHeight) === value ? " selected" : ""}>${value} 倍</option>`).join("")}</select></label>
+        <label>描边粗细<input type="number" min="0" max="10" data-text-stroke-width value="${style.strokeWidth}"${disabled}></label>
+        <label>描边颜色<input type="color" data-text-stroke-color value="${style.strokeColor}"${disabled}></label>
+      </div>
+      <div class="template-apply-text-checks"><label><input type="checkbox" data-text-italic${style.italic ? " checked" : ""}${disabled}>斜体</label><label><input type="checkbox" data-text-shadow${style.shadow ? " checked" : ""}${disabled}>阴影</label></div>
+      <p class="template-apply-layer-source">文字自动换行并适应文字框；拖动四角可放大或缩小。</p>
+      <label class="template-apply-layer-scale"><span>缩放 <output>${Math.round(Number(layer.scalePercent) || 100)}%</output></span><input type="range" min="25" max="250" step="5" value="${Math.round(Number(layer.scalePercent) || 100)}" data-layer-scale="${escapeHtml(layer.id)}"${disabled}></label>
+      <label>保存此样式<input type="text" maxlength="40" data-text-style-name placeholder="例如：我的步骤标题"${disabled}></label>
+      <button type="button" data-text-style-save${disabled}>保存为我的样式</button>
+      <p class="template-apply-text-status" role="status"></p>
+      <button type="button" class="template-apply-layer-delete" data-layer-delete="${escapeHtml(layer.id)}"${disabled}>删除文字图层</button>
+    </section>`;
+  }
+
   function renderTemplateLayers(layers = [], selectedId = "") {
     return layers.map((layer, index) => {
-      const label = `图层 ${String(index + 1).padStart(2, "0")}`;
+      const label = escapeHtml(layer.type === "text" ? `文字 · ${String(layer.text || "空文字").split("\n")[0].slice(0, 16)}` : `图层 ${String(index + 1).padStart(2, "0")}`);
       return `
       <div class="template-apply-layer-row${layer.id === selectedId ? " is-selected" : ""}" data-layer-id="${escapeHtml(layer.id)}">
         <button type="button" class="template-apply-layer-select" data-layer-select="${escapeHtml(layer.id)}" aria-label="${label}">
@@ -289,7 +397,8 @@
     }).join("");
   }
 
-  function renderTemplateLayerEditor(layer) {
+  function renderTemplateLayerEditor(layer, savedStyles = []) {
+    if (layer?.type === "text") return renderCanvasTextEditor(layer, savedStyles);
     if (!layer || layer.type === "background") {
       return '<div class="template-apply-layer-editor-empty">选择一个素材图层后，可调整大小、层级并单独生成。</div>';
     }
@@ -379,7 +488,8 @@
         x: Math.max(0, Math.min(100 - width, centerX - width / 2)),
         y: Math.max(0, Math.min(100 - height, centerY - height / 2)),
         width,
-        height
+        height,
+        ...(layer.type === "text" ? { textStyle: { ...layer.textStyle, fontSize: Number(layer.textStyle.fontSize) * width / layer.width } } : {})
       };
     });
   }
@@ -408,7 +518,8 @@
         y: handle.includes("n") ? anchorY - height : anchorY,
         width,
         height,
-        scalePercent: (Number(layer.scalePercent) || 100) * scale
+        scalePercent: (Number(layer.scalePercent) || 100) * scale,
+        ...(layer.type === "text" ? { textStyle: { ...layer.textStyle, fontSize: Number(layer.textStyle.fontSize) * scale } } : {})
       };
     });
   }
@@ -440,11 +551,12 @@
   function buildTemplateCanvasExportPlan(layers = [], size = 1024) {
     const outputSize = Math.max(1, Number(size) || 1024);
     return (Array.isArray(layers) ? layers : [])
-      .filter((layer) => layer.visible !== false && (layer.type === "background" || layer.assetUrl))
+      .filter((layer) => layer.visible !== false && (layer.type === "background" || layer.type === "text" || layer.assetUrl))
       .map((layer) => ({
         id: layer.id,
         type: layer.type,
         assetUrl: layer.assetUrl || "",
+        ...(layer.type === "text" ? { text: layer.text, textStyle: { ...DEFAULT_CANVAS_TEXT_STYLE, ...layer.textStyle } } : {}),
         ...(layer.isCanvasBackground ? { fit: "cover" } : {}),
         x: outputSize * (Number(layer.x) || 0) / 100,
         y: outputSize * (Number(layer.y) || 0) / 100,
@@ -531,7 +643,7 @@
       <div class="template-apply-layer-object${layer.id === selectedId ? " is-selected" : ""}${layer.type === "background" ? " is-background" : ""}${layer.isCanvasBackground ? " is-image-background" : ""}${layer.editable && !layer.locked ? " is-movable" : " is-fixed"}"
         data-canvas-layer-id="${escapeHtml(layer.id)}"
         style="left:${layer.x}%;top:${layer.y}%;width:${layer.width}%;height:${layer.height}%;z-index:${index + 1};">
-        ${layer.assetUrl ? `<img src="${escapeHtml(layer.assetUrl)}" alt="${escapeHtml(layer.name)}" draggable="false">` : ""}
+        ${layer.type === "text" || layer.assetUrl ? `<img src="${escapeHtml(layer.type === "text" ? canvasTextPreview(layer) : layer.assetUrl)}" alt="${escapeHtml(layer.type === "text" ? layer.text : layer.name)}" draggable="false">` : ""}
       </div>`).join("");
     return objects + (selected ? `<div class="template-apply-canvas-selection" data-canvas-selection-id="${escapeHtml(selected.id)}" style="left:${selected.x}%;top:${selected.y}%;width:${selected.width}%;height:${selected.height}%;z-index:${layers.length + 1}">${!selected.locked && !selected.isCanvasBackground ? ["nw", "ne", "sw", "se"].map((handle) => `<i class="template-apply-layer-resize-handle is-${handle}" data-layer-resize-handle="${handle}" aria-hidden="true"></i>`).join("") : ""}</div>` : "");
   }
@@ -700,6 +812,7 @@
       canvasLayers: savedCanvasDraft?.canvasLayers || {},
       selectedCanvasLayerIds: savedCanvasDraft?.selectedCanvasLayerIds || {},
       materialSourceId: "all",
+      textStyles: savedCanvasDraft?.textStyles || [],
       lipColorMode: "keep",
       lipColorValue: "",
       lipPanels: Array.from({ length: 4 }, () => ({ mode: "keep", value: "" })),
@@ -743,6 +856,7 @@
     const canvasCopy = root.querySelector("#templateApplyCanvasCopy");
     const canvasPaste = root.querySelector("#templateApplyCanvasPaste");
     const canvasUpload = root.querySelector("#templateApplyCanvasUpload");
+    const canvasText = root.querySelector("#templateApplyCanvasText");
     let copiedCanvasLayer = null;
     const productInput = root.querySelector("#templateApplyProductInput");
     const productName = root.querySelector("#templateApplyProductName");
@@ -908,7 +1022,8 @@
           canvasDocuments: current.canvasDocuments,
           activeCanvasId: current.activeCanvasId,
           canvasLayers: current.canvasLayers,
-          selectedCanvasLayerIds: current.selectedCanvasLayerIds
+          selectedCanvasLayerIds: current.selectedCanvasLayerIds,
+          textStyles: current.textStyles
         }, (key, value) => key === "referenceFile" ? undefined : value));
         canvasStorageMessage = "";
       } catch (error) {
@@ -1038,6 +1153,15 @@
       setCanvasLayers.querySelectorAll(`[data-canvas-layer-id="${id}"], [data-canvas-selection-id="${id}"]`).forEach((node) => {
         Object.assign(node.style, { left: `${layer.x}%`, top: `${layer.y}%`, width: `${layer.width}%`, height: `${layer.height}%` });
       });
+      if (layer.type === "text") {
+        const image = setCanvasLayers.querySelector(`[data-canvas-layer-id="${id}"] img`);
+        if (image) {
+          image.src = canvasTextPreview(layer);
+          image.alt = layer.text;
+        }
+        const sizeInput = setLayerEditor.querySelector("[data-text-size]");
+        if (sizeInput && root.ownerDocument.activeElement !== sizeInput) sizeInput.value = Math.round(layer.textStyle.fontSize);
+      }
     }
 
     function applyLayerReferenceFile(file, layerId) {
@@ -1123,6 +1247,10 @@
       setFooterStatus.textContent = "正在合并当前可见图层…";
       try {
         for (const item of plan) {
+          if (item.type === "text") {
+            drawTemplateCanvasText(drawing, item, outputSize);
+            continue;
+          }
           if (item.type === "background" || !item.assetUrl) continue;
           const image = await loadCanvasExportImage(item.assetUrl);
           const scale = item.fit === "cover"
@@ -1177,11 +1305,11 @@
       setCanvasImage.removeAttribute("src");
       setCanvasLayers.innerHTML = workspace.canvas;
       const canvasEmpty = setCanvas.querySelector(".template-apply-set-canvas-empty");
-      if (canvasEmpty) canvasEmpty.hidden = layers.some((layer) => layer.type === "material");
+      if (canvasEmpty) canvasEmpty.hidden = layers.some((layer) => layer.type === "material" || layer.type === "text");
       setCanvasImage.alt = `${workspace.title} 第 ${workspace.index + 1} 张`;
       setCanvasLabel.textContent = `${canvasDocument.name} · 1024 × 1024`;
       setLayerList.innerHTML = workspace.layers;
-      setLayerEditor.innerHTML = workspace.layerEditor;
+      setLayerEditor.innerHTML = renderTemplateLayerEditor(layers.find((layer) => layer.id === current.selectedCanvasLayerIds?.[key]), current.textStyles);
       const providerSelect = setLayerEditor.querySelector("[data-layer-provider]");
       const modelSelect = setLayerEditor.querySelector("[data-layer-model]");
       imageModelSelection?.mountProviderSelector?.(providerSelect);
@@ -1808,6 +1936,20 @@
       renderSetWorkspace(template, pageIndex);
     });
     canvasOpen.addEventListener("click", () => openTemplateWorkspace());
+    canvasText.addEventListener("click", () => {
+      const context = selectedCanvasContext();
+      const layer = {
+        id: crypto.randomUUID(), type: "text", name: "文字图层", text: "输入文字",
+        textStyle: { ...DEFAULT_CANVAS_TEXT_STYLE }, textStyleId: "clean",
+        x: 10, y: 10, width: 60, height: 24, editable: true,
+        visible: true, locked: false, scalePercent: 100
+      };
+      state.update({ canvasLayers: { ...state.get().canvasLayers, [context.key]: [...context.layers, layer] },
+        selectedCanvasLayerIds: { ...state.get().selectedCanvasLayerIds, [context.key]: layer.id } });
+      renderSetWorkspace(context.template, context.pageIndex);
+      setLayerEditor.querySelector("[data-text-content]").focus();
+      setLayerEditor.querySelector("[data-text-content]").select();
+    });
     canvasNew.addEventListener("click", () => {
       const current = state.get();
       const id = crypto.randomUUID();
@@ -1844,6 +1986,7 @@
       const context = selectedCanvasContext();
       const layer = {
         ...copiedCanvasLayer,
+        ...(copiedCanvasLayer.type === "text" ? { textStyle: { ...copiedCanvasLayer.textStyle } } : {}),
         id: crypto.randomUUID(),
         isCanvasBackground: false,
         locked: false,
@@ -1947,6 +2090,38 @@
       renderSetWorkspace(context.template, context.pageIndex);
     });
     setLayerEditor.addEventListener("input", (event) => {
+      const textContext = selectedCanvasContext();
+      if (textContext.layer?.type === "text") {
+        if (textContext.layer.locked) return;
+        if (event.target.matches("[data-text-content]")) {
+          const next = updateCanvasLayer(textContext.template, textContext.pageIndex, textContext.layer.id, { text: event.target.value }, { render: false });
+          renderCanvasLayerGeometry(next);
+          setLayerList.innerHTML = renderTemplateLayers(selectedCanvasContext().layers, next.id);
+          return;
+        }
+        if (event.target.matches("[data-text-style]")) {
+          const preset = [...CANVAS_TEXT_PRESETS, ...state.get().textStyles].find((entry) => entry.id === event.target.value);
+          if (preset) updateCanvasLayer(textContext.template, textContext.pageIndex, textContext.layer.id, { textStyle: { ...preset.style }, textStyleId: preset.id });
+          return;
+        }
+        const textFields = [
+          ["font", "[data-text-font]"], ["fontSize", "[data-text-size]", 8, 512],
+          ["color", "[data-text-color]"], ["fontWeight", "[data-text-weight]"],
+          ["letterSpacing", "[data-text-spacing]", -5, 30], ["align", "[data-text-align]"],
+          ["lineHeight", "[data-text-line-height]", 1, 1.5], ["strokeWidth", "[data-text-stroke-width]", 0, 10],
+          ["strokeColor", "[data-text-stroke-color]"], ["italic", "[data-text-italic]"], ["shadow", "[data-text-shadow]"]
+        ];
+        const field = textFields.find((entry) => event.target.matches(entry[1]));
+        if (field) {
+          const [key, , min, max] = field;
+          if (min !== undefined && (event.target.value === "" || !Number.isFinite(Number(event.target.value)))) return;
+          const value = event.target.type === "checkbox" ? event.target.checked : min !== undefined ? Math.max(min, Math.min(max, Number(event.target.value))) : event.target.value;
+          const next = updateCanvasLayer(textContext.template, textContext.pageIndex, textContext.layer.id, { textStyle: { ...textContext.layer.textStyle, [key]: value }, textStyleId: "" }, { render: false });
+          setLayerEditor.querySelector("[data-text-style]").value = "";
+          renderCanvasLayerGeometry(next);
+          return;
+        }
+      }
       const scaleInput = event.target.closest("[data-layer-scale]");
       const promptInput = event.target.closest("[data-layer-prompt]");
       const providerInput = event.target.closest("[data-layer-provider]");
@@ -1983,6 +2158,21 @@
       if (referenceInput?.files?.[0]) applyLayerReferenceFile(referenceInput.files[0], referenceInput.dataset.layerReference);
     });
     setLayerEditor.addEventListener("click", (event) => {
+      if (event.target.closest("[data-text-style-save]")) {
+        const context = selectedCanvasContext();
+        if (context.layer?.type !== "text" || context.layer.locked) return;
+        const name = setLayerEditor.querySelector("[data-text-style-name]").value.trim();
+        if (!name) {
+          setLayerEditor.querySelector(".template-apply-text-status").textContent = "请先填写样式名称。";
+          return;
+        }
+        const existing = state.get().textStyles.find((entry) => entry.name === name);
+        const preset = { id: existing?.id || crypto.randomUUID(), name, style: { ...context.layer.textStyle } };
+        state.update({ textStyles: [...state.get().textStyles.filter((entry) => entry.id !== preset.id), preset] });
+        updateCanvasLayer(context.template, context.pageIndex, context.layer.id, { textStyleId: preset.id });
+        setLayerEditor.querySelector(".template-apply-text-status").textContent = "样式已保存，可在其他文字图层和画布中复用。";
+        return;
+      }
       const backgroundButton = event.target.closest("[data-layer-background]");
       if (backgroundButton) {
         const context = selectedCanvasContext(backgroundButton.dataset.layerBackground);
@@ -2052,6 +2242,7 @@
         pageIndex,
         key,
         layerId: layer.id,
+        selectionChanged: current.selectedCanvasLayerIds?.[key] !== layer.id,
         startX: event.clientX,
         startY: event.clientY,
         startLayers: layers,
@@ -2064,6 +2255,13 @@
       setCanvas.setPointerCapture?.(event.pointerId);
       target.classList.add("is-dragging");
       event.preventDefault();
+    });
+    setCanvas.addEventListener("dblclick", () => {
+      const context = selectedCanvasContext();
+      if (context.layer?.type !== "text" || context.layer.locked) return;
+      const field = setLayerEditor.querySelector("[data-text-content]");
+      field?.focus();
+      field?.select();
     });
     setExport.addEventListener("click", () => { void exportCurrentCanvas(); });
     setCanvas.addEventListener("pointermove", (event) => {
@@ -2085,7 +2283,7 @@
       canvasDrag = null;
       drag.target?.classList.remove("is-dragging");
       if (setCanvas.hasPointerCapture?.(event.pointerId)) setCanvas.releasePointerCapture(event.pointerId);
-      renderSetWorkspace(drag.template, drag.pageIndex);
+      if (drag.selectionChanged || event.clientX !== drag.startX || event.clientY !== drag.startY) renderSetWorkspace(drag.template, drag.pageIndex);
     };
     setCanvas.addEventListener("pointerup", finishCanvasDrag);
     setCanvas.addEventListener("pointercancel", finishCanvasDrag);

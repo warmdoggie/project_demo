@@ -67,6 +67,11 @@ async function run() {
   const copyPaste = (type) => page.evaluate((type) => document.querySelector('#templateApplySetCanvas').dispatchEvent(new ClipboardEvent(type, { bubbles: true, cancelable: true, clipboardData: new DataTransfer() })), type);
   try {
     await page.goto(url);
+    if (process.argv.includes('--text')) {
+      await require('./verifyCanvasText')(page, outputDir);
+      assert.deepEqual(errors, [], 'text canvas must not raise browser exceptions');
+      return;
+    }
     await open("a");
     await page.locator('[data-template-material-index="0"]').click();
     assert.equal(await count(), 1);
