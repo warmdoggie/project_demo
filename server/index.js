@@ -38,7 +38,7 @@ const { createCommerceRouter } = require("./routes/commerce");
 const { attachCurrentUser, requireAuth, requireAuthAlways, requireRoleAlways } = require("./middleware/auth");
 const rejectWorkspaceIdentityOverride = require("./middleware/rejectWorkspaceIdentityOverride");
 const { uploadsDir } = require("./config/storagePaths");
-const { sendError } = require("./utils/response");
+const { sendError, requestErrorResponse } = require("./utils/response");
 const { sanitizeResponsePreview } = require("./services/promptModelDiagnostics");
 const { recordErrorEventWithTimeout } = require("./services/errorEventService");
 const { contentSecurityPolicyDirectives } = require("./config/contentSecurityPolicy");
@@ -239,11 +239,12 @@ app.use((req, res) => {
 
 app.use(async (err, req, res, next) => {
   const requestCorrelation = requestErrorCorrelation(req);
+  const clientError = requestErrorResponse(err);
   const structuredLog = {
     method: req.method,
     path: req.path,
-    status: err.status || 500,
-    code: err.code || "INTERNAL_ERROR",
+    status: clientError.status,
+    code: clientError.code,
     message: sanitizeResponsePreview(err.message || "Unexpected server error", 1000),
     executionId: err.details?.executionId,
     stageRunId: err.details?.stageRunId,
@@ -253,7 +254,7 @@ app.use(async (err, req, res, next) => {
   console.error("API error", structuredLog);
   await recordErrorEventWithTimeout({
     source: "api",
-    severity: (err.status || 500) >= 500 ? "error" : "warning",
+    severity: clientError.status >= 500 ? "error" : "warning",
     actorId: req.currentUser?.id,
     error: err,
     errorCode: structuredLog.code,
@@ -274,11 +275,7 @@ app.use(async (err, req, res, next) => {
       message: sanitizeResponsePreview(recordError?.message || "Error event persistence failed", 500)
     });
   });
-  if (err.status && err.code) {
-    sendError(res, err.status, err.code, err.message, err.details);
-    return;
-  }
-  sendError(res, 500, "INTERNAL_ERROR", "Unexpected server error");
+  sendError(res, clientError.status, clientError.code, clientError.message, clientError.details);
 });
 
 const ready = ensureDatabase()

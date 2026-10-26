@@ -317,7 +317,7 @@ async function main() {
     }
     assert.equal(unexpectedUpload.response.status, 500, "unexpected upload failures use central error handling");
     assert.equal(unexpectedUpload.payload.error.code, "INTERNAL_ERROR");
-    assert.equal(unexpectedUpload.payload.error.message, "Unexpected server error");
+    assert.equal(unexpectedUpload.payload.error.message, "服务器暂时无法完成本次操作，原因尚未确认。请稍后重试；若持续出现，请联系管理员。");
     assert.deepEqual(await fs.readdir(uploadsDir).catch(() => []), filesBeforeUnexpectedFailure);
 
     const beforeShortMetadata = await request(baseUrl, `/api/product-cards/${card.id}`, {

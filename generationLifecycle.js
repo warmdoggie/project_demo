@@ -43,18 +43,35 @@
     };
     if (slot.status === "manual_review_required") return "图片已生成，产品保真需要人工确认";
     if (slot.status !== "failed") return labels[slot.status] || "等待生成";
+    if (slot.errorCode === "SUBMISSION_OUTCOME_UNKNOWN") {
+      return "无法确认生成服务是否已接单，请联系管理员核对后再试，避免重复提交。";
+    }
+    if (slot.errorCode === "RUNNER_INTERRUPTED") return "图片处理被中断，请重试；若持续出现，请联系管理员。";
+    if (/(?:^|: )generated image download/i.test(slot.errorMessage || slot.lastErrorMessage || "")) {
+      return "图片已生成，但取回图片时失败，请稍后重试；若持续出现，请联系管理员。";
+    }
     if (slot.failureCategory === "content_policy") {
       return "输入图片或描述可能触发供应商内容审核，请调整后重试";
     }
     if (slot.failureCategory === "timeout") {
       return slot.providerStatus === "timeout"
         ? "生成超过 6 分钟，请重试"
-        : "连接 APIMart 超时，请重试";
+        : "连接图片生成服务超时，请稍后重试";
     }
     if (slot.failureCategory === "proxy_unavailable") {
-      return "本地网络代理未启动，请启动代理后重试；本次未向 APIMart 提交任务";
+      return "图片生成服务的网络连接暂不可用，请稍后重试；若持续出现，请联系管理员。";
     }
-    return slot.lastErrorMessage || slot.errorMessage || "生成失败";
+    const failureCopy = {
+      network: "与图片生成服务的连接中断，请稍后重试；若持续出现，请联系管理员。",
+      pre_tls_network: "与图片生成服务的连接中断，请稍后重试；若持续出现，请联系管理员。",
+      rate_limit: "图片生成服务当前繁忙，请稍后重试。",
+      authentication: "图片生成服务的账号授权或余额异常，请联系管理员检查后再试。",
+      validation: "图片或生成设置不符合当前模型要求，请调整图片或设置后重试。",
+      invalid_response: "图片生成服务未返回可用图片，请重试；若持续出现，请联系管理员。",
+      product_fidelity: "图片已生成，但产品外观与参考图不够一致，请检查保真结果并调整后重新生成。",
+      upstream: "图片生成服务暂时异常，请稍后重试；若持续出现，请联系管理员。"
+    };
+    return failureCopy[slot.failureCategory] || "图片生成失败，暂时无法确认原因。请稍后重试；若持续出现，请联系管理员。";
   }
 
   function revisionSelectionCopy(count) {
@@ -139,7 +156,13 @@
     if (!failed) message = `修改完成：${succeeded} 张图片已分别生成独立新版本。`;
     else if (succeeded) message = `部分修改完成：成功 ${succeeded} 张，失败 ${failed} 张。`;
     else if (timedOut === failed) message = "修改超时（已等待10分钟），请重试";
-    else message = `修改失败：${failures[0]?.reason?.message || failures[0]?.value?.detail?.job?.slots?.find((slot) => slot.errorMessage)?.errorMessage || "生成失败"}`;
+    else {
+      const slot = failures[0]?.value?.detail?.job?.slots?.find((candidate) => candidate.status === "failed");
+      const reason = failures[0]?.reason;
+      const requestMessage = reason && (reason.status >= 400 || reason.code === "NETWORK_ERROR")
+        && /\p{Script=Han}/u.test(reason.message || "") ? reason.message : null;
+      message = `修改失败：${requestMessage || slotStatusCopy({ ...(slot || reason), status: "failed" })}`;
+    }
     return { succeeded, failed, timedOut, message };
   }
 

@@ -1139,3 +1139,17 @@ Search by the visible message first, then by module, workflow, status code, or s
 - Evidence: 2026-10-14 本地工作树自动回归；未部署，未修改线上数据。
 - Confirmed: 2026-10-14
 - Supersedes: None
+
+## 上传较大图片显示 `Unexpected server error`，生成失败直接显示上游英文
+
+- Module: `server/middleware/upload.js`, `server/utils/response.js`, `server/index.js`, `app.js`, `generationLifecycle.js`, `singleOutputState.js`, `singleConversationWorkspace.js`, `skuImageWorkspace.js`, `suiteStudio.js`, `templateApply.js`
+- Trigger: 上传达到线上单张 10485760 字节限制的图片，或查看已分类的生成失败。
+- Error signature: 上传接口原始错误为 `LIMIT_FILE_SIZE / File too large`，响应却为 500 和 `Unexpected server error`；部分生成入口直接显示 `lastErrorMessage` 或 `errorMessage`。
+- Misleading wrapper: 上传尺寸超限被包装为服务器异常，用户无法区分图片问题、账号问题和生成服务故障。
+- Root cause: Multer 超限错误具有 `code` 但没有 `status`，最终错误处理器要求二者同时存在，否则回退为通用 500；单图终态和 SKU 图部分分支绕过统一分类文案。
+- Fix: 在响应边界按明确代码、已知校验原因和实际上传配置生成中文原因与操作建议，超限返回 413，日志保留原始异常；对话/普通单图、SKU、套图、模板及修改汇总统一使用分类提示，保留明确的接口拒绝原因与保真失败语义，未知原因明确标注未知，浏览器断网提示先确认操作结果。
+- Regression test: `server/scripts/verifyUserFacingErrors.js` 使用真实上传中间件与最终错误处理器验证 10 MiB 前一字节、临界点和后一字节；检查图片/账号错误分类、单图/SKU 分类、原始错误不外露和非 JSON/断网反馈。超限修复前为 500、分类修复前显示上游原文，修复后通过。
+- Verification: `node server/scripts/verifyUserFacingErrors.js`; `node server/scripts/verifyGenerationUi.js`; `node server/scripts/verifySkuImageUi.js`; `node server/scripts/verifyProductCardHttp.js`; `node server/scripts/verifyStoredImageUpload.js`; `node server/scripts/verifyFileUploadUi.js`; `node server/scripts/verifyGenerationState.js`; `node server/scripts/verifyHttpApi.js`; `node server/scripts/verifyAsyncGeneration.js`; `npm.cmd run encoding:check`; `git diff --check`。
+- Evidence: 2026-10-26 线上脱敏日志中 14:55–15:06 的五次上传超限，以及本地 RED/GREEN 回归；本次代码尚未部署。
+- Confirmed: 2026-10-26
+- Supersedes: None

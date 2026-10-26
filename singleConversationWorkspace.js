@@ -5,11 +5,14 @@
       : root.FrameSingleConversationContext,
     typeof module === "object" && module.exports
       ? require("./precisionRegionSelection.js")
-      : root.PrecisionRegionSelection
+      : root.PrecisionRegionSelection,
+    typeof module === "object" && module.exports
+      ? require("./generationLifecycle.js")
+      : root.GenerationLifecycle
   );
   if (typeof module === "object" && module.exports) module.exports = api;
   if (root) root.FrameSingleConversationWorkspace = api;
-}(typeof window !== "undefined" ? window : globalThis, (ConversationContext, RegionSelection) => {
+}(typeof window !== "undefined" ? window : globalThis, (ConversationContext, RegionSelection, lifecycle) => {
   function workspaceKey(workspaceRef) {
     const source = String(workspaceRef?.source || "").trim();
     const id = String(workspaceRef?.id || "").trim();
@@ -33,11 +36,8 @@
   }
 
   function generationFailureMessage(detail) {
-    const slotMessage = (detail?.job?.slots || [])
-      .map((slot) => slot?.errorMessage || slot?.lastErrorMessage)
-      .find((message) => String(message || "").trim());
-    const message = slotMessage || detail?.job?.errorMessage || detail?.job?.lastErrorMessage;
-    return message ? `生成失败：${message}` : "生成任务未返回可用图片";
+    const slot = (detail?.job?.slots || []).find((candidate) => candidate?.status === "failed");
+    return lifecycle.slotStatusCopy({ ...(slot || detail?.job), status: "failed" });
   }
 
   function cloneTurnSnapshot(turn) {

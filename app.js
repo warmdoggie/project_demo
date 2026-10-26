@@ -1731,10 +1731,21 @@ async function apiRequest(path, options = {}) {
     body: isFormData
       ? options.body
       : options.body ? JSON.stringify(options.body) : undefined
+  }).catch((cause) => {
+    if (cause.name === "AbortError") throw cause;
+    const error = new Error("网络连接中断，未能确认本次操作结果。请检查网络，刷新页面确认结果后再试。", { cause });
+    error.code = "NETWORK_ERROR";
+    throw error;
   });
   const payload = await response.json().catch(() => null);
   if (!response.ok || !payload?.success) {
-    const error = new Error(payload?.error?.message || `API request failed: ${response.status}`);
+    const fallbackMessage = response.status === 413
+      ? "上传内容太大，请压缩图片或减少图片数量后重新上传。"
+      : response.status === 401 ? "登录状态已失效，请重新登录后继续。"
+        : response.status === 429 ? "请求过于频繁，请稍后重试。"
+          : response.status >= 500 ? "服务暂时无法连接，请稍后重试；若持续出现，请联系管理员。"
+            : "本次操作未能完成，请刷新页面确认结果后再试。";
+    const error = new Error(payload?.error?.message || fallbackMessage);
     error.status = response.status;
     error.code = payload?.error?.code;
     error.details = payload?.error?.details;

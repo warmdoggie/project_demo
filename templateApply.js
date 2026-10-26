@@ -1,4 +1,6 @@
 (function initTemplateApply(global) {
+  const lifecycle = global.GenerationLifecycle
+    || (typeof require === "function" ? require("./generationLifecycle.js") : null);
   const TEMPLATE_LIBRARY = [
     {
       id: "beauty-editorial",
@@ -701,7 +703,7 @@
       onUpdate: (detail) => onProgress(Number(detail?.job?.progress || 0), detail)
     });
     if (completed?.job?.status !== "succeeded") {
-      throw new Error(completed?.job?.slots?.[0]?.lastErrorMessage || "图层生成失败");
+      throw new Error(lifecycle.slotStatusCopy({ ...completed?.job?.slots?.[0], status: "failed" }));
     }
     const version = (Array.isArray(completed.versions) ? completed.versions : []).find((entry) => entry?.assetId);
     const asset = (Array.isArray(completed.assets) ? completed.assets : []).find((entry) => entry.id === version?.assetId);
@@ -1950,9 +1952,7 @@
           });
           if (!completed?.job) throw new Error("生图任务没有返回结果");
           if (completed.job.status !== "succeeded") {
-            const detail = completed.job.slots?.[0]?.lastErrorMessage
-              || completed.job.slots?.[0]?.errorMessage
-              || `生成任务状态：${completed.job.status || "未知"}`;
+            const detail = lifecycle.slotStatusCopy({ ...completed.job.slots?.[0], status: "failed" });
             throw new Error(detail);
           }
           const imageUrl = generatedImageUrl(completed);

@@ -1,8 +1,10 @@
 (function exposeSingleOutputState(root, factory) {
-  const api = factory();
+  const lifecycle = root?.GenerationLifecycle
+    || (typeof require === "function" ? require("./generationLifecycle.js") : null);
+  const api = factory(lifecycle);
   if (typeof module === "object" && module.exports) module.exports = api;
   if (root) root.FrameSingleOutputState = api;
-}(typeof window !== "undefined" ? window : globalThis, () => {
+}(typeof window !== "undefined" ? window : globalThis, (lifecycle) => {
   const TERMINAL = new Set(["succeeded", "manual_review_required", "partial_failed", "failed", "cancelled", "partial_cancelled"]);
   const CANCELLED = new Set(["cancelled", "partial_cancelled"]);
   const STATES = new Set(["empty", "loading", "result"]);
@@ -24,7 +26,7 @@
     if (CANCELLED.has(job?.status)) return "生成任务已暂停";
     if (job?.status !== "failed") return null;
     const failedSlot = (job.slots || []).find((slot) => slot?.status === "failed");
-    return failedSlot?.lastErrorMessage || failedSlot?.errorMessage || "生成任务未返回可用图片";
+    return failedSlot ? lifecycle.slotStatusCopy(failedSlot) : "生成任务未返回可用图片";
   }
 
   function terminalTitle(job) {

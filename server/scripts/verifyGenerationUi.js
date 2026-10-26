@@ -232,7 +232,7 @@ expect(
   "Recovery copy should reassure the user about duplicate billing"
 );
 expect(
-  lifecycle.slotStatusCopy({ status: "failed", failureCategory: "proxy_unavailable" }).includes("代理未启动"),
+  lifecycle.slotStatusCopy({ status: "failed", failureCategory: "proxy_unavailable" }).includes("网络连接暂不可用"),
   "Proxy failures should be actionable"
 );
 expect(
@@ -244,7 +244,7 @@ expect(
   "Content-policy failures should use stable localized copy"
 );
 expect(
-  lifecycle.slotStatusCopy({ status: "failed", failureCategory: "timeout", errorMessage: "连接 APIMart 超时，请检查代理或网络后重试。" }) === "连接 APIMart 超时，请重试",
+  lifecycle.slotStatusCopy({ status: "failed", failureCategory: "timeout", errorMessage: "连接 APIMart 超时，请检查代理或网络后重试。" }) === "连接图片生成服务超时，请稍后重试",
   "Short APIMart connection timeouts should not claim that generation exceeded six minutes"
 );
 expect(
@@ -325,11 +325,11 @@ expect(
 expect(singleOutput.terminalFailureMessage({
   job: { status: "failed", slots: [{ status: "failed", lastErrorMessage: "Provider rejected image" }] },
   versions: []
-}) === "Provider rejected image", "A failed terminal single job exposes its slot error");
+}) === "图片生成失败，暂时无法确认原因。请稍后重试；若持续出现，请联系管理员。", "An unclassified terminal failure must not expose raw provider text");
 expect(singleOutput.terminalFailureMessage({
   job: { status: "failed", slots: [{ status: "failed", errorMessage: "Provider timed out" }] },
   versions: []
-}) === "Provider timed out", "A failed terminal single job uses the slot fallback error");
+}) === "图片生成失败，暂时无法确认原因。请稍后重试；若持续出现，请联系管理员。", "An unclassified raw error must not invent a timeout diagnosis");
 expect(singleOutput.terminalFailureMessage({ job: { status: "failed" }, versions: [] }) === "生成任务未返回可用图片", "A failed terminal single job has fallback copy");
 expect(singleOutput.terminalFailureMessage({ job: { status: "failed" }, versions: [{ id: "version_a" }] }) === null, "A usable version suppresses a terminal failure message");
 for (const state of ["empty", "loading", "result"]) {
@@ -354,7 +354,7 @@ expect(JSON.stringify(lifecycle.summarizeRevisionResults([succeededRevision(), s
   message: "部分修改完成：成功 1 张，失败 1 张。"
 }), "Partial revision failure should not claim full completion");
 expect(lifecycle.summarizeRevisionResults([succeededRevision("failed", "timeout")]).message === "修改超时（已等待10分钟），请重试", "Revision timeout should be actionable");
-expect(lifecycle.summarizeRevisionResults([rejectedRevision("network unavailable")]).message === "修改失败：network unavailable", "Rejected revision polling should expose its safe error");
+expect(lifecycle.summarizeRevisionResults([rejectedRevision("network unavailable")]).message === "修改失败：图片生成失败，暂时无法确认原因。请稍后重试；若持续出现，请联系管理员。", "Unclassified revision failures must not expose raw errors");
 
 const root = path.join(__dirname, "..", "..");
 const html = fs.readFileSync(path.join(root, "index.html"), "utf8");

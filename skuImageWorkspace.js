@@ -50,10 +50,7 @@
     const lifecycleStatus = hasProviderProgress
       ? `已生成 ${slot.providerProgress}% · 剩余 ${100 - slot.providerProgress}%`
       : lifecycle?.slotStatusCopy(slot);
-    const categoryCopy = ["content_policy", "timeout", "proxy_unavailable"].includes(slot.failureCategory);
-    const status = slot.status === "failed" && !categoryCopy
-      ? slot.errorMessage || slot.lastErrorMessage || lifecycleStatus || "生成失败"
-      : lifecycleStatus || "等待生成";
+    const status = lifecycleStatus || "等待生成";
     const tone = slot.status === "failed" ? "failed"
       : slot.status === "succeeded" ? "success"
         : ["submitting", "polling", "waiting_recovery", "saving"].includes(slot.status) ? "active" : "idle";

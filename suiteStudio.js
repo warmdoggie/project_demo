@@ -1,10 +1,12 @@
 (function exposeSuiteStudio(root, factory) {
   const uploadFiles = root?.FrameUploadFiles
     || (typeof require === "function" ? require("./uploadFileCollection.js") : null);
-  const api = factory(uploadFiles);
+  const lifecycle = root?.GenerationLifecycle
+    || (typeof require === "function" ? require("./generationLifecycle.js") : null);
+  const api = factory(uploadFiles, lifecycle);
   if (typeof module === "object" && module.exports) module.exports = api;
   if (root) root.FrameSuiteStudio = api;
-}(typeof window !== "undefined" ? window : globalThis, (uploadFiles) => {
+}(typeof window !== "undefined" ? window : globalThis, (uploadFiles, lifecycle) => {
   const MODE_STEPS = Object.freeze({
     single: ["基础资料", "生成与交付"],
     multi: ["基础资料", "色号编排", "生成与交付"]
@@ -701,13 +703,16 @@
     const serverMessage = typeof error?.message === "string" ? error.message.trim() : "";
     // "请求失败（500）" and raw fetch failures are not things a designer should have to read.
     const generic = !serverMessage
+      || !/\p{Script=Han}/u.test(serverMessage)
       || /^请求失败（\d+）$/.test(serverMessage)
+      || serverMessage === "Unexpected server error"
       || /failed to fetch|networkerror|load failed/i.test(serverMessage);
     if (status === 404) return "生成服务暂时不可用（接口还没上线）。请稍后重试，或联系管理员确认新接口是否已发布。";
     if (status === 409) return generic ? "当前任务状态不允许生成，请刷新页面后重试。" : serverMessage;
     if (status === 400) return generic ? "提交内容有误，请检查产品信息、风格简报和图片后重试。" : serverMessage;
-    if (status === 413) return "图片太大或太多，请减少数量后重试。";
-    if (status === 401 || status === 403) return "登录状态已失效，请重新登录后再生成。";
+    if (status === 413) return generic ? "上传图片太大，请压缩图片或减少图片数量后重新上传。" : serverMessage;
+    if (status === 401) return "登录状态已失效，请重新登录后再生成。";
+    if (status === 403) return "当前账号没有此操作的权限，请联系管理员。";
     if (status >= 500) return generic ? "生成服务出错了，请稍后重试。" : serverMessage;
     return generic ? "网络异常，请检查网络后重试。" : serverMessage;
   }
@@ -1015,7 +1020,7 @@
         // 没有任务号的图位（服务端没提交成功）没有可查的东西，直接算结束，不参与轮询。
         done: !submitted,
         failed,
-        errorMessage: String(job?.errorMessage || "").trim(),
+        errorMessage: failed ? readableGenerationError({ status: 500, message: job?.errorMessage }) : "",
         errorCount: 0,
         stalled: false,
         // 出图后服务端把 asset 记在 job.slots[].assetId 上，asset 本身随 job 详情一起返回。
@@ -1071,7 +1076,8 @@
         progress: Math.min(100, Math.max(0, Number(job?.progress) || 0)),
         finished: isTerminalJob(job),
         failed: status === "failed" || slotStatus === "failed",
-        errorMessage: String(slot?.lastErrorMessage || slot?.errorMessage || "").trim(),
+        errorMessage: status === "failed" || slotStatus === "failed"
+          ? lifecycle.slotStatusCopy({ ...slot, status: "failed" }) : "",
         errorCount: 0,
         imageUrl: asset ? String(asset.thumbnailUrl || asset.url || "") : entry.imageUrl
       };
@@ -2167,7 +2173,8 @@
         progress: Math.min(100, Math.max(0, Number(detail?.job?.progress) || 0)),
         finished: isTerminalJob(detail?.job),
         failed: detail?.job?.status === "failed" || slot?.status === "failed",
-        errorMessage: String(slot?.errorMessage || slot?.lastErrorMessage || "").trim()
+        errorMessage: detail?.job?.status === "failed" || slot?.status === "failed"
+          ? lifecycle.slotStatusCopy({ ...slot, status: "failed" }) : ""
       };
     }
 

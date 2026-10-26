@@ -258,6 +258,7 @@ async function setupPage(browser, generateConfig = {}, mountOptions = {}) {
   }
   await page.addStyleTag({ path: path.join(projectRoot, "styles.css") });
   await page.addScriptTag({ path: path.join(projectRoot, "uploadFileCollection.js") });
+  await page.addScriptTag({ path: path.join(projectRoot, "generationLifecycle.js") });
   await page.addScriptTag({ path: path.join(projectRoot, "imageModelSelection.js") });
   await page.addScriptTag({ path: path.join(projectRoot, "suiteStudio.js") });
   await page.evaluate(installFetchStub, config);

@@ -233,7 +233,7 @@ function verifyProgressCopy() {
     }),
     {
       label: "结果 1",
-      status: "连接 APIMart 超时，请重试",
+      status: "连接图片生成服务超时，请稍后重试",
       taskId: "",
       tone: "failed"
     }
@@ -269,7 +269,7 @@ function verifyProgressCopy() {
       lastErrorMessage: "旧的暂时性网络错误",
       errorMessage: "APIMart 最终拒绝了图片"
     }).status,
-    "APIMart 最终拒绝了图片"
+    "图片生成失败，暂时无法确认原因。请稍后重试；若持续出现，请联系管理员。"
   );
   assert.equal(skuSlotProgress({ index: 1, status: "submitting" }).taskId, "");
 }
@@ -1196,11 +1196,11 @@ async function verifyTerminalPartialFailurePreservesCountsAndFinalError() {
   controller.setPrompt("Preserve the terminal count and final error.");
   await controller.generate();
 
-  assert.equal(controller.getState().groups.texture.error, "APIMart 最终拒绝了第 2 张图片");
+  assert.equal(controller.getState().groups.texture.error, "图片生成失败，暂时无法确认原因。请稍后重试；若持续出现，请联系管理员。");
   assert.equal(byId("skuImageProgressSummary").textContent, "已返回并保存 1/2 · 1 张失败");
-  assert.equal(byId("skuImageTextureStatus").textContent, "APIMart 最终拒绝了第 2 张图片");
+  assert.equal(byId("skuImageTextureStatus").textContent, "图片生成失败，暂时无法确认原因。请稍后重试；若持续出现，请联系管理员。");
   const failedRow = byId("skuImageSlotProgress").children[1];
-  assert.equal(failedRow.children[0].textContent, "结果 2 · APIMart 最终拒绝了第 2 张图片");
+  assert.equal(failedRow.children[0].textContent, "结果 2 · 图片生成失败，暂时无法确认原因。请稍后重试；若持续出现，请联系管理员。");
   const renderedSlotText = failedRow.children.map((child) => child.textContent).join(" ");
   assert.ok(!renderedSlotText.includes("旧的暂时性网络错误"));
   assert.ok(!renderedSlotText.includes("apiKey"));
@@ -1215,7 +1215,7 @@ async function verifyTerminalTimeoutHeadlinesUseSafeSlotCopy() {
     name: "unaccepted timeout",
     upstreamTaskId: "",
     providerStatus: null,
-    expected: "连接 APIMart 超时，请重试"
+    expected: "连接图片生成服务超时，请稍后重试"
   }, {
     name: "accepted timeout",
     upstreamTaskId: "task_timeout_accepted",

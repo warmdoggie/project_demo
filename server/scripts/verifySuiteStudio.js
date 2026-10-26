@@ -147,6 +147,7 @@ async function main() {
     await page.setContent('<div class="app-shell dock-layout"><main class="main" style="height:240px;overflow:auto"><div style="height:120px"></div><section class="view suite-studio-view active" id="fixture"></section></main></div>');
     await page.addStyleTag({ path: path.join(projectRoot, "styles.css") });
     await page.addScriptTag({ path: path.join(projectRoot, "uploadFileCollection.js") });
+    await page.addScriptTag({ path: path.join(projectRoot, "generationLifecycle.js") });
     await page.addScriptTag({ path: path.join(projectRoot, "suiteStudio.js") });
     await page.evaluate(() => { document.body.dataset.view = "suiteStudio"; });
     await page.evaluate(() => window.FrameSuiteStudio.mount({
