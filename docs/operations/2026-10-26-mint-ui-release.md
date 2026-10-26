@@ -6,6 +6,8 @@
 
 - 替换前快照：`codex/ui-before-mint-20261026`，提交 `cc64674ef17ada02be381fa75fb660b13a7c07e3`。
 - 新版标签：`ui-mint-20261026`。
+- 主分支接入前快照：`codex/ui-before-mint-main-20261026`，提交 `053da096`，包含后来新增的字体库和画布文字功能。
+- 主分支新版标签：`ui-mint-main-20261026`。
 - 原型来源：`C:/Users/EDY/.codex/visualizations/2026/10/21/01a15c78-7218-7010-849d-8859cf9e2c13/frame-ui-prototype`。
 - 当前界面入口：`index.html`；新增展示层：`assets/mint-ui/`。
 
@@ -25,16 +27,22 @@
 在项目目录执行以下命令，仅恢复页面入口，不回退其他业务改动：
 
 ```powershell
-git restore --source=codex/ui-before-mint-20261026 -- index.html
+git restore --source=codex/ui-before-mint-main-20261026 -- index.html
 ```
 
 恢复新版入口：
 
 ```powershell
-git restore --source=ui-mint-20261026 -- index.html
+git restore --source=ui-mint-main-20261026 -- index.html
 ```
 
 如果 index.html 在此次发布后又有编辑，先保存那些编辑，再执行文件恢复。不要用整个仓库的 reset --hard。仅需个人临时回退时，优先使用上面的浏览器切换链接。
+
+## 主分支接入修复
+
+初次 UI 发布保存在功能分支。项目切回 `main` 后，运行中的本地服务直接读取主分支文件，页面缺少新版脚本入口和资源；浏览器已有页面可能暂时保留旧的加载结果。2026-10-26 将 UI 提交独立合入当前 `main`，保留字体库和画布文字功能。回退命令已改用主分支快照，避免恢复早期入口时丢失这些新增控件。
+
+实际 HTTP 检查在修复前报 `Served index must load boot.js`；修复后确认页面加载两个 UI 脚本、三个 UI 资源返回 200，且 `templateApplyFontLibrary`、`templateApplyCanvasText` 仍存在。`verifyUiThemeSwitch.js` 的 8 项检查通过。
 
 ## 接入方式
 
