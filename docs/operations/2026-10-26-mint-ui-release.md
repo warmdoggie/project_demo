@@ -66,3 +66,7 @@ git restore --source=ui-mint-main-20261026 -- index.html
 没有发起收费生图请求；以上不能替代真实供应商端到端生图验收。
 
 已有测试差异：`verifySuiteStudioV2.js:552` 期望旧的任务对象字段，但当前 `suiteStudio.js` 返回额外的 `stepReferenceIdentities`。用替换前 Git 快照执行相同状态创建后，字段与当前完全相同；这项失败在 UI 替换前已存在。本次没有修改对应业务代码或放宽测试。
+
+## 侧栏悬停布局修复
+
+2026-10-26：旧 Dock 的 `.nav-item:hover .nav-label` 仍有向左偏移，与新版常驻文字冲突。为 Mint 的悬停和键盘聚焦状态明确取消文字位移、文字边框及图标放大，并更新样式缓存版本。浏览器实际悬停验证：文字 transform 为 none，图标与文字间距保持 11px；主题切换 8 项检查通过。仅修改展示样式和资源版本，不修改业务事件。

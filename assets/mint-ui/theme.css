@@ -689,7 +689,10 @@ html[data-ui="mint"] body #singleConversationPrompt { padding:4px 0; }
 html[data-ui="mint"] body .prototype-select-menu[hidden] { display:none !important; }
 html[data-ui="mint"] body #prototypeDrawerHandle { font-size:26px; }
 html[data-ui="mint"] body .app-dock .nav-item { justify-content:flex-start; }
-html[data-ui="mint"] body .app-dock .nav-label { position:static; opacity:1; visibility:visible; transform:none; background:none; padding:0; color:inherit; }
+html[data-ui="mint"] body .app-dock .nav-label,
+html[data-ui="mint"] body .app-dock .nav-item:hover .nav-label,
+html[data-ui="mint"] body .app-dock .nav-item:focus-visible .nav-label { position:static; opacity:1; visibility:visible; transform:none; background:none; border:0; padding:0; color:inherit; }
+html[data-ui="mint"] body .app-dock .nav-item:hover .nav-icon { transform:none; }
 html[data-ui="mint"] body .mint-task-bar { display:flex; align-items:center; gap:8px; width:fit-content; max-width:100%; margin:0 0 16px; }
 html[data-ui="mint"] body .mint-task-tabs { display:flex; gap:6px; min-width:0; overflow-x:auto; }
 html[data-ui="mint"] body .mint-task-tab,html[data-ui="mint"] body .mint-task-add,html[data-ui="mint"] body .mint-task-toggle { height:32px; padding:0 12px; border:1px solid transparent; border-radius:10px; background:#ffffffbf; color:#3d5549; font-size:12px; white-space:nowrap; }
