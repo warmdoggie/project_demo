@@ -331,9 +331,21 @@
                     <span>素材库</span>
                     <small id="templateApplySetMaterialCount">0 项</small>
                   </div>
+                  <div class="template-apply-library-tabs" aria-label="素材类型">
+                    <button type="button" data-canvas-library="images" aria-pressed="true">图片</button>
+                    <button type="button" data-canvas-library="fonts" aria-pressed="false">字体库</button>
+                  </div>
+                  <div id="templateApplyImageLibrary">
                   <label class="template-apply-material-source">素材来源<select id="templateApplyMaterialSource" aria-label="素材来源"></select></label>
                   <p class="template-apply-set-panel-help">点击或拖入素材，可跨模板组合。</p>
                   <div class="template-apply-set-materials" id="templateApplySetMaterials"></div>
+                  </div>
+                  <div id="templateApplyFontLibrary" class="template-apply-font-library" hidden>
+                    <label>字体来源<select id="templateApplyFontSource" aria-label="字体来源"></select></label>
+                    <label>预览文字<input id="templateApplyFontPreview" type="text" maxlength="80" value="ABCD"></label>
+                    <p class="template-apply-set-panel-help">选中样式可替换当前文字的外观，或新建文字。模板图片中的字样使用近似匹配，并保留原图参考。</p>
+                    <div id="templateApplyFontCards" class="template-apply-font-cards"></div>
+                  </div>
                 </aside>
                 <section class="template-apply-set-canvas-panel" aria-label="自由组合画布">
                   <div class="template-apply-set-canvas-toolbar">

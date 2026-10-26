@@ -277,7 +277,11 @@
     { id: "display", name: "粗体标题 · Impact", family: 'Impact, "Microsoft YaHei", sans-serif' },
     { id: "hand", name: "轻松手写 · Comic Sans", family: '"Comic Sans MS", "KaiTi", cursive' },
     { id: "cjk-sans", name: "中文黑体 · 微软雅黑", family: '"Microsoft YaHei", sans-serif' },
-    { id: "cjk-serif", name: "中文宋体 · 宋体", family: '"SimSun", serif' }
+    { id: "cjk-serif", name: "中文宋体 · 宋体", family: '"SimSun", serif' },
+    { id: "black", name: "粗黑标题 · Arial Black", family: '"Arial Black", "Microsoft YaHei", sans-serif' },
+    { id: "narrow", name: "紧凑标题 · Arial Narrow", family: '"Arial Narrow", "Microsoft YaHei", sans-serif' },
+    { id: "script", name: "连笔手写 · Segoe Script", family: '"Segoe Script", "KaiTi", cursive' },
+    { id: "light", name: "轻盈细体 · Segoe UI", family: '"Segoe UI", "Microsoft YaHei", sans-serif' }
   ];
   const DEFAULT_CANVAS_TEXT_STYLE = {
     font: "sans", fontSize: 72, fontWeight: "700", italic: false,
@@ -290,6 +294,66 @@
     { id: "editorial", name: "编辑感衬线", style: { ...DEFAULT_CANVAS_TEXT_STYLE, font: "serif", fontWeight: "400", italic: true, letterSpacing: 1 } },
     { id: "handwritten", name: "手写说明", style: { ...DEFAULT_CANVAS_TEXT_STYLE, font: "hand", fontSize: 60, fontWeight: "400" } }
   ];
+
+  const TEMPLATE_TYPOGRAPHY = [
+    { id: "template:brow-step", name: "眉笔 · 粗体步骤", sourceTemplateId: "eyebrow-pencil", page: 0, sourceText: "STEP1", crop: [50, 2, 39, 10],
+      style: { font: "black", fontSize: 80, fontWeight: "400" } },
+    { id: "template:brow-italic", name: "眉笔 · 斜体说明", sourceTemplateId: "eyebrow-pencil", page: 1, sourceText: "Four colors are available for selection", crop: [1, 83, 91, 16],
+      style: { font: "narrow", fontSize: 64, italic: true } },
+    { id: "template:brow-colors", name: "眉笔 · 色号大标题", sourceTemplateId: "eyebrow-pencil", page: 11, sourceText: "5 colors", crop: [0, 0, 58, 24],
+      style: { font: "black", fontSize: 96, fontWeight: "400", italic: true, color: "#503023" } },
+    { id: "template:eye-green", name: "眼影 · 绿色窄体标题", sourceTemplateId: "eyeshadow", page: 4, sourceText: "GREEN HARMONY", crop: [48, 3, 51, 10],
+      style: { font: "narrow", fontSize: 64, fontWeight: "400", color: "#68704b", letterSpacing: 1 } },
+    { id: "template:eye-palette", name: "眼影 · 简洁大写标题", sourceTemplateId: "eyeshadow", page: 6, sourceText: "4-COLOR EYESHADOW PALETTE", crop: [15, 2, 81, 9],
+      style: { font: "narrow", fontSize: 58, color: "#34362e", letterSpacing: 1 } },
+    { id: "template:liner-script", name: "唇线 · 连笔手写", sourceTemplateId: "lip-liner", page: 2, sourceText: "Lipliner", crop: [5, 15, 92, 29],
+      style: { font: "script", fontSize: 80, fontWeight: "400", color: "#bc7e76" } },
+    { id: "template:liner-plump", name: "唇线 · 紧凑产品标题", sourceTemplateId: "lip-liner", page: 12, sourceText: "PLUMP LIP LINER", crop: [20, 8, 68, 14],
+      style: { font: "narrow", fontSize: 80 } },
+    { id: "template:liner-ultra", name: "唇线 · 粉色描边标题", sourceTemplateId: "lip-liner", page: 7, sourceText: "ULTRA LIP LINER", crop: [23, 1, 71, 9],
+      style: { font: "narrow", fontSize: 80, color: "#ed7281", strokeWidth: 2 } },
+    { id: "template:gloss-look", name: "唇蜜 · 光泽描边字", sourceTemplateId: "lip-gloss", page: 0, sourceText: "GLOSSY LOOK", crop: [39, 2, 60, 10],
+      style: { font: "black", fontSize: 76, fontWeight: "400", italic: true, color: "#d89587", strokeWidth: 2 } },
+    { id: "template:gloss-serum", name: "唇蜜 · 深红斜体标题", sourceTemplateId: "lip-gloss", page: 7, sourceText: "BRIGHTENING LIP SERUM", crop: [5, 1, 93, 10],
+      style: { font: "black", fontSize: 66, fontWeight: "400", italic: true, color: "#592d30", strokeWidth: 1.5, strokeColor: "#f5c4b9" } },
+    { id: "template:gloss-shade", name: "唇蜜 · 白色描边色号", sourceTemplateId: "lip-gloss", page: 4, sourceText: "04# RED BEAN", crop: [3, 79, 87, 15],
+      style: { font: "narrow", fontSize: 84, color: "#ffffff", strokeWidth: 1.5, strokeColor: "#81464c" } },
+    { id: "template:gloss-care", name: "唇蜜 · 深红描边标题", sourceTemplateId: "lip-gloss", page: 2, sourceText: "MAKEUP AND LIP CARE", crop: [0, 0, 84, 12],
+      style: { font: "black", fontSize: 72, fontWeight: "400", color: "#572b30", strokeWidth: 2 } },
+    { id: "template:blush-shade", name: "腮红 · 白色色号", sourceTemplateId: "blush", page: 2, sourceText: "07#", crop: [70, 0, 30, 15],
+      style: { font: "sans", fontSize: 96, color: "#ffffff" } },
+    { id: "template:blush-copy", name: "腮红 · 白色说明", sourceTemplateId: "blush", page: 13, sourceText: "Low-saturation warm tone", crop: [7, 5, 84, 16],
+      style: { font: "sans", fontSize: 46, color: "#ffffff" } },
+    { id: "template:metallic-title", name: "闪光口红 · 浓缩粗标题", sourceTemplateId: "temu-f7e0b73525de", page: 4, sourceText: "METALLIC SHINE GLITTER LIPSTICK", crop: [53, 8, 45, 36],
+      style: { font: "display", fontSize: 88, fontWeight: "400", color: "#741e2b" } },
+    { id: "template:metallic-shade", name: "闪光口红 · 粉色色号", sourceTemplateId: "temu-f7e0b73525de", page: 7, sourceText: "#01", crop: [66, 0, 34, 15],
+      style: { font: "black", fontSize: 96, fontWeight: "400", color: "#ee96ae" } },
+    { id: "template:metallic-copy", name: "闪光口红 · 红色大写说明", sourceTemplateId: "temu-f7e0b73525de", page: 6, sourceText: "BRINGING YOU 6 COLORS OF LIP GLOSS", crop: [2, 4, 75, 22],
+      style: { font: "sans", fontSize: 60, color: "#a6242a" } },
+    { id: "template:duo-shade", name: "双头唇彩 · 白色窄体色号", sourceTemplateId: "temu-7abfdc39dc6a", page: 0, sourceText: "#02", crop: [19, 78, 27, 14],
+      style: { font: "narrow", fontSize: 96, color: "#ffffff" } },
+    { id: "template:matte-formula", name: "哑光唇釉 · 黑色卖点标题", sourceTemplateId: "temu-57110c1cd80e", page: 0, sourceText: "COMFORTABLE FORMULA", crop: [43, 30, 54, 13],
+      style: { font: "sans", fontSize: 70 } },
+    { id: "template:matte-shade", name: "哑光唇釉 · 暖棕斜体色号", sourceTemplateId: "temu-57110c1cd80e", page: 4, sourceText: "#02", crop: [28, 77, 60, 20],
+      style: { font: "sans", fontSize: 100, fontWeight: "400", italic: true, color: "#a86a63" } },
+    { id: "template:matte-finish", name: "哑光唇釉 · 白色粗标题", sourceTemplateId: "temu-57110c1cd80e", page: 3, sourceText: "MATTE FINISH", crop: [53, 54, 46, 12],
+      style: { font: "black", fontSize: 72, fontWeight: "400", color: "#ffffff" } },
+    { id: "template:glossy-note", name: "亮面唇釉 · 灰色细体说明", sourceTemplateId: "temu-79e4099d23ce", page: 2, sourceText: "NO FILTER SHOT FROM HD", crop: [43, 4, 53, 18],
+      style: { font: "light", fontSize: 46, fontWeight: "300", color: "#747474", letterSpacing: 0.5 } },
+    { id: "template:velvet-number", name: "丝绒唇釉 · 白色细体编号", sourceTemplateId: "temu-79a645d3791e", page: 0, sourceText: "04", crop: [3, 81, 26, 18],
+      style: { font: "light", fontSize: 100, fontWeight: "300", color: "#ffffff" } },
+    { id: "template:balm-shade", name: "润唇膏 · 斜体描边色号", sourceTemplateId: "temu-5f2a2fc47cb9", page: 1, sourceText: "04# Oolong peach color", crop: [48, 36, 51, 21],
+      style: { font: "narrow", fontSize: 78, italic: true, color: "#ffffff", strokeWidth: 1.5, strokeColor: "#bf7c7b" } }
+  ];
+
+  function getTemplateTextStyles(templates = []) {
+    return TEMPLATE_TYPOGRAPHY.map((entry) => {
+      const template = templates.find((item) => item.id === entry.sourceTemplateId && item.enabled !== false);
+      const referenceUrl = template?.pages?.[entry.page];
+      return referenceUrl ? { ...entry, match: "approximate", sourceTemplateTitle: template.title, referenceUrl,
+        style: { ...DEFAULT_CANVAS_TEXT_STYLE, ...entry.style } } : null;
+    }).filter(Boolean);
+  }
 
   function drawTemplateCanvasText(drawing, item, outputSize = 1024) {
     const style = { ...DEFAULT_CANVAS_TEXT_STYLE, ...item.textStyle };
@@ -351,18 +415,32 @@
     return canvas.toDataURL("image/png");
   }
 
-  function renderCanvasTextEditor(layer, savedStyles = []) {
+  function textStyleReference(entry) {
+    if (!entry?.referenceUrl) return null;
+    return { sourceTemplateId: entry.sourceTemplateId, sourceTemplateTitle: entry.sourceTemplateTitle,
+      referenceUrl: entry.referenceUrl, crop: [...entry.crop], sourceText: entry.sourceText,
+      match: entry.match, sourceAdjusted: Boolean(entry.sourceAdjusted) };
+  }
+
+  function renderTextStyleSource(source) {
+    return source ? `<p class="template-apply-layer-source" data-text-template-source>参考：${escapeHtml(source.sourceTemplateTitle)}${source.sourceAdjusted ? " · 已调整" : ""} · 近似匹配 · <a href="${escapeHtml(source.referenceUrl)}" target="_blank" rel="noopener">查看原图</a></p>` : "";
+  }
+
+  function renderCanvasTextEditor(layer, savedStyles = [], templateStyles = []) {
     const style = { ...DEFAULT_CANVAS_TEXT_STYLE, ...layer.textStyle };
+    const source = layer.textStyleSource || [...templateStyles, ...savedStyles].find((entry) => entry.id === layer.textStyleId && entry.referenceUrl);
     const disabled = layer.locked ? " disabled" : "";
     return `<section class="template-apply-layer-editor template-apply-text-editor" data-layer-editor="${escapeHtml(layer.id)}">
       <div class="template-apply-layer-editor-heading"><strong>文字图层</strong><small>随时修改内容</small></div>
       <label>文字内容<textarea rows="3" maxlength="500" data-text-content${disabled}>${escapeHtml(layer.text)}</textarea></label>
-      <label>文字样式<select data-text-style${disabled}><option value="">自定义样式</option>${[...CANVAS_TEXT_PRESETS, ...savedStyles].map((entry) => `<option value="${escapeHtml(entry.id)}"${entry.id === layer.textStyleId ? " selected" : ""}>${escapeHtml(entry.name)}</option>`).join("")}</select></label>
+      <label>文字样式<select data-text-style${disabled}><option value="">自定义样式</option>${[...CANVAS_TEXT_PRESETS, ...templateStyles, ...savedStyles].map((entry) => `<option value="${escapeHtml(entry.id)}"${entry.id === layer.textStyleId ? " selected" : ""}>${escapeHtml(entry.name)}${entry.match === "approximate" ? "（近似）" : ""}</option>`).join("")}</select></label>
+      <button type="button" data-text-library-open>打开模板字体库</button>
+      ${renderTextStyleSource(source)}
       <label>字体<select data-text-font${disabled}>${CANVAS_TEXT_FONTS.map((entry) => `<option value="${entry.id}"${entry.id === style.font ? " selected" : ""}>${entry.name}</option>`).join("")}</select></label>
       <div class="template-apply-text-fields">
         <label>字号上限<input type="number" min="8" max="512" step="1" data-text-size value="${style.fontSize}"${disabled}></label>
         <label>文字颜色<input type="color" data-text-color value="${style.color}"${disabled}></label>
-        <label>字重<select data-text-weight${disabled}><option value="400"${style.fontWeight === "400" ? " selected" : ""}>常规</option><option value="700"${style.fontWeight === "700" ? " selected" : ""}>加粗</option></select></label>
+        <label>字重<select data-text-weight${disabled}><option value="300"${style.fontWeight === "300" ? " selected" : ""}>细体</option><option value="400"${style.fontWeight === "400" ? " selected" : ""}>常规</option><option value="700"${style.fontWeight === "700" ? " selected" : ""}>加粗</option></select></label>
         <label>字距<input type="number" min="-5" max="30" data-text-spacing value="${style.letterSpacing}"${disabled}></label>
         <label>对齐<select data-text-align${disabled}>${[["left", "左对齐"], ["center", "居中"], ["right", "右对齐"]].map(([value, name]) => `<option value="${value}"${style.align === value ? " selected" : ""}>${name}</option>`).join("")}</select></label>
         <label>行距<select data-text-line-height${disabled}>${[1, 1.25, 1.5].map((value) => `<option value="${value}"${Number(style.lineHeight) === value ? " selected" : ""}>${value} 倍</option>`).join("")}</select></label>
@@ -397,8 +475,8 @@
     }).join("");
   }
 
-  function renderTemplateLayerEditor(layer, savedStyles = []) {
-    if (layer?.type === "text") return renderCanvasTextEditor(layer, savedStyles);
+  function renderTemplateLayerEditor(layer, savedStyles = [], templateStyles = []) {
+    if (layer?.type === "text") return renderCanvasTextEditor(layer, savedStyles, templateStyles);
     if (!layer || layer.type === "background") {
       return '<div class="template-apply-layer-editor-empty">选择一个素材图层后，可调整大小、层级并单独生成。</div>';
     }
@@ -813,6 +891,9 @@
       selectedCanvasLayerIds: savedCanvasDraft?.selectedCanvasLayerIds || {},
       materialSourceId: "all",
       textStyles: savedCanvasDraft?.textStyles || [],
+      libraryKind: "images",
+      fontSourceId: "all",
+      fontPreviewText: "ABCD",
       lipColorMode: "keep",
       lipColorValue: "",
       lipPanels: Array.from({ length: 4 }, () => ({ mode: "keep", value: "" })),
@@ -857,6 +938,11 @@
     const canvasPaste = root.querySelector("#templateApplyCanvasPaste");
     const canvasUpload = root.querySelector("#templateApplyCanvasUpload");
     const canvasText = root.querySelector("#templateApplyCanvasText");
+    const imageLibrary = root.querySelector("#templateApplyImageLibrary");
+    const fontLibrary = root.querySelector("#templateApplyFontLibrary");
+    const fontSource = root.querySelector("#templateApplyFontSource");
+    const fontPreview = root.querySelector("#templateApplyFontPreview");
+    const fontCards = root.querySelector("#templateApplyFontCards");
     let copiedCanvasLayer = null;
     const productInput = root.querySelector("#templateApplyProductInput");
     const productName = root.querySelector("#templateApplyProductName");
@@ -1050,6 +1136,47 @@
         });
       });
       return entries;
+    }
+
+    function fontLibraryStyles() {
+      return [...CANVAS_TEXT_PRESETS.map((entry) => ({ ...entry, match: "built-in" })),
+        ...getTemplateTextStyles(allTemplates), ...state.get().textStyles.map((entry) => ({ ...entry, personal: true }))];
+    }
+
+    function renderFontCards() {
+      const current = state.get();
+      const context = selectedCanvasContext();
+      const styles = fontLibraryStyles().filter((entry) => current.fontSourceId === "all"
+        || (current.fontSourceId === "mine" ? entry.personal : entry.sourceTemplateId === current.fontSourceId));
+      if (current.libraryKind === "fonts") setMaterialCount.textContent = `${styles.length} 项`;
+      fontCards.innerHTML = styles.length ? styles.map((entry) => {
+        const style = { ...DEFAULT_CANVAS_TEXT_STYLE, ...entry.style };
+        const color = parseInt(style.color.slice(1), 16);
+        const light = ((color >> 16) & 255) * 0.3 + ((color >> 8) & 255) * 0.59 + (color & 255) * 0.11 > 170;
+        const preview = canvasTextPreview({ text: current.fontPreviewText || "ABCD", width: 100, height: 36,
+          textStyle: { ...style, fontSize: 180, align: "center" } });
+        return `<article class="template-apply-font-card">
+          <button type="button" data-template-type-style="${escapeHtml(entry.id)}"${context.layer?.type === "text" && context.layer.locked ? " disabled" : ""}>
+            <img src="${preview}" alt="${escapeHtml(entry.name)} 字体预览" style="background:${light ? "#55484a" : "#ffffff"}">
+            <strong>${escapeHtml(entry.name)}</strong>
+            <small>${entry.personal ? "我的样式 · " : ""}${entry.match === "approximate" ? "近似匹配" : "可编辑样式"}</small>
+          </button>
+          ${entry.referenceUrl ? `<a class="template-apply-font-reference" href="${escapeHtml(entry.referenceUrl)}" target="_blank" rel="noopener" aria-label="查看 ${escapeHtml(entry.sourceText)} 原图参考"><svg viewBox="${entry.crop.join(" ")}" aria-hidden="true"><image href="${escapeHtml(entry.referenceUrl)}" x="0" y="0" width="100" height="100"/></svg><span>原图：${escapeHtml(entry.sourceText)}</span></a>` : ""}
+        </article>`;
+      }).join("") : '<p class="template-apply-set-material-empty">暂无可复用的文字样式；只含产品照片或包装标识的模板不生成标题样式。</p>';
+    }
+
+    function renderFontLibrary() {
+      const current = state.get();
+      imageLibrary.hidden = current.libraryKind === "fonts";
+      fontLibrary.hidden = current.libraryKind !== "fonts";
+      root.querySelectorAll("[data-canvas-library]").forEach((button) => button.setAttribute("aria-pressed", String(button.dataset.canvasLibrary === current.libraryKind)));
+      fontSource.innerHTML = '<option value="all">全部字体样式</option><option value="mine">我的样式</option>'
+        + allTemplates.filter((template) => template.enabled !== false).map((template) => `<option value="${escapeHtml(template.id)}">${escapeHtml(template.title)}</option>`).join("");
+      fontSource.value = current.fontSourceId;
+      fontPreview.value = current.fontPreviewText;
+      if (current.libraryKind === "fonts") renderFontCards();
+      else setMaterialCount.textContent = `${availableMaterials().length} 项`;
     }
 
     function getCanvasLayers(template, pageIndex) {
@@ -1309,7 +1436,7 @@
       setCanvasImage.alt = `${workspace.title} 第 ${workspace.index + 1} 张`;
       setCanvasLabel.textContent = `${canvasDocument.name} · 1024 × 1024`;
       setLayerList.innerHTML = workspace.layers;
-      setLayerEditor.innerHTML = renderTemplateLayerEditor(layers.find((layer) => layer.id === current.selectedCanvasLayerIds?.[key]), current.textStyles);
+      setLayerEditor.innerHTML = renderTemplateLayerEditor(layers.find((layer) => layer.id === current.selectedCanvasLayerIds?.[key]), current.textStyles, getTemplateTextStyles(allTemplates));
       const providerSelect = setLayerEditor.querySelector("[data-layer-provider]");
       const modelSelect = setLayerEditor.querySelector("[data-layer-model]");
       imageModelSelection?.mountProviderSelector?.(providerSelect);
@@ -1321,6 +1448,7 @@
       canvasPaste.disabled = !copiedCanvasLayer;
       setFooterStatus.textContent = canvasStorageMessage || "白底画布 · 支持 Ctrl+C / Ctrl+V 跨画布复制素材";
       setCanvas.dataset.pageIndex = String(workspace.index);
+      renderFontLibrary();
     }
 
     function openTemplateWorkspace(id) {
@@ -1936,11 +2064,11 @@
       renderSetWorkspace(template, pageIndex);
     });
     canvasOpen.addEventListener("click", () => openTemplateWorkspace());
-    canvasText.addEventListener("click", () => {
+    function addCanvasText(style = DEFAULT_CANVAS_TEXT_STYLE, text = "输入文字", styleId = "clean", source = null) {
       const context = selectedCanvasContext();
       const layer = {
-        id: crypto.randomUUID(), type: "text", name: "文字图层", text: "输入文字",
-        textStyle: { ...DEFAULT_CANVAS_TEXT_STYLE }, textStyleId: "clean",
+        id: crypto.randomUUID(), type: "text", name: "文字图层", text,
+        textStyle: { ...DEFAULT_CANVAS_TEXT_STYLE, ...style }, textStyleId: styleId, textStyleSource: textStyleReference(source),
         x: 10, y: 10, width: 60, height: 24, editable: true,
         visible: true, locked: false, scalePercent: 100
       };
@@ -1949,6 +2077,33 @@
       renderSetWorkspace(context.template, context.pageIndex);
       setLayerEditor.querySelector("[data-text-content]").focus();
       setLayerEditor.querySelector("[data-text-content]").select();
+    }
+    canvasText.addEventListener("click", () => addCanvasText());
+    root.querySelectorAll("[data-canvas-library]").forEach((button) => button.addEventListener("click", () => {
+      state.update({ libraryKind: button.dataset.canvasLibrary });
+      renderFontLibrary();
+    }));
+    fontSource.addEventListener("change", () => {
+      state.update({ fontSourceId: fontSource.value });
+      renderFontCards();
+    });
+    fontPreview.addEventListener("input", () => {
+      state.update({ fontPreviewText: fontPreview.value });
+      renderFontCards();
+    });
+    fontCards.addEventListener("click", (event) => {
+      const button = event.target.closest("[data-template-type-style]");
+      if (!button) return;
+      const entry = fontLibraryStyles().find((style) => style.id === button.dataset.templateTypeStyle);
+      if (!entry) return;
+      const context = selectedCanvasContext();
+      if (context.layer?.type === "text") {
+        if (context.layer.locked) return;
+        updateCanvasLayer(context.template, context.pageIndex, context.layer.id, {
+          textStyle: { ...DEFAULT_CANVAS_TEXT_STYLE, ...entry.style }, textStyleId: entry.id, textStyleSource: textStyleReference(entry)
+        });
+      } else addCanvasText(entry.style, state.get().fontPreviewText || "ABCD", entry.id, entry);
+      setFooterStatus.textContent = entry.style.color === "#ffffff" ? "已应用白字样式，适合搭配深色背景。" : "字体样式已应用，文字内容仍可自由编辑。";
     });
     canvasNew.addEventListener("click", () => {
       const current = state.get();
@@ -2100,8 +2255,8 @@
           return;
         }
         if (event.target.matches("[data-text-style]")) {
-          const preset = [...CANVAS_TEXT_PRESETS, ...state.get().textStyles].find((entry) => entry.id === event.target.value);
-          if (preset) updateCanvasLayer(textContext.template, textContext.pageIndex, textContext.layer.id, { textStyle: { ...preset.style }, textStyleId: preset.id });
+          const preset = fontLibraryStyles().find((entry) => entry.id === event.target.value);
+          if (preset) updateCanvasLayer(textContext.template, textContext.pageIndex, textContext.layer.id, { textStyle: { ...preset.style }, textStyleId: preset.id, textStyleSource: textStyleReference(preset) });
           return;
         }
         const textFields = [
@@ -2116,8 +2271,14 @@
           const [key, , min, max] = field;
           if (min !== undefined && (event.target.value === "" || !Number.isFinite(Number(event.target.value)))) return;
           const value = event.target.type === "checkbox" ? event.target.checked : min !== undefined ? Math.max(min, Math.min(max, Number(event.target.value))) : event.target.value;
-          const next = updateCanvasLayer(textContext.template, textContext.pageIndex, textContext.layer.id, { textStyle: { ...textContext.layer.textStyle, [key]: value }, textStyleId: "" }, { render: false });
+          const source = textContext.layer.textStyleSource || textStyleReference(fontLibraryStyles().find((entry) => entry.id === textContext.layer.textStyleId));
+          const next = updateCanvasLayer(textContext.template, textContext.pageIndex, textContext.layer.id, {
+            textStyle: { ...textContext.layer.textStyle, [key]: value }, textStyleId: "",
+            textStyleSource: source ? { ...source, sourceAdjusted: true } : null
+          }, { render: false });
           setLayerEditor.querySelector("[data-text-style]").value = "";
+          const sourceNote = setLayerEditor.querySelector("[data-text-template-source]");
+          if (sourceNote) sourceNote.outerHTML = renderTextStyleSource(next.textStyleSource);
           renderCanvasLayerGeometry(next);
           return;
         }
@@ -2158,6 +2319,13 @@
       if (referenceInput?.files?.[0]) applyLayerReferenceFile(referenceInput.files[0], referenceInput.dataset.layerReference);
     });
     setLayerEditor.addEventListener("click", (event) => {
+      if (event.target.closest("[data-text-library-open]")) {
+        state.update({ libraryKind: "fonts" });
+        renderFontLibrary();
+        imageLibrary.parentElement.scrollTop = 0;
+        fontPreview.focus();
+        return;
+      }
       if (event.target.closest("[data-text-style-save]")) {
         const context = selectedCanvasContext();
         if (context.layer?.type !== "text" || context.layer.locked) return;
@@ -2167,7 +2335,9 @@
           return;
         }
         const existing = state.get().textStyles.find((entry) => entry.name === name);
-        const preset = { id: existing?.id || crypto.randomUUID(), name, style: { ...context.layer.textStyle } };
+        const source = context.layer.textStyleSource || textStyleReference(fontLibraryStyles().find((entry) => entry.id === context.layer.textStyleId));
+        const preset = { id: existing?.id || crypto.randomUUID(), name, style: { ...context.layer.textStyle },
+          ...textStyleReference(source) };
         state.update({ textStyles: [...state.get().textStyles.filter((entry) => entry.id !== preset.id), preset] });
         updateCanvasLayer(context.template, context.pageIndex, context.layer.id, { textStyleId: preset.id });
         setLayerEditor.querySelector(".template-apply-text-status").textContent = "样式已保存，可在其他文字图层和画布中复用。";
@@ -2513,6 +2683,7 @@
     addTemplateShade,
     removeTemplateShade,
     renderShadeList,
+    getTemplateTextStyles,
     templates: IMPORTED_TEMPLATES
   };
   global.FrameTemplateApply = api;

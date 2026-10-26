@@ -13,15 +13,16 @@ const templates = [
 ];
 const outputDir = process.env.CANVAS_QA_DIR || path.join(os.tmpdir(), "frame-independent-canvas-qa");
 const previewMode = process.argv.includes("--preview");
+const realLibrary = previewMode || process.argv.includes('--fonts');
 
 async function run() {
   fs.mkdirSync(outputDir, { recursive: true });
-  const servedTemplates = previewMode
+  const servedTemplates = realLibrary
     ? require("../../templateApply.js").mergeTemplateLibraries(require("../../templateApply.js").templates, JSON.parse(fs.readFileSync(path.join(root, "assets/template-apply/library.json"), "utf8")).templates)
     : templates;
   const server = http.createServer((req, res) => {
     const name = new URL(req.url, "http://localhost").pathname;
-    if (previewMode && name.startsWith('/assets/template-apply/')) {
+    if (realLibrary && name.startsWith('/assets/template-apply/')) {
       const assetRoot = path.join(root, 'assets/template-apply');
       const file = path.resolve(root, '.' + decodeURIComponent(name));
       if (!file.startsWith(assetRoot + path.sep) || !fs.existsSync(file)) { res.statusCode = 404; return res.end(); }
@@ -67,6 +68,11 @@ async function run() {
   const copyPaste = (type) => page.evaluate((type) => document.querySelector('#templateApplySetCanvas').dispatchEvent(new ClipboardEvent(type, { bubbles: true, cancelable: true, clipboardData: new DataTransfer() })), type);
   try {
     await page.goto(url);
+    if (process.argv.includes('--fonts')) {
+      await require('./verifyTemplateTypography')(page, outputDir);
+      assert.deepEqual(errors, [], 'font library must not raise browser exceptions');
+      return;
+    }
     if (process.argv.includes('--text')) {
       await require('./verifyCanvasText')(page, outputDir);
       assert.deepEqual(errors, [], 'text canvas must not raise browser exceptions');
