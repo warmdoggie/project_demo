@@ -831,3 +831,38 @@ html[data-ui="mint"] body .prototype-select-menu [role=option][aria-selected=tru
   html[data-ui="mint"] body #singleConversationForm .single-conversation-attachment-tools { display:flex; flex:1; min-width:0; flex-wrap:wrap; align-items:center; gap:6px; }
   html[data-ui="mint"] body #singleConversationSubmit { align-self:flex-end; }
 }
+
+/* Match navigation and the template library to the mint workspace. */
+html[data-ui="mint"] body .app-dock .nav-item.active,
+html[data-ui="mint"] body .app-dock .nav-item.active:hover { background:#c5e9dc; color:#285a45; border-color:transparent; box-shadow:none; }
+html[data-ui="mint"] body .app-dock .nav-item.active .nav-icon { color:#285a45; }
+html[data-ui="mint"] body #templateApplyView { overflow:visible; min-height:0; font-family:"Segoe UI Variable Text","Segoe UI","PingFang SC","Microsoft YaHei UI",sans-serif; }
+html[data-ui="mint"] body #templateApplyView .template-apply-shell { width:100%; max-width:1400px; margin:0 auto; }
+html[data-ui="mint"] body #templateApplyView .template-apply-content { display:flex; flex-direction:column; gap:24px; padding:0 0 32px; }
+html[data-ui="mint"] body #templateApplyView .template-apply-categories { position:static; display:grid; grid-template-columns:minmax(0,1fr) auto auto; align-items:center; gap:8px; width:100%; padding:0; }
+html[data-ui="mint"] body #templateApplyFilters { order:0; display:flex; flex-direction:row; justify-content:flex-start; align-items:center; gap:4px; width:fit-content; padding:4px; border-radius:14px; background:#ffffff80; }
+html[data-ui="mint"] body #templateApplyFilters button { min-width:56px; min-height:34px; padding:7px 15px; border:0; border-radius:10px; background:transparent; color:#66796e; font-size:14px; font-weight:400; line-height:20px; white-space:nowrap; box-shadow:none; }
+html[data-ui="mint"] body #templateApplyFilters button:hover { background:#e2efe7; color:#285a45; }
+html[data-ui="mint"] body #templateApplyFilters button.is-active { background:#bfe6d7; color:#24563f; font-weight:600; }
+html[data-ui="mint"] body #templateApplyView .template-apply-refresh { order:1; width:auto; min-height:38px; margin:0; padding:8px 16px; border:1px solid #d7e4dc; border-radius:12px; background:#ffffffb3; color:#466253; font-size:13px; line-height:20px; font-weight:500; white-space:nowrap; box-shadow:none; }
+html[data-ui="mint"] body #templateApplyView #templateApplyCanvasOpen { background:#dcd2ef; border-color:transparent; color:#57466e; }
+html[data-ui="mint"] body #templateApplyView .template-apply-refresh:hover:not(:disabled) { background:#d8eee2; color:#285a45; }
+html[data-ui="mint"] body #templateApplyRefreshStatus { order:2; grid-column:1 / -1; min-height:0; margin:0; color:#6c7f73; font-size:12px; line-height:1.5; }
+html[data-ui="mint"] body #templateApplyRefreshStatus:empty { display:none; }
+html[data-ui="mint"] body #templateApplyView .template-apply-library { width:100%; padding:0; }
+html[data-ui="mint"] body #templateApplyGallery { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:16px; padding:0; }
+html[data-ui="mint"] body #templateApplyGallery .template-apply-gallery-item { aspect-ratio:1; margin:0; border-radius:16px; background:#ffffffb3; }
+html[data-ui="mint"] body #templateApplyGallery .template-apply-gallery-item img { width:100%; height:100%; object-fit:contain; }
+html[data-ui="mint"] body #templateApplyGallery .template-apply-gallery-item::after { border-radius:inherit; }
+html[data-ui="mint"] body #templateApplyGallery .template-apply-gallery-item.is-selected::after { border:2px solid #72b399; box-shadow:none; }
+@media(max-width:1000px) {
+  html[data-ui="mint"] body #templateApplyGallery { grid-template-columns:repeat(3,minmax(0,1fr)); gap:12px; }
+}
+@media(max-width:700px) {
+  html[data-ui="mint"] body #templateApplyView .template-apply-categories { display:flex; flex-wrap:wrap; gap:10px; }
+  html[data-ui="mint"] body #templateApplyFilters { width:100%; }
+  html[data-ui="mint"] body #templateApplyFilters button { flex:1; min-width:0; padding:7px 10px; font-size:13px; }
+  html[data-ui="mint"] body #templateApplyRefreshStatus { flex-basis:100%; }
+  html[data-ui="mint"] body #templateApplyGallery { grid-template-columns:repeat(2,minmax(0,1fr)); gap:10px; }
+  html[data-ui="mint"] body #templateApplyView .template-apply-refresh { padding:8px 12px; }
+}
