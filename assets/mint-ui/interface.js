@@ -149,6 +149,12 @@
 
   const bar = document.createElement('div'); bar.className = 'mint-task-bar'; bar.hidden = true;
   $('.topbar').after(bar);
+  const conversationBack = $('.single-conversation-page-head [data-back]');
+  conversationBack.classList.add('mint-conversation-back');
+  conversationBack.textContent = '←';
+  conversationBack.title = '返回主页';
+  conversationBack.setAttribute('aria-label', '返回主页');
+  $('#pageTitle').parentElement.prepend(conversationBack);
   const visibility = button('隐藏任务栏', 'mint-task-visibility', () => { tasksHidden = !tasksHidden; setPanel(false); signature = ''; syncTasks(); });
   visibility.hidden = true; $('.topbar-actions').prepend(visibility);
   let tasksHidden = false, panelOpen = false, position = null, signature = '', toggle = null;
@@ -202,8 +208,14 @@
   }
   function syncTasks() {
     const group = source();
+    if (document.body.dataset.view === 'singleConversation') {
+      if (bar.parentElement !== $('.topbar')) $('.topbar-actions').before(bar);
+    } else if (bar.parentElement === $('.topbar')) $('.topbar').after(bar);
     visibility.hidden = !group; bar.hidden = !group || tasksHidden;
     visibility.textContent = tasksHidden ? '显示任务栏' : '隐藏任务栏';
+    visibility.title = visibility.textContent;
+    visibility.setAttribute('aria-label', visibility.textContent);
+    visibility.setAttribute('aria-pressed', String(tasksHidden));
     document.body.classList.toggle('mint-has-tasks', Boolean(group));
     document.querySelectorAll('[data-generation-task-group]').forEach(node => node.classList.toggle('mint-active-group', node === group));
     if (!group) { setPanel(false); signature = ''; return; }
@@ -234,6 +246,8 @@
         tabs.append(tab);
       });
       const add = button('＋ 新建', 'mint-task-add', () => { source()?.querySelector('[data-task-group-new],[data-suite-new-task]')?.click(); setPanel(false); });
+      add.title = '新建任务';
+      add.setAttribute('aria-label', '新建任务');
       add.disabled = !addSource || addSource.disabled;
       toggle = button(`全部任务 · ${entries.length}`, 'mint-task-toggle', () => setPanel(!panelOpen));
       toggle.setAttribute('aria-expanded', String(panelOpen));

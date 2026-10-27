@@ -745,3 +745,39 @@ html[data-ui="mint"] body .single-conversation-dock { width:min(800px,100%); mar
 }
 /* Keep the original renderer's scrollTop-based follow behavior for real conversation rounds. */
 html[data-ui="mint"] body .single-conversation-thread:not(:empty) { height:auto; max-height:max(260px,calc(100dvh - 380px)); overflow-y:auto; overflow-x:hidden; }
+
+/* One quiet toolbar for the conversation workspace. */
+html[data-ui="mint"] body .mint-conversation-back { display:none; }
+html[data-ui="mint"] body[data-view="singleConversation"] .single-conversation-page-head { display:none; }
+html[data-ui="mint"] body[data-view="singleConversation"] .topbar { height:auto; min-height:64px; padding:14px 0; margin-bottom:24px; gap:24px; border-bottom:1px solid #dce6e080; }
+html[data-ui="mint"] body[data-view="singleConversation"] .topbar > div:first-child { display:flex; align-items:center; gap:10px; flex:none; }
+html[data-ui="mint"] body[data-view="singleConversation"] #pageTitle { font-size:15px; letter-spacing:0; white-space:nowrap; }
+html[data-ui="mint"] body[data-view="singleConversation"] .topbar .mint-conversation-back { display:grid; place-items:center; width:30px; height:30px; padding:0; border:0; border-radius:50%; background:transparent; font-size:19px; color:#53685e; }
+html[data-ui="mint"] body[data-view="singleConversation"] .topbar .mint-conversation-back:hover { background:#ffffffb3; }
+html[data-ui="mint"] body[data-view="singleConversation"] .topbar .mint-task-bar { flex:1; min-width:0; width:auto; margin:0; gap:8px; }
+html[data-ui="mint"] body[data-view="singleConversation"] .topbar .mint-task-tabs { flex:0 1 auto; gap:4px; padding:3px; border-radius:12px; background:#ffffff5c; }
+html[data-ui="mint"] body[data-view="singleConversation"] .topbar .mint-task-tab { max-width:144px; min-width:0; height:30px; padding:0 12px; border:0; border-radius:9px; background:transparent; font-size:12px; color:#738078; text-overflow:ellipsis; overflow:hidden; }
+html[data-ui="mint"] body[data-view="singleConversation"] .topbar .mint-task-tab[aria-current="true"] { background:#bfe8dc; color:#244d3d; font-weight:600; }
+html[data-ui="mint"] body[data-view="singleConversation"] .topbar .mint-task-tab:hover { background:#dceee7; color:#244d3d; }
+html[data-ui="mint"] body[data-view="singleConversation"] .topbar .mint-task-add { width:30px; height:30px; padding:0; font-size:0; border:0; border-radius:9px; background:#e3daf1; color:#65517e; }
+html[data-ui="mint"] body[data-view="singleConversation"] .topbar .mint-task-add::before { content:'+'; font-size:20px; font-weight:400; }
+html[data-ui="mint"] body[data-view="singleConversation"] .topbar .mint-task-toggle { height:30px; padding:0 10px; border:0; background:transparent; font-size:12px; color:#60746a; }
+html[data-ui="mint"] body[data-view="singleConversation"] .topbar .mint-task-toggle:hover { background:#ffffff80; }
+html[data-ui="mint"] body[data-view="singleConversation"] .topbar-actions { margin-left:auto; flex:none; gap:8px; }
+html[data-ui="mint"] body[data-view="singleConversation"] .topbar .mint-task-visibility { display:grid; place-items:center; width:30px; height:30px; padding:0; font-size:0; border-radius:50%; }
+html[data-ui="mint"] body[data-view="singleConversation"] .topbar .mint-task-visibility:hover { background:#ffffff80; }
+html[data-ui="mint"] body[data-view="singleConversation"] .topbar .mint-task-visibility::before { content:''; width:16px; height:16px; background:center/16px no-repeat url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%2360746a' stroke-width='1.5' stroke-linecap='round'%3E%3Cpath d='M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12Z'/%3E%3Ccircle cx='12' cy='12' r='3'/%3E%3C/svg%3E"); }
+html[data-ui="mint"] body[data-view="singleConversation"] .topbar .mint-task-visibility[aria-pressed="true"] { background:#e3daf1; }
+html[data-ui="mint"] body[data-view="singleConversation"] .topbar .status-pill { padding:0; width:8px; height:8px; overflow:hidden; background:transparent; font-size:0; }
+html[data-ui="mint"] body[data-view="singleConversation"] .topbar .status-pill i { flex:none; margin:0; }
+@media(max-width:1100px) {
+  html[data-ui="mint"] body[data-view="singleConversation"] .topbar { flex-wrap:wrap; column-gap:12px; row-gap:10px; }
+  html[data-ui="mint"] body[data-view="singleConversation"] .topbar .mint-task-bar { order:3; flex-basis:100%; max-width:100%; }
+  html[data-ui="mint"] body[data-view="singleConversation"] .topbar .mint-task-tabs { flex:1; min-width:0; }
+  html[data-ui="mint"] body[data-view="singleConversation"] .topbar .mint-task-tab { flex:1; }
+}
+@media(max-width:480px) {
+  html[data-ui="mint"] body[data-view="singleConversation"] .topbar .mint-task-tab { padding:0 7px; }
+  html[data-ui="mint"] body[data-view="singleConversation"] .topbar .mint-task-toggle { padding:0 4px; font-size:11px; }
+  html[data-ui="mint"] body[data-view="singleConversation"] .topbar .mint-task-bar { gap:4px; }
+}
