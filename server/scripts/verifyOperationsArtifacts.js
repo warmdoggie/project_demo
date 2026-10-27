@@ -1605,6 +1605,10 @@ MIHOMO_INSPECTION_FAIL=${options.mihomoInspectionFails ? "true" : "false"}
 TUN_READY_AFTER=${options.tunReadyAfter || 1}
 MIHOMO_TLS_READY_AFTER=${options.mihomoTlsReadyAfter || 1}
 FAIL_MIHOMO_TLS=${options.failMihomoTls || "none"}
+CONTAINER_TLS_READY_AFTER=${options.containerTlsReadyAfter || 1}
+FAIL_CONTAINER_TLS=${options.failContainerTls ? "true" : "false"}
+WRONG_RECOVERED_IDENTITY=${options.wrongRecoveredIdentity ? "true" : "false"}
+WRONG_RECOVERED_HEALTH=${options.wrongRecoveredHealth ? "true" : "false"}
 STATE_FAIL=${options.stateFail ? "true" : "false"}
 STATE_OWNERSHIP=${options.stateOwnership || "root:root"}
 STATE_MODE=${options.stateMode || "600"}
@@ -1654,9 +1658,17 @@ docker() {
     if [[ "$FAIL_HEALTH" == all || ( "$FAIL_HEALTH" == new && "$RUNNING_SHA" == "$EXPECTED_SHA" && "$*" == *frame-app* ) ]]; then printf 'unhealthy\\n'; else printf 'healthy\\n'; fi
     return
   fi
-  if [[ "$1" == inspect && "$*" == *frame-app* ]]; then printf '%s\\n' "$RUNNING_SHA"; return; fi
+  if [[ "$1" == inspect && "$*" == *frame-app* ]]; then
+    if [[ "$WRONG_RECOVERED_IDENTITY" == true && "$RUNNING_SHA" == "$OLD_SHA" ]]; then printf '%s\\n' "$EXPECTED_SHA"; else printf '%s\\n' "$RUNNING_SHA"; fi
+    return
+  fi
   if [[ "\${1:-} \${2:-} \${3:-} \${4:-} \${5:-}" == "exec -i frame-app node -e" ]]; then command node -e "$6" "$7"; return; fi
   if [[ "$1 $2 $3 $4" == "exec frame-app printenv APP_VERSION" ]]; then printf '%s\\n' "$RUNNING_SHA"; return; fi
+  if [[ "$1 $2 $3 $4" == "exec frame-app node -e" && "$*" == *"api.apimart.ai"* ]]; then
+    container_tls_calls="$(grep -c '^docker:exec frame-app node -e.*api.apimart.ai' "$EVENT_FILE")"
+    if (( container_tls_calls < CONTAINER_TLS_READY_AFTER )) || [[ "$FAIL_CONTAINER_TLS" == true ]]; then return 1; fi
+    return 0
+  fi
 }
 curl() {
   printf 'curl:%s\\n' "$*" >> "$EVENT_FILE"
@@ -1666,7 +1678,9 @@ curl() {
     if [[ "$FAIL_MIHOMO_TLS" == all || ( "$FAIL_MIHOMO_TLS" == new && "$RUNNING_SHA" == "$EXPECTED_SHA" ) ]]; then return 1; fi
     return 0
   fi
-  if [[ "$FAIL_LOOPBACK" == true && "$*" == *"http://127.0.0.1:3000/api/health"* ]]; then
+  if [[ "$WRONG_RECOVERED_HEALTH" == true && "$RUNNING_SHA" == "$OLD_SHA" ]]; then
+    printf '{"success":true,"data":{"status":"ok","version":"%s"}}\\n' "$EXPECTED_SHA"
+  elif [[ "$FAIL_LOOPBACK" == true && "$*" == *"http://127.0.0.1:3000/api/health"* ]]; then
     printf '{"success":true,"data":{"status":"ok","version":"%s"}}\\n' "$OLD_SHA"
   else
     printf '{"success":true,"data":{"status":"ok","version":"%s"}}\\n' "$RUNNING_SHA"
@@ -1865,6 +1879,50 @@ function verifyReleaseRuntime(temporaryRoot) {
     `An authorized release must wait for Mihomo DNS/TLS readiness instead of failing after TUN creation: ${delayedTls.result.stderr}`);
   assert((delayedTls.events.match(/curl:.*https:\/\/api\.apimart\.ai\//g) || []).length >= 2,
     "Host APIMart TLS readiness must be polled after the TUN appears");
+
+  const delayedContainerTls = scenario("mihomo-delayed-container-tls", {
+    mihomoActive: true,
+    containerTlsReadyAfter: 2,
+    args: ["--confirm-mihomo-route-refresh", "v1.2.3"]
+  });
+  assert.equal(delayedContainerTls.result.status, 0,
+    `A transient container TLS failure must be retried before rejecting the release: ${delayedContainerTls.result.stderr}`);
+  assert.equal(fs.readFileSync(path.join(delayedContainerTls.releasesDir, "state"), "utf8"), `${NEW_SHA}\n${OLD_SHA}\n`,
+    "Container TLS recovery must publish the candidate only after successful checks");
+
+  for (const [name, failure] of [
+    ["host", { failMihomoTls: "all" }],
+    ["container", { failContainerTls: true }]
+  ]) {
+    const degradedRoute = scenario(`mihomo-persistent-${name}-failure`, {
+      mihomoActive: true,
+      ...failure,
+      args: ["--confirm-mihomo-route-refresh", "v1.2.3"]
+    });
+    assert.notEqual(degradedRoute.result.status, 0, "A persistent provider-route failure must reject the candidate");
+    assert.equal(fs.readFileSync(path.join(degradedRoute.releasesDir, "state"), "utf8"), `${OLD_SHA}\n\n`,
+      "A provider-route failure must not publish the candidate");
+    assert.doesNotMatch(degradedRoute.events, / stop app/,
+      "Recovery must keep the recorded healthy app online while the external provider route is unavailable");
+    assert.match(degradedRoute.result.stderr, /recorded app recovered.*APIMart route/i,
+      "Operators must be told that application availability recovered while the provider route remains degraded");
+  }
+
+  for (const [name, mismatch] of [
+    ["identity", { wrongRecoveredIdentity: true }],
+    ["health", { wrongRecoveredHealth: true }]
+  ]) {
+    const unsafeRecovery = scenario(`mihomo-degraded-wrong-${name}`, {
+      mihomoActive: true,
+      failMihomoTls: "all",
+      ...mismatch,
+      args: ["--confirm-mihomo-route-refresh", "v1.2.3"]
+    });
+    assert.notEqual(unsafeRecovery.result.status, 0);
+    assert.match(unsafeRecovery.events, / stop app/,
+      "A degraded provider route must never excuse the wrong recovered application identity or health SHA");
+    assert.equal(fs.readFileSync(path.join(unsafeRecovery.releasesDir, "state"), "utf8"), `${OLD_SHA}\n\n`);
+  }
 
   const failedRoute = scenario("mihomo-route-tls-failure", {
     mihomoActive: true,

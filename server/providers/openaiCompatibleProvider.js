@@ -1162,8 +1162,8 @@ async function uploadReferenceImage(asset, config) {
       throw providerError(`reference image upload failed: ${diagnostic.userMessage}`, {
         provider: config.providerLabel,
         statusCode: response?.status,
-        failureCategory: response && !response.ok && response.status !== 408
-          ? failureCategoryFromStatus(response.status) : diagnostic.failureCategory,
+        failureCategory: response && !response.ok
+          ? (response.status === 408 ? "timeout" : failureCategoryFromStatus(response.status)) : diagnostic.failureCategory,
         requestStage: "reference_upload", transportCode: safeTransportCode(error)
       });
     }

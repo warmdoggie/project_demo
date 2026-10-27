@@ -71,6 +71,13 @@ async function verifySuiteNetworkRecovery() {
       } });
       assert.equal(uploads, 2, `Upload HTTP ${status} must recover`);
     }
+    uploads = 0;
+    await generateWithConfig(assetInput, { ...config, uploadFetchImpl: async () => {
+      uploads += 1;
+      return uploads === 1 ? { ok: false, status: 408, json: async () => { throw new SyntaxError("Unexpected end of JSON input"); } }
+        : json({ url: "https://upload.invalid/reference.png" });
+    } });
+    assert.equal(uploads, 2, "An empty HTTP 408 response must retain timeout classification and recover");
     const submitsBeforeCancel = submits;
     let interruptedBodies = 0;
     await generateWithConfig(assetInput, { ...config, uploadFetchImpl: async () => {
