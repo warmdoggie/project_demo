@@ -1,6 +1,6 @@
 const assert = require("assert/strict");
 require("../config/env");
-const { createTemporaryPostgresDatabase } = require("./postgresTestDatabase");
+const { createTemporaryPostgresDatabase, endPostgresPoolFully } = require("./postgresTestDatabase");
 
 async function main() {
   const testDatabase = await createTemporaryPostgresDatabase(
@@ -80,7 +80,7 @@ async function main() {
 
     console.log(JSON.stringify({ ok: true, cases: 5 }, null, 2));
   } finally {
-    await postgresRepository.getPool().end();
+    await endPostgresPoolFully(postgresRepository.getPool());
     await testDatabase.cleanup();
   }
 }
