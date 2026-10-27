@@ -807,3 +807,27 @@ html[data-ui="mint"] body #singleConversationThread .single-conversation-result-
   html[data-ui="mint"] body #singleConversationThread .single-conversation-message.user > div { padding:10px 14px; }
   html[data-ui="mint"] body #singleConversationThread .single-conversation-message.user p { font-size:14px; }
 }
+
+/* Use a neutral UI face and one type scale for the composer controls. */
+html[data-ui="mint"] body #singleConversationForm,
+html[data-ui="mint"] body .prototype-select-menu { font-family:"Segoe UI Variable Text","Segoe UI","PingFang SC","Microsoft YaHei UI",sans-serif; }
+html[data-ui="mint"] body #singleConversationForm .single-conversation-composer-actions { gap:6px; }
+html[data-ui="mint"] body #singleConversationForm .single-conversation-option { height:36px; min-height:36px; max-height:36px; padding:0 11px; gap:7px; flex:none; }
+html[data-ui="mint"] body #singleConversationForm .prototype-select-trigger { min-height:0; height:100%; gap:10px; font-size:14px; font-weight:500; line-height:20px; letter-spacing:0; white-space:nowrap; outline:none; }
+html[data-ui="mint"] body #singleConversationForm .prototype-select-trigger::after { flex:none; width:5px; height:5px; margin-right:1px; border-width:1px; opacity:.7; }
+html[data-ui="mint"] body #singleConversationForm .single-conversation-transparent-option > span { font-size:13px; font-weight:400; line-height:20px; white-space:nowrap; }
+html[data-ui="mint"] body #singleConversationForm .single-conversation-add-button { width:36px; min-width:36px; height:36px; min-height:36px; max-height:36px; }
+html[data-ui="mint"] body #singleConversationStatus { padding-top:2px; font-size:12px; font-weight:400; line-height:1.6; color:#718078; }
+html[data-ui="mint"] body .prototype-select-menu [role=option] { font-size:14px; line-height:20px; font-weight:400; }
+html[data-ui="mint"] body .prototype-select-menu [role=option][aria-selected=true] { font-weight:500; }
+@media(max-width:600px) {
+  html[data-ui="mint"] body #singleConversationForm .single-conversation-option { padding:0 10px; }
+  html[data-ui="mint"] body #singleConversationForm .prototype-select-trigger { font-size:13px; gap:8px; }
+  html[data-ui="mint"] body #singleConversationForm .single-conversation-transparent-option > span { font-size:12px; }
+}
+@media(max-width:900px) {
+  html[data-ui="mint"] body #singleConversationForm .single-conversation-option { padding:0 9px; }
+  html[data-ui="mint"] body #singleConversationForm .prototype-select-trigger { font-size:13px; gap:8px; }
+  html[data-ui="mint"] body #singleConversationForm .single-conversation-attachment-tools { display:flex; flex:1; min-width:0; flex-wrap:wrap; align-items:center; gap:6px; }
+  html[data-ui="mint"] body #singleConversationSubmit { align-self:flex-end; }
+}
