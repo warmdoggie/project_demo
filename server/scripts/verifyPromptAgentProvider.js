@@ -270,7 +270,7 @@ async function main() {
       closedSocketCalls += 1;
       throw new Error("other side closed");
     }
-  }), "unknown", "Ambiguous closed-socket failures remain single-attempt to avoid duplicate billing");
+  }), "network", "Ambiguous closed-socket failures retain their network classification");
   expect(closedSocketCalls === 1, "Structured prompt requests do not retry ambiguous closed-socket failures");
 
   const conceptPayload = {

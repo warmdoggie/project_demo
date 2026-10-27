@@ -54,7 +54,7 @@ async function main() {
     const conversationEntry = entries.find((entry) => entry.label === "\u5bf9\u8bdd\u5f0f\u5355\u56fe");
     assert.equal(conversationEntry?.view, "singleConversation",
       "Dock should expose a dedicated conversational single-image entry");
-    assert(labels.includes("AI 视觉研究"), "Dock should retain AI 视觉研究");
+    assert(!entries.some((entry) => entry.view === "visualResearch"), "Dock should keep the visual research entry hidden");
     assert(labels.includes("保存历史"), "Dock should retain 保存历史");
     assert(!entries.some((entry) => entry.view === "workspace"), "Dock should hide the artist workspace entry");
     assert(!labels.some((label) => label?.includes("严格标注模式")), "Dock should not expose 严格标注模式");

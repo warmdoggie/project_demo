@@ -109,7 +109,8 @@ const navigationItemCount = (navigationSection.match(/<button class="nav-item(?:
 expect(navigationItemCount > 0, "The dock should expose semantic navigation items");
 expect((navigationSection.match(/class="nav-icon"/g) || []).length === navigationItemCount, "Every dock item should render one semantic navigation icon");
 expect((navigationSection.match(/class="nav-label"/g) || []).length === navigationItemCount, "Every dock item should render an accessible tooltip label");
-expect((navigationSection.match(/<svg[^>]+aria-hidden="true"/g) || []).length === navigationItemCount - 1, "Dock entries should use SVG icons except for the SKU letter mark");
+expect((navigationSection.match(/<svg\b/g) || []).length === navigationItemCount - 1, "Dock entries should use SVG icons except for the SKU letter mark");
+expect((navigationSection.match(/class="nav-icon" aria-hidden="true"/g) || []).length === navigationItemCount, "Decorative dock icons should be hidden from assistive technology by their wrappers");
 expect(/data-view="skuImage"[\s\S]*?<span class="nav-icon" aria-hidden="true"><span class="sku-letter-icon">S<\/span><\/span>/.test(navigationSection), "The SKU image dock entry should use an S letter icon");
 expect(!/<span>[＋✦◇⌖▦▣◷✓]<\/span>/.test(navigationSection), "The dock should not use ambiguous character glyphs as navigation icons");
 for (const label of navigationLabels) {
