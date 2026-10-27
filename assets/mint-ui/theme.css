@@ -781,3 +781,28 @@ html[data-ui="mint"] body[data-view="singleConversation"] .topbar .status-pill i
   html[data-ui="mint"] body[data-view="singleConversation"] .topbar .mint-task-toggle { padding:0 4px; font-size:11px; }
   html[data-ui="mint"] body[data-view="singleConversation"] .topbar .mint-task-bar { gap:4px; }
 }
+
+/* Let the conversation read as prompts and images, without avatar cards. */
+html[data-ui="mint"] body #singleConversationThread { width:min(800px,100%); margin:0 auto; padding:8px 12px 24px; gap:24px; border-radius:0; }
+html[data-ui="mint"] body #singleConversationThread .single-conversation-message { gap:0; min-width:0; }
+html[data-ui="mint"] body #singleConversationThread .single-conversation-message > span { display:none; }
+html[data-ui="mint"] body #singleConversationThread .single-conversation-message > div { min-width:0; border:0; box-shadow:none; }
+html[data-ui="mint"] body #singleConversationThread .single-conversation-message.user { max-width:78%; }
+html[data-ui="mint"] body #singleConversationThread .single-conversation-message.user > div { padding:12px 17px; border-radius:20px; background:#e0eee7; }
+html[data-ui="mint"] body #singleConversationThread .single-conversation-message.user p { margin:0; color:#31473d; font-size:15px; line-height:1.75; overflow-wrap:anywhere; }
+html[data-ui="mint"] body #singleConversationThread .single-conversation-message.user small,
+html[data-ui="mint"] body #singleConversationThread .single-conversation-message.result > div > strong { position:absolute; width:1px; height:1px; padding:0; margin:-1px; overflow:hidden; clip-path:inset(50%); white-space:nowrap; }
+html[data-ui="mint"] body #singleConversationThread .single-conversation-message.result { width:min(520px,100%); max-width:100%; align-self:flex-start; }
+html[data-ui="mint"] body #singleConversationThread .single-conversation-message.result > div { padding:0; border-radius:0; background:transparent; }
+html[data-ui="mint"] body #singleConversationThread .single-conversation-message.result > div > p { display:none; }
+html[data-ui="mint"] body #singleConversationThread .single-conversation-result-gallery { margin-top:0; }
+html[data-ui="mint"] body #singleConversationThread .single-conversation-result-primary img { max-height:520px; border-radius:16px; background:transparent; }
+html[data-ui="mint"] body #singleConversationThread .single-conversation-result-actions { justify-content:flex-start; margin-top:7px; }
+html[data-ui="mint"] body #singleConversationThread .single-conversation-result-actions button { min-height:30px; padding:4px 8px; border:0; border-radius:8px; background:transparent; color:#60756a; font-size:12px; font-weight:400; box-shadow:none; }
+html[data-ui="mint"] body #singleConversationThread .single-conversation-result-actions button:hover { background:#dcece3; color:#254f3b; }
+@media(max-width:600px) {
+  html[data-ui="mint"] body #singleConversationThread { padding:8px 2px 20px; gap:20px; }
+  html[data-ui="mint"] body #singleConversationThread .single-conversation-message.user { max-width:92%; }
+  html[data-ui="mint"] body #singleConversationThread .single-conversation-message.user > div { padding:10px 14px; }
+  html[data-ui="mint"] body #singleConversationThread .single-conversation-message.user p { font-size:14px; }
+}
