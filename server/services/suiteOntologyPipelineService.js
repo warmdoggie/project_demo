@@ -227,12 +227,14 @@ function buildSuiteBrief(plan = {}) {
 async function buildSuiteProductFacts({ factsSnapshot = {}, referenceImage = null, referenceUnavailableReason = "" } = {}) {
   const warnings = [];
   const facts = [];
-  const brand = text(factsSnapshot.brand);
+  const showBrand = factsSnapshot.showBrand !== false;
+  const showProductName = factsSnapshot.showProductName !== false;
+  const brand = showBrand ? text(factsSnapshot.brand) : "";
   if (brand) facts.push({ type: "brand", value: brand, lockLevel: "exact" });
   const dimensions = text(factsSnapshot.dimensions);
   if (dimensions) facts.push({ type: "dimensions", value: dimensions, lockLevel: "exact" });
   const packageText = (Array.isArray(factsSnapshot.packageText) ? factsSnapshot.packageText : []).map(text).filter(Boolean);
-  if (packageText.length) facts.push({ type: "packaging_text", value: packageText.join("; "), lockLevel: "exact" });
+  if (showBrand && showProductName && packageText.length) facts.push({ type: "packaging_text", value: packageText.join("; "), lockLevel: "exact" });
 
   if (referenceImage) {
     try {
@@ -260,8 +262,10 @@ async function buildSuiteProductFacts({ factsSnapshot = {}, referenceImage = nul
   }
 
   return {
-    productName: text(factsSnapshot.productName),
-    identityLocks: [...SUITE_IDENTITY_LOCKS],
+    productName: showProductName ? text(factsSnapshot.productName) : "",
+    showBrand,
+    showProductName,
+    identityLocks: SUITE_IDENTITY_LOCKS.filter((key) => (showBrand || key !== "brand_name") && ((showBrand && showProductName) || key !== "packaging_text")),
     // `mustAppear` is the concept that did not exist before: `identityLocks` only says "preserve it if it
     // appears", and the brand never appeared. The exact wording is the one the reference run proved
     // produces a legible wordmark, so it is reproduced verbatim rather than paraphrased.
@@ -1131,6 +1135,9 @@ async function extractSuiteInputs({ input = {}, options = {} } = {}) {
 function validateSuiteGenerationInput(input = {}) {
   const reject = (field) => { throw createHttpError(400, "VALIDATION_ERROR", `套图输入 ${field} 无效、重复或超出上限。`, { field }); };
   if (!input || typeof input !== "object" || Array.isArray(input)) reject("input");
+  for (const field of ["showBrand", "showProductName"]) {
+    if (input[field] !== undefined && typeof input[field] !== "boolean") reject(field);
+  }
   if (input.forbid !== undefined && !(typeof input.forbid === "string" && input.forbid.length <= SUITE_STYLE_INPUT_LIMIT)
     && !(Array.isArray(input.forbid) && input.forbid.length <= 20 && input.forbid.every((value) => typeof value === "string" && value.length <= 1000))) reject("forbid");
   for (const [field, maximum] of [["productAssetIds", 8], ["referenceAssetIds", 4], ["stepReferenceAssetIds", 4], ["slotIds", 6], ["claims", 20]]) {
@@ -1164,9 +1171,9 @@ async function generateSuiteFromInput({ input = {}, actorInput } = {}) {
   const taskId = text(input.taskId);
   if (!taskId) throw createHttpError(400, "VALIDATION_ERROR", "taskId is required");
   const productName = text(input.productName);
-  if (!productName) throw createHttpError(400, "VALIDATION_ERROR", "productName is required");
+  if (input.showProductName !== false && !productName) throw createHttpError(400, "VALIDATION_ERROR", "productName is required when shown");
   const brand = text(input.brand);
-  if (!brand) throw createHttpError(400, "VALIDATION_ERROR", "brand is required");
+  if (input.showBrand !== false && !brand) throw createHttpError(400, "VALIDATION_ERROR", "brand is required when shown");
   const userStyleBrief = text(input.brief);
   if (!userStyleBrief) {
     throw createHttpError(400, "STYLE_BRIEF_REQUIRED", "请填写风格描述，例如万圣节、极简或海岛度假。");
@@ -1231,6 +1238,8 @@ async function generateSuiteFromInput({ input = {}, actorInput } = {}) {
   const reference = await readReferenceImage(productAssets[0]);
   const productFacts = await buildSuiteProductFacts({
     factsSnapshot: {
+      showBrand: input.showBrand,
+      showProductName: input.showProductName,
       productName,
       brand,
       dimensions: text(input.volume),

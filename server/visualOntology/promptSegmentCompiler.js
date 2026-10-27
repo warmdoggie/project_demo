@@ -160,6 +160,8 @@ const MAX_PROMPT_FACTS = 12;
 function productLines(productFacts) {
   if (!productFacts || typeof productFacts !== "object") return [];
   const lines = [REFERENCE_AUTHORITY_ZH];
+  if (productFacts.showBrand === false) lines.push("不展示品牌名、Logo 或品牌标识，包括参考图包装上的品牌；此选择优先于印刷细节保真要求，其余产品外观保持不变");
+  if (productFacts.showProductName === false) lines.push("不展示产品名称，包括参考图包装上的产品名称；此选择优先于印刷细节保真要求，可继续展示卖点与规格");
   const mustAppear = (Array.isArray(productFacts.mustAppear) ? productFacts.mustAppear : [])
     .filter((item) => typeof item === "string" && item.trim());
   if (mustAppear.length) lines.push(`画面上必须可见：${mustAppear.join("；")}`);
@@ -193,7 +195,7 @@ function describeRule(rule) {
  * photographic vocabulary and the generator knows them; the catalogue has no Chinese label for enum
  * values yet, and inventing one here would be a guess.
  */
-function renderImagePrompt({ facts, styleEn, card, plan, contract, platformNegatives, userNegatives = [], productFactLines, copy, aspectRatio = "1:1", suiteSlotIds = [], usageEvidence }) {
+function renderImagePrompt({ facts, styleEn, card, plan, contract, platformNegatives, userNegatives = [], productFactLines, copy, aspectRatio = "1:1", suiteSlotIds = [], usageEvidence, showBrand = true }) {
   const paragraphs = [];
   const languageName = { en: "English", zh: "Chinese" }[contract.copyLanguage] || "English";
   const unit = contract.copyLanguage === "en" ? "words" : "characters";
@@ -221,8 +223,10 @@ function renderImagePrompt({ facts, styleEn, card, plan, contract, platformNegat
   if (card.slotId === "core_selling_point" && suiteSlotIds.includes("product_detail")) {
     jobs.push("This suite also has a separate product-detail frame, so this core benefit frame must show the approved practical function on its real application target as the dominant evidence. Do not use magnified crops, circles, inset panels, or leader-line component callouts here. Keep the evidence as one clear application/result scene with the tool identified at realistic scale; the separate product-detail frame owns close-up construction views.");
   }
-  if (card.productRequired === false) jobs.push("If the product is deliberately absent, still place any required brand wordmark as a separate graphic mark in a clear margin; the mark does not require adding the product or packaging to this frame.");
-  jobs.push("When the packaging is absent, cropped or too small for its brand to read, place any required brand wordmark as a separate graphic mark in a clear margin. A tool-only detail or action demonstration does not require the full tube merely to carry the brand.");
+  if (showBrand) {
+    if (card.productRequired === false) jobs.push("If the product is deliberately absent, still place any required brand wordmark as a separate graphic mark in a clear margin; the mark does not require adding the product or packaging to this frame.");
+    jobs.push("When the packaging is absent, cropped or too small for its brand to read, place any required brand wordmark as a separate graphic mark in a clear margin. A tool-only detail or action demonstration does not require the full tube merely to carry the brand.");
+  }
   paragraphs.push(jobs.join(" "));
 
   const craft = [];
@@ -309,6 +313,8 @@ function dimensionValueEn(value) {
 function productLinesEn(productFacts) {
   if (!productFacts || typeof productFacts !== "object") return [];
   const lines = [REFERENCE_AUTHORITY_EN];
+  if (productFacts.showBrand === false) lines.push("Do not display any brand names, logos or wordmarks anywhere, including on the photographed packaging. This explicit visibility choice overrides printed-detail preservation and any conflicting style or layout instruction; preserve all other product features");
+  if (productFacts.showProductName === false) lines.push("Do not display the product name anywhere, including on the photographed packaging or as a headline. This explicit visibility choice overrides printed-detail preservation and any conflicting style or layout instruction; approved selling points and specifications may still appear");
   if (productFacts.productName) lines.push(`Product: ${productFacts.productName}`);
   const productCount = productFacts.productImageCount;
   const styleCount = productFacts.styleReferenceImageCount;
@@ -602,6 +608,7 @@ function compileSlotPrompt(input = {}) {
       styleEn: styleLinesEn(contract),
       productFactLines: productLinesEn(input.productFacts),
       usageEvidence: input.productFacts?.usageEvidence,
+      showBrand: input.productFacts?.showBrand !== false,
       copy: input.copy?.[card.slotId] || null,
       card,
       plan,

@@ -45,6 +45,7 @@ const SLOT_COPY_SCHEMA_EXAMPLE = Object.freeze({
 });
 
 const COPY_POLICY = [
+  "Respect productFacts.showBrand and showProductName independently. When showBrand is false, write no brand names or logos. When showProductName is false, write no product name or product-name headline; use approved selling points or factual descriptive copy instead. These visibility choices override conflicting brief or reference-image text; hiding names does not forbid selling-point copy.",
   "You write the copy that appears inside the images of one product suite for the North American market. Every word is English.",
   "**Write copy for THIS product and THIS brief.** The example in the contract belongs to a different product and an unrelated brief; its wording is not a suggestion and reusing it is a failure.",
   "Each slot's copy has to do that slot's job. A main image establishes the product and a purchase reason; a selling-point image explains supported benefits; a usage image explains an actionable interaction or sequence; a detail image names the actual parts being demonstrated; a comparison image names the axis; a dimensions image labels the supplied specifications. Do not give six slots the same slogan.",
@@ -72,15 +73,14 @@ const COPY_POLICY = [
   // "1. Dual-ended design / 2. Portable slim tube / 3. High-shine glaze finish" although nothing in the copy
   // data contained a digit. Gelly: "卖点其实不需要写这种序号1.2.3.". Say what is wanted, not what is not.
   "Give each selling point or comparison state label its own plain line, with no numbering and no bullets. Do not compress a set into a single merged line. Ordered action captions in usage_scene may include step numbers when they clarify the real application sequence; keep each number attached to its actual caption rather than inventing extra steps.",
-  // The brand wordmark has to be on the image — Gelly's decision — but it is an identity mark with a fixed
-  // place, not a message, and this layer must not write it as a copy line.
+  // When branding is enabled, its wordmark is an identity mark rather than a copy line.
   //
   // It did, the first time `productFacts.mustAppear` reached here: hero came back as
   // `supporting line "Two finishes, one slim tube / heci BEAUTY"`, while the compiler separately stated
   // "Must be visible in the frame: the brand wordmark ...". The wordmark then appeared three times in one
   // prompt — once as an instruction, once as a product fact, once as copy — and a model told three times is
   // free to render it twice. Placement belongs to the frame, not to the copy block.
-  "**Do not write the brand name or wordmark as copy.** It is placed as a mark by the system and is named separately in the image prompt. Your lines are the message, not the identity.",
+  "**Do not write the brand name or wordmark as copy.** When branding is enabled, its mark is handled separately in the image prompt; when disabled, it must not appear. Your lines are the message, not the identity.",
   "Concrete beats clever. 'Dusty Rose, Matte Finish' beats 'Discover Your Perfect Pout'."
 ].join(" ");
 

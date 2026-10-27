@@ -551,10 +551,10 @@ async function main() {
   eq(typeof state.restoreTask, "function", "suite task state can be restored after a page reload");
   const created = state.createTask("task-v2");
   deep(created, {
-    id: "task-v2", mode: null, currentStep: 0, totalSteps: 0, productImages: [], referenceImages: [], prompt: ""
+    id: "task-v2", mode: null, currentStep: 0, totalSteps: 0, productImages: [], referenceImages: [], stepReferenceIdentities: [], prompt: ""
   }, "readTask keeps its exact public shape: planning fields stay out of it");
   deep(state.readPlanning("task-v2"), { brief: "", claims: [], forbid: "" }, "planning starts empty");
-  deep(state.readDelivery("task-v2"), { productName: "", brand: "", volume: "" }, "delivery identity starts empty");
+  deep(state.readDelivery("task-v2"), { productName: "", brand: "", volume: "", showProductName: true, showBrand: true }, "delivery identity starts empty with legacy visibility defaults");
 
   state.createTask("task-v2-mode");
   eq(state.planningBlockingReason(state.readTask("task-v2-mode")), "请先选择套图模式",
@@ -918,7 +918,7 @@ async function main() {
 
     eq(calls[3].url, "/api/suite-studio/generate", "the new generate endpoint is called last");
     deep(Object.keys(calls[3].json),
-      ["taskId", "productName", "brand", "brief", "claims", "forbid", "productAssetIds", "referenceAssetIds", "volume", "modelConfig"],
+      ["taskId", "productName", "brand", "showProductName", "showBrand", "brief", "claims", "forbid", "productAssetIds", "referenceAssetIds", "volume", "modelConfig"],
       "the generate body includes the selected image model alongside the suite inputs");
     eq(calls[3].json.taskId, "task_v2", "the generate call targets the newly created task");
     eq(calls[3].json.productName, "丝绒雾面唇釉");

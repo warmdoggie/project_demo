@@ -115,10 +115,18 @@ async function main() {
         "A prohibition or non-procedural multi-view display must not be mistaken for an invented tutorial");
     }
     const observedStages = new Set();
+    let visibilityExpectation = null;
     globalThis.fetch = async (_endpoint, options) => {
       const body = JSON.parse(options.body);
       const content = body.messages[1].content;
       const task = JSON.parse(Array.isArray(content) ? content[0].text : content);
+      if (visibilityExpectation) {
+        const facts = task.productFacts || task.productContext;
+        assert.equal(facts.showBrand, visibilityExpectation.showBrand);
+        assert.equal(facts.showProductName, visibilityExpectation.showProductName);
+        assert.equal(facts.facts.some((fact) => fact.type === "brand"), visibilityExpectation.showBrand);
+        assert.equal(Boolean(facts.productName), visibilityExpectation.showProductName);
+      }
       assert.equal(task.usageEvidence.allowSteps, expectSteps);
       assert.deepEqual(task.usageEvidence.stepReferenceAssetIds, expectSteps ? ["r1"] : []);
       assert.equal(content.filter((block) => block.type === "text").some((block) => /step_reference/.test(block.text)), expectSteps);
@@ -129,7 +137,7 @@ async function main() {
         result = buildDefaultSuiteStyleContract({ userStyleBrief: task.userStyleBrief });
       } else if (task.kind === "slot_copy") {
         if (!expectSteps) assert.doesNotMatch(task.slots[0].mustHave.join(" "), /visible interaction|each supplied action/);
-        result = { slots: [{ slotId: "usage_scene", headline: "Travel Brush", supporting: inventSteps || expectSteps ? ["1. Brush upward", "2. Shape brows"] : ["Compact Format"], labels: [], badge: "" }] };
+        result = { slots: [{ slotId: "usage_scene", headline: visibilityExpectation?.showProductName === false ? "Portable Design" : "Travel Brush", supporting: inventSteps || expectSteps ? ["1. Brush upward", "2. Shape brows"] : ["Compact Format"], labels: [], badge: "" }] };
       } else if (task.kind === "slot_creative_plans") {
         result = { plans: [{ slotId: "usage_scene", rationale: "evidence-based presentation", variations: [], expressions: {
           layoutGrammar: inventSteps || expectSteps ? "Horizontal triptych with three panels" : "Intact product centred with a descriptive headline",
@@ -161,6 +169,22 @@ async function main() {
     const referencedJob = (await readDatabase()).generationJobs.find((job) => job.id === referenced.jobs[0].jobId);
     assert.equal(referencedJob.prompt.assetManifest.find((asset) => asset.assetId === "r1").role, "step_reference",
       "Persist the step role all the way to generation execution, not only planner context");
+    expectSteps = false;
+    for (const showBrand of [true, false]) for (const showProductName of [true, false]) {
+      visibilityExpectation = { showBrand, showProductName };
+      const visible = await generateSuiteFromInput({ input: { ...usageInput, ...visibilityExpectation,
+        brand: showBrand ? "TEST" : "", productName: showProductName ? "Travel brush" : "" }, actorInput: { id: "designer", role: "designer" } });
+      const prompt = visible.prompts[0].imagePrompt;
+      if (!showBrand) {
+        assert.match(prompt, /Do not display any brand names/);
+        assert.doesNotMatch(prompt, /brand wordmark "TEST"|place any required brand wordmark/);
+      }
+      if (!showProductName) {
+        assert.match(prompt, /Do not display the product name/);
+        assert.match(prompt, /Portable Design/, "Selling-point copy survives hidden names");
+      }
+      assert.equal(visible.jobs.filter((job) => job.jobId).length, 1);
+    }
     console.log(JSON.stringify({ ok: true, suiteDesignFlow: true, automaticRepair: true, failedReviewQueuesNothing: true }));
   } finally {
     globalThis.fetch = previousFetch;

@@ -36,6 +36,7 @@
   const REFERENCE_ASSET_TYPE = "reference_layout";
 
   const DELIVERY_FIELDS = Object.freeze(["productName", "brand", "volume"]);
+  const VISIBILITY_FIELDS = Object.freeze(["showProductName", "showBrand"]);
 
   // Friendly names for the six default suite slots, reused for every slot id the server returns.
   const SLOT_LABELS = Object.freeze({
@@ -304,8 +305,8 @@
     const size = normalizeImageRatio(input.modelConfig?.size);
 
     if (!taskId) throw new Error("缺少套图任务，请重新进入本页再试。");
-    if (!productName) throw new Error("请先填写产品名称。");
-    if (!brand) throw new Error("请先填写品牌。");
+    if (input.showProductName !== false && !productName) throw new Error("请先填写产品名称，或取消展示产品名称。");
+    if (input.showBrand !== false && !brand) throw new Error("请先填写品牌，或取消展示品牌。");
     if (brief.length < BRIEF_MIN_CHARS) throw new Error("请先填写风格简报，可直接写主题名称。");
     if (!productAssetIds.length) throw new Error("请先添加至少 1 张产品图。");
     if (stepReferenceAssetIds.some((id) => !referenceAssetIds.includes(id))) throw new Error("步骤参考必须来自本次参考图。");
@@ -314,6 +315,7 @@
       taskId,
       productName,
       brand,
+      ...Object.fromEntries(VISIBILITY_FIELDS.filter((field) => input[field] !== undefined).map((field) => [field, input[field] !== false])),
       brief,
       ...(supplement ? { supplement } : {}),
       claims,
@@ -349,8 +351,8 @@
     const claims = parseLineList(input.claims);
     const forbid = parseLineList(input.forbid);
     const context = [
-      productName ? `产品名称：${productName}` : "",
-      brand ? `品牌：${brand}` : "",
+      input.showProductName === false ? "不展示产品名称，包括包装上的产品名称；可保留卖点文案。" : productName ? `产品名称：${productName}` : "",
+      input.showBrand === false ? "不展示品牌，包括品牌名、Logo 和包装上的品牌标识；其余产品外观保持不变。" : brand ? `品牌：${brand}` : "",
       volume ? `规格 / 容量：${volume}` : "",
       brief ? `原始风格简报：${brief}` : "",
       claims.length ? `原始卖点：${claims.join("；")}` : "",
@@ -359,6 +361,7 @@
     return [
       `本次二次修改要求：${userPrompt}`,
       context.length ? `请继续遵守以下基础资料：\n${context.join("\n")}` : "",
+      input.showBrand === false || input.showProductName === false ? "以上不展示品牌 / 产品名称的选项优先于原始风格简报中冲突的文字要求。" : "",
       "以当前选中的第一次生成图为唯一修改基准；未明确要求修改的产品、构图、文字、光影和画面细节保持不变。"
     ].filter(Boolean).join("\n\n");
   }
@@ -429,7 +432,7 @@
       };
       tasks.set(taskId, task);
       plans.set(taskId, { brief: "", claims: [], forbid: "" });
-      deliveries.set(taskId, { productName: "", brand: "", volume: "" });
+      deliveries.set(taskId, { productName: "", brand: "", volume: "", showProductName: true, showBrand: true });
       return readTask(taskId);
     }
 
@@ -466,9 +469,9 @@
         forbid: String(sourcePlan.forbid || "").slice(0, BRIEF_LIMIT)
       });
       const sourceDelivery = snapshot.delivery || {};
-      deliveries.set(taskId, Object.fromEntries(DELIVERY_FIELDS.map((field) => [
+      deliveries.set(taskId, { ...Object.fromEntries(DELIVERY_FIELDS.map((field) => [
         field, String(sourceDelivery[field] || "").slice(0, IDENTITY_LIMIT)
-      ])));
+      ])), ...Object.fromEntries(VISIBILITY_FIELDS.map((field) => [field, sourceDelivery[field] !== false])) });
       return readTask(taskId);
     }
 
@@ -484,7 +487,7 @@
     }
 
     function deliveryRecord(taskId) {
-      if (!deliveries.has(taskId)) deliveries.set(taskId, { productName: "", brand: "", volume: "" });
+      if (!deliveries.has(taskId)) deliveries.set(taskId, { productName: "", brand: "", volume: "", showProductName: true, showBrand: true });
       return deliveries.get(taskId);
     }
 
@@ -504,14 +507,14 @@
       if (task.currentStep !== 1) return null;
       if (!task.productImages.length) return "请先添加至少 1 张产品图";
       const delivery = deliveryRecord(task.id);
-      if (!delivery.productName.trim()) return "请先填写产品名称";
-      if (!delivery.brand.trim()) return "请先填写品牌";
+      if (delivery.showProductName && !delivery.productName.trim()) return "请先填写产品名称，或取消展示产品名称";
+      if (delivery.showBrand && !delivery.brand.trim()) return "请先填写品牌，或取消展示品牌";
       return null;
     }
 
     function isBasicInfoReady(task) {
       const delivery = task ? deliveryRecord(task.id) : null;
-      return Boolean(task?.productImages?.length) && Boolean(delivery?.productName.trim()) && Boolean(delivery?.brand.trim());
+      return Boolean(task?.productImages?.length) && (!delivery.showProductName || Boolean(delivery.productName.trim())) && (!delivery.showBrand || Boolean(delivery.brand.trim()));
     }
 
     function addImages(taskId, field, incoming) {
@@ -629,14 +632,15 @@
 
     function readDelivery(taskId) {
       const record = deliveries.get(taskId) || { productName: "", brand: "", volume: "" };
-      return { productName: record.productName, brand: record.brand, volume: record.volume };
+      return { productName: record.productName, brand: record.brand, volume: record.volume,
+        showProductName: record.showProductName !== false, showBrand: record.showBrand !== false };
     }
 
     function setDeliveryField(taskId, field, value) {
-      if (!DELIVERY_FIELDS.includes(field)) throw new Error("生成字段无效");
+      if (!DELIVERY_FIELDS.includes(field) && !VISIBILITY_FIELDS.includes(field)) throw new Error("生成字段无效");
       requireTask(taskId);
       const record = deliveryRecord(taskId);
-      record[field] = String(value ?? "").slice(0, IDENTITY_LIMIT);
+      record[field] = VISIBILITY_FIELDS.includes(field) ? value === true : String(value ?? "").slice(0, IDENTITY_LIMIT);
       return record[field];
     }
 
@@ -1449,12 +1453,16 @@
     function renderIdentityField(delivery, key) {
       const meta = IDENTITY_FIELDS[key];
       const value = delivery[key];
+      const visibilityKey = key === "brand" ? "showBrand" : key === "productName" ? "showProductName" : null;
+      const enabled = !visibilityKey || delivery[visibilityKey];
       return `<div class="suite-studio-field">
           <div class="suite-studio-field-head">
-            <h3>${meta.label} <b class="suite-studio-badge${meta.required ? " is-required" : ""}">${meta.required ? "必填" : "选填"}</b></h3>
+            <h3>${meta.label} <b class="suite-studio-badge${meta.required && enabled ? " is-required" : ""}">${!enabled ? "不展示" : meta.required ? "必填" : "选填"}</b></h3>
             <span class="suite-studio-field-count" data-suite-identity-count="${key}">${value.length} / ${IDENTITY_LIMIT}</span>
           </div>
-          <input type="text" class="suite-studio-text-input" data-suite-identity="${key}" maxlength="${IDENTITY_LIMIT}" value="${escapeHtml(value)}" placeholder="${escapeHtml(meta.placeholder)}" aria-label="${meta.label}">
+          ${visibilityKey ? `<div class="suite-studio-reference-purposes"><label><input type="checkbox" data-suite-visibility="${visibilityKey}"${enabled ? " checked" : ""}>展示${meta.label}</label></div>` : ""}
+          <input type="text" class="suite-studio-text-input" data-suite-identity="${key}" maxlength="${IDENTITY_LIMIT}" value="${escapeHtml(value)}" placeholder="${escapeHtml(meta.placeholder)}" aria-label="${meta.label}"${enabled ? "" : " disabled"}>
+          ${visibilityKey ? `<p class="suite-studio-field-hint">取消后可留空，不展示${meta.label}${key === "brand" ? "或 Logo" : ""}，卖点仍可保留。</p>` : ""}
         </div>`;
     }
 
@@ -1978,8 +1986,8 @@
       if (!task?.mode) return "请先选择套图模式。";
       if (!task.productImages.length) return "请先回到「基础资料」添加至少 1 张产品图。";
       if (plan.brief.trim().length < BRIEF_MIN_CHARS) return "请先回到「基础资料」填写风格简报。";
-      if (!delivery.productName.trim()) return "请先填写产品名称。";
-      if (!delivery.brand.trim()) return "请先填写品牌。";
+      if (delivery.showProductName && !delivery.productName.trim()) return "请先填写产品名称，或取消展示产品名称。";
+      if (delivery.showBrand && !delivery.brand.trim()) return "请先填写品牌，或取消展示品牌。";
       return null;
     }
 
@@ -2069,6 +2077,8 @@
         const transparentBackground = selectedTransparentBackgrounds.get(genTaskId) === true;
         const payload = buildSuiteGeneratePayload({
           taskId: serverTaskId,
+          showBrand: delivery.showBrand,
+          showProductName: delivery.showProductName,
           productName: delivery.productName,
           brand: delivery.brand,
           volume: delivery.volume,
@@ -2201,6 +2211,8 @@
       syncSuiteRevisionPanel();
       try {
         const instruction = buildSuiteRevisionInstruction({
+          showBrand: delivery.showBrand,
+          showProductName: delivery.showProductName,
           userPrompt,
           productName: delivery.productName,
           brand: delivery.brand,
@@ -2521,6 +2533,13 @@
     root.addEventListener("input", scheduleWorkspaceSave);
 
     root.addEventListener("change", (event) => {
+      const visibility = event.target.closest?.("[data-suite-visibility]");
+      if (visibility) {
+        state.setDeliveryField(activeTaskId, visibility.dataset.suiteVisibility, visibility.checked);
+        render();
+        scheduleWorkspaceSave();
+        return;
+      }
       const stepReference = event.target.closest?.("[data-suite-step-reference]");
       if (stepReference) {
         state.setStepReference(activeTaskId, stepReference.dataset.suiteStepReference, stepReference.checked);
