@@ -783,7 +783,8 @@ html[data-ui="mint"] body[data-view="singleConversation"] .topbar .status-pill i
 }
 
 /* Let the conversation read as prompts and images, without avatar cards. */
-html[data-ui="mint"] body #singleConversationThread { width:min(800px,100%); margin:0 auto; padding:8px 12px 24px; gap:24px; border-radius:0; }
+html[data-ui="mint"] body #singleConversationThread { width:min(800px,100%); margin:0 auto; padding:8px 12px 24px; gap:24px; border-radius:0; scrollbar-width:none; }
+html[data-ui="mint"] body #singleConversationThread::-webkit-scrollbar { display:none; }
 html[data-ui="mint"] body #singleConversationThread .single-conversation-message { gap:0; min-width:0; }
 html[data-ui="mint"] body #singleConversationThread .single-conversation-message > span { display:none; }
 html[data-ui="mint"] body #singleConversationThread .single-conversation-message > div { min-width:0; border:0; box-shadow:none; }

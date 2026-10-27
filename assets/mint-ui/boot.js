@@ -10,6 +10,6 @@
   if (version === 'classic') return;
   const style = document.createElement('link');
   style.rel = 'stylesheet';
-  style.href = '/assets/mint-ui/theme.css?v=20261027-4';
+  style.href = '/assets/mint-ui/theme.css?v=20261027-5';
   document.head.append(style);
 })();
