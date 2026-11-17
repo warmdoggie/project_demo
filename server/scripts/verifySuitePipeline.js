@@ -344,7 +344,7 @@ async function main() {
       "The final image prompt retains the named creative theme");
     assert.match(prompt.imagePrompt, /unmistakably as Halloween/i,
       "The final image prompt retains the theme recognition goal");
-    assert.equal(prompt.imagePrompt.includes("Set no text at all in this frame"), true,
+    assert.equal(prompt.imagePrompt.includes("Set no added text in this frame"), true,
       "Without copy the frame is told to stay wordless");
     assert.equal(prompt.imagePrompt.includes(card0Job(prompt)), true, "The image prompt states the slot job");
     assert.equal(prompt.imagePrompt.split("\n\n").length >= 4, true, "The image prompt is laid out as paragraphs");
@@ -602,7 +602,7 @@ async function main() {
   assert.equal(withCopyPrompts.prompts[0].imagePrompt.includes("Do not invent additional words"), true,
     "The generator is told not to add words of its own");
   const withoutCopy = compileSuitePrompts({ cards: measured, plans: assembled.plans, contract: style, platformNegatives: [] });
-  assert.equal(withoutCopy.prompts[0].imagePrompt.includes("Set no text at all in this frame"), true,
+  assert.equal(withoutCopy.prompts[0].imagePrompt.includes("Set no added text in this frame"), true,
     "Without copy the frame is explicitly wordless rather than open to invention");
 
   // --- the brand has to be visible, not merely preserved ---------------------------------------

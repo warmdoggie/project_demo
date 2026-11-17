@@ -106,7 +106,7 @@ function verify() {
     UPLOAD_MAX_SIZE: "31457280",
     UPLOAD_MAX_FILES: "8",
     UPLOAD_MAX_PIXELS: "40000000",
-    SESSION_TTL_MS: "28800000",
+    SESSION_TTL_MS: "32400000",
     SESSION_TABLE_NAME: "user_sessions",
     TRUST_PROXY_HOPS: "1",
     APP_VERSION: "0123456789abcdef0123456789abcdef01234567",
@@ -135,7 +135,7 @@ function verify() {
     UPLOAD_MAX_SIZE: "31457280",
     UPLOAD_MAX_FILES: "8",
     UPLOAD_MAX_PIXELS: "40000000",
-    SESSION_TTL_MS: "28800000",
+    SESSION_TTL_MS: "32400000",
     SESSION_TABLE_NAME: "user_sessions",
     TRUST_PROXY_HOPS: "1",
     APP_VERSION: "0123456789abcdef0123456789abcdef01234567",
@@ -146,6 +146,8 @@ function verify() {
     APIMART_DOWNLOAD_IMAGES: "true"
   };
   expect(validateRuntimeConfig(productionBase).errors.length === 0, "valid production configuration should pass");
+  expect(validateRuntimeConfig({ ...productionBase, SESSION_TTL_MS: "28800000" }).errors.length === 0,
+    "legacy production session config remains accepted during a nine-hour rollout");
   expect(validateRuntimeConfig({ ...productionBase, APIMART_DOWNLOAD_IMAGES: "false" }).errors.includes(
     "APIMART_DOWNLOAD_IMAGES=true is required in production"
   ), "production must persist APIMart bytes instead of temporary external URLs");
@@ -174,8 +176,8 @@ function verify() {
     "OSS_PREFIX=frame/ is required in production"
   ), "production should reject a different OSS prefix");
   expect(validateRuntimeConfig({ ...productionBase, SESSION_TTL_MS: "3600000" }).errors.includes(
-    "SESSION_TTL_MS must be 28800000 in production"
-  ), "production should reject a non-eight-hour session TTL");
+    "SESSION_TTL_MS must be 28800000 or 32400000 in production"
+  ), "production should reject session TTLs other than current and legacy settings");
   for (const key of ["DEFAULT_ADMIN_EMAIL", "DEFAULT_ADMIN_NAME", "DEFAULT_ADMIN_PASSWORD"]) {
     expect(validateRuntimeConfig({ ...productionBase, [key]: "" }).errors.includes(
       `${key} is required in production`

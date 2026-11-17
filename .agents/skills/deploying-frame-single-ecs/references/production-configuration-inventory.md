@@ -6,7 +6,8 @@ This is the fixed non-secret inventory for the single Ubuntu 24.04 ECS. It is a 
 
 | Item | Value |
 | --- | --- |
-| Current production SHA | `37355cf516661c4830c1992ba013ba869ba17fc8` |
+| Current production SHA | `d04dda31c5c5048c2694b6cb1469cf38b028b98f` |
+| Active frontend package SHA | `35f8e8d41b2f5f5fb5d5d7343012c6d8b7c9a97f`; backend health and OCI identity remain the production SHA above. |
 | Approved application rollback SHA | `6918f33ad3f9e445b70d97a078d7b7c4efdb876e` |
 | FRAME domain | `frame.heciai.net` |
 | GitLab domain | `gitlab.heciai.net` |
@@ -36,9 +37,19 @@ Mihomo is deliberately split: **Stage A installation** approval names the Stage 
 | `/etc/frame` | Real `root:root 0700` directory. |
 | `/etc/frame/production.env` | Real, non-link `root:root 0600` file. |
 | `/var/www/certbot` | Root-owned webroot for ACME challenge files. |
+| `/var/www/frame-frontend/releases/<frontend-sha>` | Active approved frontend pilot: root-owned public files served through exact FRAME Nginx locations. Current managed files: `index.html`, `styles.css`, `singleConversationWorkspace.js`. |
+| `/var/www/frame-frontend/state.json`, `/var/www/frame-frontend/backups` | Root-only frontend identity and configuration rollback evidence, separate from backend release state. Before any backend release/rollback, stop until the overlay has been removed through verified frontend rollback and `state.json` is absent. |
 | `/srv/gitlab/admin-backups` | `root:root 0700`; shared-ingress backups use the exact printed timestamp directory. |
 
 ## Compose topology
+
+The 2026-11-16 frontend pilot is an explicitly approved one-time exception using
+helper `cd255c87f6a161a4271aa1ac6000d9cba2bfc404`, not an installed
+`frame-operations` action. It adds one include to the FRAME HTTPS site and uses
+a graceful Nginx reload; Compose containers are unchanged. See the deployment
+ledger for exact archive/helper digests and recovery evidence. Do not run the
+ordinary backend launcher under an active frontend overlay; the installed
+launcher is not yet overlay-aware.
 
 | Aspect | Value |
 | --- | --- |
@@ -57,10 +68,10 @@ Mihomo is deliberately split: **Stage A installation** approval names the Stage 
 | --- | --- |
 | `NODE_ENV`, `PORT`, `STORAGE_DRIVER`, `AUTH_REQUIRED` | `production`, `3000`, `postgres`, `true`. |
 | PostgreSQL identity | `POSTGRES_USER=frame`; `POSTGRES_DB=frame`; `DATABASE_URL` has the fixed PostgreSQL host/database shape with password **configured root-only**. |
-| Session / proxy | `SESSION_TTL_MS=28800000`; `SESSION_TABLE_NAME=user_sessions`; `TRUST_PROXY_HOPS=1`; `ALLOWED_ORIGINS=https://frame.heciai.net`. |
+| Session / proxy | Protected `SESSION_TTL_MS=28800000` remains for old-image recovery compatibility; the current application always issues production cookies with `maxAge=32400000` (nine hours), verified 2026-11-09. `SESSION_TABLE_NAME=user_sessions`; `TRUST_PROXY_HOPS=1`; `ALLOWED_ORIGINS=https://frame.heciai.net`. |
 | Object storage | `OBJECT_STORAGE_DRIVER=oss`; region `oss-cn-heyuan`; internal endpoint `https://oss-cn-heyuan-internal.aliyuncs.com`; public endpoint `https://oss-cn-heyuan.aliyuncs.com`; bucket `heci-002`; prefix `frame/`; signed URL TTL 300 seconds. |
 | Upload limits | Per-file `10485760` bytes, at most 8 files, `40000000` pixels; aggregate `26214400` bytes, `40000000` pixels, and 100 pages. |
-| APIMart provider | `AI_PROVIDER=apimart`; `APIMART_BASE_URL=https://api.apimart.ai/v1`; `APIMART_IMAGE_MODEL=gpt-image-2`; `APIMART_IMAGE_SIZE_PARAMETER=size`; `APIMART_DOWNLOAD_IMAGES=true`. |
+| APIMart provider | `AI_PROVIDER=apimart`; `APIMART_BASE_URL=https://api.apimart.ai/v1`; running default `APIMART_IMAGE_MODEL=gemini-3-pro-image-preview-official` (read-only runtime reconciliation 2026-10-23); `APIMART_IMAGE_SIZE_PARAMETER=size`; `APIMART_DOWNLOAD_IMAGES=true`. A per-job model selection may override the default. |
 | Qwen transport | `PROMPT_PROVIDER_QWEN_BASE_URL=https://dashscope.aliyuncs.com/compatible-mode/v1`; direct routing, not proxy routing. |
 | Qwen role mapping | `VISUAL_ANALYZER_PROVIDER=qwen`, `VISUAL_ANALYZER_MODEL=qwen3.7-plus`; `CREATIVE_PLANNER_PROVIDER=qwen`, `CREATIVE_PLANNER_MODEL=qwen3.7-plus`; `COPY_AGENT_PROVIDER=qwen`, `COPY_AGENT_MODEL=qwen3.7-plus`. |
 | Visual artifact authority | `VISUAL_PILOT_APPROVAL_KEY_ID=frame-prod-visual-approval-v1`; `VISUAL_PILOT_APPROVAL_SECRET` is configured root-only and is never recorded or displayed. |

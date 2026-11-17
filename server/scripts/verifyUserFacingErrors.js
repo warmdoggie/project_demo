@@ -7,6 +7,7 @@ const { createHttpError } = require("../utils/errors");
 const lifecycle = require("../../generationLifecycle");
 const { skuSlotProgress } = require("../../skuImageWorkspace");
 const { terminalFailureMessage } = require("../../singleOutputState");
+const { createLatestOperationEpoch } = require("../../app");
 
 async function main() {
   process.env.UPLOAD_MAX_SIZE = "10485760";
@@ -105,10 +106,14 @@ async function main() {
     [async () => ({ ok: false, status: 413, json: async () => { throw new Error("HTML response"); } }), /上传内容太大.*压缩/],
     [async () => ({ ok: false, status: 502, json: async () => { throw new Error("HTML response"); } }), /服务暂时无法连接.*稍后/]
   ]) {
-    const request = vm.runInNewContext(`${requestSource}\napiRequest;`, { fetch, API_BASE_URL: "", unauthorizedSessionTransition() {} });
+    const request = vm.runInNewContext(`${requestSource}\napiRequest;`, {
+      fetch, API_BASE_URL: "", unauthorizedSessionTransition() {},
+      generationWorkspaceSessionEpoch: createLatestOperationEpoch()
+    });
     await assert.rejects(request("/probe"), copy);
   }
   const apiRequest = vm.runInNewContext(`${requestSource}\napiRequest;`, {
+    generationWorkspaceSessionEpoch: createLatestOperationEpoch(),
     fetch: async () => ({ ok: false, status: 413, json: async () => ({ error: {
       code: "LIMIT_FILE_SIZE", message: "图片太大，单张需小于 10 MB。请压缩图片后重新上传。"
     } }) }), API_BASE_URL: "", unauthorizedSessionTransition() {}

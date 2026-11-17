@@ -35,6 +35,7 @@ async function main() {
     let failReview = false;
     let calls = 0;
     let copyRound = 0;
+    const plannerInputs = [];
     assert.throws(() => require("../services/suiteOntologyPipelineService").validateSuiteGenerationInput({
       ...input, stepReferenceAssetIds: ["p1"]
     }), (error) => error.code === "VALIDATION_ERROR", "Only explicitly selected reference assets may authorize steps");
@@ -44,6 +45,7 @@ async function main() {
       const body = JSON.parse(options.body);
       const content = body.messages[1].content;
       const task = JSON.parse(Array.isArray(content) ? content[0].text : content);
+      plannerInputs.push(structuredClone(task));
       if (task.kind === "slot_copy" || task.kind === "slot_creative_plans" || !task.kind) {
         assert.equal(task.usageEvidence.allowSteps, false, "Ordinary references and product photos must not authorize steps");
       }
@@ -65,7 +67,7 @@ async function main() {
         result = { plans: task.slots.map((slot) => ({ slotId: slot.slotType, rationale: "specific ecommerce evidence", variations: [], expressions: {
           layoutGrammar: slot.slotType === "hero" ? "whole product centred, title upper left" : "product left, benefit and handle closeup on the right",
           productPlacement: slot.slotType === "hero" ? "one brush in the centre, 55% of canvas" : "one brush left, 45% of canvas",
-          productBase: "a real contact shadow", props: ["A small placard with text 'Invented Prop Claim'."], graphicTreatment: `${slot.slotType}-specific ${planningRound > 1 ? "pumpkin silhouette" : "dark palette"}; Small text 'Invented Claim' sits below the product.`,
+          productBase: "a real contact shadow", props: ["A small placard with text 'Invented Prop Claim'."], graphicTreatment: `${slot.slotType}-specific ${planningRound > 1 ? "pumpkin silhouette; TEST wordmark clearly readable in a clear margin" : "dark palette; TEST logo faintly watermarked in the background"}; Small text 'Invented Claim' sits below the product.`,
           themeExpression: planningRound > 1 ? "engraved Halloween pumpkin silhouette in the scene" : "dark colour atmosphere"
         } })) };
       } else if (task.kind === "slot_copy") {
@@ -79,20 +81,39 @@ async function main() {
         reviewCount += 1;
         assert.equal(content.filter((block) => block.type === "image_url").length, 3);
         result = { slots: task.prompts.map((prompt) => {
-          const passed = !failReview && prompt.imagePrompt.includes("pumpkin silhouette");
-          return { slotId: prompt.slotId, passed, issues: passed ? [] : ["Add visible Halloween cues instead of colour alone"] };
+          const passed = !failReview && prompt.imagePrompt.includes("pumpkin silhouette") && !prompt.imagePrompt.includes("faintly watermarked");
+          return { slotId: prompt.slotId, passed, issues: passed ? [] : ["Add visible Halloween cues instead of colour alone", "Replace the faintly watermarked TEST logo with a clear, legible wordmark"],
+            warnings: passed ? ["Ensure labels remain distinct and readable."] : [] };
         }) };
       }
       return { ok: true, headers: { get: () => "suite-test" }, json: async () => ({ choices: [{ finish_reason: "stop", message: { content: JSON.stringify(result) } }] }) };
     };
     const result = await generateSuiteFromInput({ input, actorInput: { id: "designer", role: "designer" } });
+    const styleInputs = plannerInputs.filter((task) => task.kind === "suite_style_contract");
+    const copyInputs = plannerInputs.filter((task) => task.kind === "slot_copy");
+    const layoutInputs = plannerInputs.filter((task) => task.kind === "slot_creative_plans");
+    assert.ok(styleInputs[1].previousContract,
+      "Automatic correction must receive the previous style contract instead of starting a blind regeneration");
+    assert.deepEqual(copyInputs[1].previousCopy.hero.headline, "Travel Brush",
+      "Copy correction must see the exact previous copy");
+    assert.match(layoutInputs[1].previousPlans[0].expressions.graphicTreatment, /TEST logo faintly watermarked/,
+      "Layout correction must receive the offending design, not only a review sentence");
+    assert.doesNotMatch(layoutInputs[1].previousPlans[0].expressions.graphicTreatment, /Invented Claim/,
+      "Previous plans must reflect the sanitized design actually reviewed");
+    assert.deepEqual(layoutInputs[1].productContext.mustAppear, ['the brand wordmark "TEST", spelled exactly and legible'],
+      "The layout planner must receive the required wordmark rather than infer branding from a brand fact alone");
     assert.equal(reviewCount, 2);
     assert.equal(result.designReview.repaired, true);
     assert.equal(result.jobs.filter((job) => job.jobId).length, 2);
+    assert.ok(result.warnings.some((warning) => warning.code === "SUITE_DESIGN_ADVICE" && warning.slotId === "hero"
+      && warning.message === "Ensure labels remain distinct and readable."),
+      "Passing design advice must be returned with the generated suite instead of being dropped or blocking submission");
     const after = await readDatabase();
     assert.equal(after.generationJobs.length, 2);
     for (const job of after.generationJobs) {
       assert.match(job.prompt.renderedPromptText, /pumpkin silhouette/);
+      assert.doesNotMatch(job.prompt.renderedPromptText, /faintly watermarked/);
+      assert.match(job.prompt.renderedPromptText, /TEST wordmark clearly readable/);
       assert.doesNotMatch(job.prompt.renderedPromptText, /Invented Claim/, "Layout-authored captions must not reach the image model");
       assert.doesNotMatch(job.prompt.renderedPromptText, /Invented Prop Claim/, "Prop captions must not bypass the official copy layer");
       assert.match(job.prompt.renderedPromptText, /4:5 portrait/);
@@ -176,11 +197,11 @@ async function main() {
         brand: showBrand ? "TEST" : "", productName: showProductName ? "Travel brush" : "" }, actorInput: { id: "designer", role: "designer" } });
       const prompt = visible.prompts[0].imagePrompt;
       if (!showBrand) {
-        assert.match(prompt, /Do not display any brand names/);
+        assert.match(prompt, /Do not add extra brand names, logos or wordmarks outside the product/);
         assert.doesNotMatch(prompt, /brand wordmark "TEST"|place any required brand wordmark/);
       }
       if (!showProductName) {
-        assert.match(prompt, /Do not display the product name/);
+        assert.match(prompt, /Do not add an extra product name outside the product/);
         assert.match(prompt, /Portable Design/, "Selling-point copy survives hidden names");
       }
       assert.equal(visible.jobs.filter((job) => job.jobId).length, 1);

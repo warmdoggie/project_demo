@@ -1,5 +1,66 @@
 # FRAME Error Catalog
 
+## 套图把额外品牌与包装印刷混为一谈、将质量与容量误判冲突，并遗漏指定模特
+
+- Module: `server/services/suiteOntologyPipelineService.js` 的 `buildSuiteProductFacts`, `server/services/suiteUsageEvidence.js`, `server/visualOntology/slotCreativePlan.js`, `server/visualOntology/promptSegmentCompiler.js`, `server/services/suiteDesignReview.js`
+- Trigger: 用户输入额外品牌、带质量单位的规格并在风格描述中指定模特；身份图上有不同品牌及容量印刷，且没有指定步骤参考图。
+- Error signature: HTTP 422 / `SUITE_DESIGN_REVIEW_FAILED`，包括 `Contradictory brand instruction`、`serving as the required brand identifier`、`Contradictory specification` 或使用场景 `still-life ... no model`。
+- Misleading wrapper: 等待约四分钟后出现“自动修正后仍未达标，尚未提交图片生成”，容易被当成图片生成服务耗时后失败。
+- Root cause: L0 虽保留独立用户事实与包装保真要求，却缺少共享的来源/作用范围政策，模型把不同包装品牌当作用户要求的品牌文字。检查端虽有 g/ml 类型说明，但未明确只能比较同一物理量，误将质量与容量判作数值冲突。无步骤参考的 usage 角色卡又被替换成只围绕产品的静态展示义务，没有保留用户明确要求的人物，促成静物布局。
+- Fix: L0 生成一份 `overlayPolicy`，经风格、文案、排版、检查与最终编译完整传递：原有印刷独立保真，不同品牌不能代替指定新增品牌；质量/容量不做无密度换算，同物理量真实冲突仍检查。无步骤参考仅限制虚构结构与操作，保留明确要求的人物、外观和姿态，不要求为普通持物姿态提供步骤参考。
+- Regression test: `verifySuiteDesignQuality.js` 用不同新增品牌与包装品牌、2g 质量与 4ml 容量覆盖事实政策及编译结果，观察到缺失政策 RED，修复后 GREEN。`verifySuiteDesignFlow.js` 覆盖四阶段政策传递和指定模特正常入队；移除 usage 修复后观察到 RED，恢复后 GREEN。保留无步骤教程拒绝、失败零入队及四组合隐藏名称检查。
+- Verification: `npm.cmd run verify:suite-design-quality`; `node server/scripts/verifySuiteNameVisibility.js`; `node server/scripts/verifySuitePipeline.js`（185）；`node server/scripts/verifySuiteOntologyPipeline.js`（129）；`node server/scripts/verifySuiteConsistencyGate.js`（82）；`node server/scripts/verifySuiteStyleContract.js`（109）；`node server/scripts/checkEncoding.js`；精确 hotfix 候选检查 `local_candidate: ok`。
+- Evidence: 生产版本 `eb318cc2b9e2ab5d8e8519f46323972adeb04ab1` 的只读日志/错误事件 `2026-11-10T04:18:58.466Z` 与用户截图一致。隔离候选 `e84c3e58e740a83854e6755122e2da1979486c0f` 的上述离线回归及独立审查通过。用户另行授权的一套真实 APIMart/Qwen 方案校验以 119.9 秒、四次完成请求、四个支持图位全部一次通过结束，`repaired=false`，最终检查耗时 58.7 秒；探针在设计检查完成处停止，生图请求/业务写入均为零，原任务的图片 Job 只读核对为零。证据为根权限日志区唯一的 `suite-plan-only-e84c3e58-*.log` 和本地 `.local/suite-fact-scopes-20261110`。该方案结果不等于实际图片质量验收，历史运行无逐阶段耗时，不能把本次时长直接用于历史归因。
+- Production acceptance: 2026-11-10 12:48 CST 已发布 `e84c3e58e740a83854e6755122e2da1979486c0f`；七个运行文件摘要、精确构建归档、版本标签、权威状态及公网/回环健康一致。运行镜像内套图质量及模拟完整流程回归通过；备份校验、数据库容器不变、运维快照和网络规则保留、临时认证清理均通过。证据为 `/srv/frame/logs/scope-postverify-e84c3e58-1794286083.json`。发布阶段没有新增付费模型或图片生成请求，实际出图质量仍待正常业务生成观察。
+- Confirmed: 2026-11-10
+- Supersedes: None
+
+## 套图设计检查把独立刷具扇形摆放判为结构变化，对比图生成两种已涂抹色样
+
+- Module: `server/services/suiteUsageEvidence.js`, `server/services/suiteDesignReview.js`, `server/visualOntology/slotCreativePlan.js`, `server/visualOntology/slotRoleCards.js`
+- Trigger: 未指定步骤参考图的刷具套装采用静态扇形构图；同套 comparison 将 matte/shimmer 两种已涂抹色样作为使用前后。
+- Error signature: HTTP 422 / `SUITE_DESIGN_REVIEW_FAILED`，包含 `perfect fan shape`、`radiating outward like sun rays`、`two treated states`；或最终文案 `state labels 'Matte Finish' and 'Shimmer Finish'` 与 bare-skin baseline 冲突。
+- Misleading wrapper: “自动修正后仍未达标”同时包含规则误拦截与真实的对比证据错误；并非图片供应商提交失败。
+- Root cause: 无步骤参考图政策把禁止虚构拆装扩大成禁止任何 rearrangement，检查器又明确拒绝 new arrangements，误锁定独立物品在身份图里的二维摆放。对比图的检查端明确要求未涂抹基线，而生成端仅泛称 untreated/treated，缺少对应的可见基线要求和排除两个已涂抹状态的约束。进一步定位到文案生产边界：`generateSlotCopy` 的任务投影丢失 `card.mustNot`，图位标签只检查数量、未绑定未使用/使用后语义。`assembleSlotCopy` 原样接受模型的两个 finish 标签，L3 却遵守前后状态卡，编译再将错误标签变成强制精确文字。最终检查正确拦截，但整套自动重做一次仍没有消除这个输入自由度。
+- Fix: 使用场景证据卡、共享证据政策与检查端允许已分别展示的独立物品静态移位/旋转，继续保留形状、数量、尺度、连接关系与禁止虚构操作的约束。对比角色卡和排版政策明确未使用侧没有涂抹，只允许使用侧出现有事实支撑的效果，拒绝两种已涂抹效果冒充前后。后续修复由 comparison 的 `copyBrief.stateLabels` 明确拥有 BEFORE/AFTER 及阅读顺序；文案组装从同一卡读取固定标签，再传给排版和最终编译，并补齐文案任务的 mustNot。保留其他图位的自由标签、原模型响应和最终审核。
+- Regression test: `verifySuiteDesignQuality.js` 观察到静态摆放边界断言 RED，修复后 GREEN；覆盖实际角色卡、编译后的 usage/comparison 提示词及发往策划和检查模型的系统指令。`verifySuiteDesignFlow.js` 保留自动修正及失败时零生图入队检查。
+- Verification: `npm.cmd run verify:suite-design-quality`; `npm.cmd run verify:suite-pipeline`（185）；`npm.cmd run verify:suite-consistency-gate`（82）；`npm.cmd run verify:suite-ontology-pipeline`（129）；`npm.cmd run verify:suite-style-contract`（109）。
+- Evidence: 2026-11-10 只读生产日志在版本 `78104f433196d930611f4708aa6cc1c1d2443a20` 复核完整错误；错误事件时间为 `2026-11-10T03:47:28.186Z`。隔离修复提交 `eb318cc2b9e2ab5d8e8519f46323972adeb04ab1` 的策略与编译回归通过；精确 hotfix 候选检查退出零并返回 `local_candidate: ok`（共享入口证据按未修改相关路径继承）。尚未发布或新增收费模型/生图请求，不能把离线契约验证等同于真实模型本次生成通过。
+- Production acceptance: 2026-11-10 12:09 CST 已发布 `eb318cc2b9e2ab5d8e8519f46323972adeb04ab1`；公网和回环健康、运行代码摘要、精确构建归档、版本标签及权威状态一致。新运行容器内的套图质量及模拟完整流程回归通过；备份校验、数据库容器未变、网络规则保留及临时凭据清理通过。证据为 `/srv/frame/logs/suite-postverify-eb318cc2-1794283798.json`。没有新增收费策划或图片生成请求，真实新图片验收待用户正常生成观察。
+- Follow-up regression: `275b72ddfa9b30467e5a3c2af3a1379bf0db0541` 使用线上原样的 Matte Finish/Shimmer Finish 标签，在旧生产实现下分别观察到真实 assembler/compiler 及完整链路 RED；修复后 GREEN。六个支持图位真正执行 copy→layout→compile→review→queue，断言无图位被跳过、最终六个 Job、comparison 的持久化 renderedPromptText 为 BEFORE/AFTER；保留审核失败零入队。质量/流程、pipeline 185、ontology 129、consistency 82、style 109、四组合名称可见性及编码通过，独立审查无阻塞项。
+- Follow-up evidence and limits: 生产 `e84c3e58e740a83854e6755122e2da1979486c0f` 的错误事件 `2026-11-10T05:01:29.430Z` 与用户截图一致；本地 `.local/suite-comparison-source-20261110` 保存 RED/GREEN 及审查结论。前次 119.9 秒真实方案检查因无卖点而跳过 comparison，只验证四个支持图位，不能覆盖本次故障。精确 hotfix 候选检查退出 0、`local_candidate: ok`（编码/生产/运维产物通过，共享入口沿用未变基线证据）。候选功能验证使用模拟外部 completion；没有追加付费请求，不能声称真实六图位模型或实际生图已验收。
+- Follow-up production acceptance: 2026-11-10 13:43 CST 已发布 `275b72ddfa9b30467e5a3c2af3a1379bf0db0541`，独立验收退出 0。精确归档、五个运行文件摘要、版本标签及权威状态一致；新容器内质量、pipeline 及六图位完整流程回归通过，明确 `sixSlotComparisonCopy=true`。公网/回环健康、备份摘要、数据库容器未变、网络/运维快照保留和临时认证清理均通过。证据 `/srv/frame/logs/compare-postverify-275b72dd-1794289412.json`。本次未新增收费模型或图片生成请求。
+- Confirmed: 2026-11-10
+- Supersedes: None
+
+## Release rejects transient container APIMart TLS and stops a healthy recorded app during recovery
+
+- Module: `deploy/scripts/release.sh`, `server/scripts/verifyOperationsArtifacts.js`.
+- Trigger: Host route readiness succeeds after Mihomo restart, but the first container TLS attempt fails; or the APIMart route remains unavailable while the recorded app can still serve healthy exact-SHA HTTP responses.
+- Error signature: `release health verification failed` followed by `previous app recovery failed` and app stop; public FRAME health returns 502 while PostgreSQL remains healthy.
+- Misleading wrapper: An external provider-route failure can appear to be application or database failure and can unnecessarily remove application availability.
+- Root cause: Container TLS ran once outside the existing bounded readiness loop. Recorded-image recovery reused full activation, so APIMart route failure prevented checking whether the old app itself was healthy before stopping it.
+- Fix: Poll container TLS inside the same bounded route-readiness loop, report a fixed readiness stage, and keep only the recorded app online after original environment restoration, database/app health, exact-SHA loopback/public health and OCI/runtime identity all pass. New release still fails, and authoritative state stays unchanged when provider routing is unavailable.
+- Regression test: Focused real Bash release harness observed RED for transient container TLS and for stopping the old healthy app during persistent route failure, then GREEN. Persistent host/container failures never publish the candidate; mismatched recovered runtime identity or HTTP version still stops the unsafe app.
+- Verification: Isolated Linux focused `verifyReleaseRuntime` harness; Windows `node server/scripts/verifyOperationsArtifacts.js`; Linux `node server/scripts/verifyCoHostedIngress.js`; `node server/scripts/verifyProductionArtifacts.js`; `npm.cmd run encoding:check`; `git diff --check`.
+- Evidence: Released `5573a19c2a8bb575f9a43b188cbb5237dab5169e` on 2026-10-23 with exit 0; state, OCI/runtime identity, manifest-verified root snapshot, clean checkout and loopback/public health independently matched. Production activation of `333ed4ac` had failed and stopped the recorded app; guarded restart restored `f70e75ae` availability. Old logs omit the failing stage, so the exact historical readiness failure is unresolved. Post-release probes still observed intermittent resets; local regressions prove the described code failure modes, not permanent APIMart recovery.
+- Confirmed: `2026-10-23`
+- Supersedes: None
+
+## 白底节日套图反复被设计检查拒绝，修正照抄旧方案
+
+- Module: `server/visualOntology/suiteStyleContract.js`, `server/agents/suiteStyleContractAgent.js`, `server/visualOntology/slotCreativePlan.js`, `server/visualOntology/slotCopy.js`, `server/visualOntology/promptSegmentCompiler.js`, `server/services/suiteUsageEvidence.js`, `server/services/suiteDesignReview.js`, `server/services/suiteOntologyPipelineService.js`
+- Trigger: 白底、圣诞风格、浓眉模特和白色质地的六图需求，同时选择卖点与产品详情图位。
+- Error signature: `SUITE_DESIGN_REVIEW_FAILED`；多个图位缺少节日元素、卖点证据不对、白底水印违规，混入 `may obscure` / `Ensure ... readable` 等风险建议；修正结果保留原来被拒绝的排版。
+- Misleading wrapper: “自动修正后仍未达标”混合真实设计缺陷、检查误判和建议；发生在图片任务提交前，不能据此认定图片供应商生成失败或由关闭深度思考单独引起。
+- Root cause: 白底契约部分描述仅允许产品与阴影；L3 旧规则要求每个技术图位都添加具体主题符号；卖点卡仍提供部件细节证据，与同套含详情图时的功能证据要求不同。笼统禁止 magnified crops 又把眉部等真实应用目标局部展示与部件特写混淆。检查未区分建议与明确违规，并误读已展示的拔出刷杆状态、标题和状态标签的不同位置。修正意见位于旧设计与图片之前，真实调用中出现照抄旧表达。
+- Fix: 区分纯白背景和允许的前景主体/主题图形，统一整套主题要求；卖点策划卡按本套图位要求真实应用证据，允许一幅相关证据服务多个卖点，明确允许应用目标局部展示。无步骤参考图时，使用场景政策、策划卡、文案及排版统一允许身份照片已经展示的静态分离状态，继续禁止推断拆装动作、新连接和新排列。检查单独返回非阻断 warnings，澄清照片已支持状态、标题/标签范围及共享证据；仍拦截真实缺项、背景水印和产品保真违规。L3 将本轮修正指令作为最后一条用户消息，覆盖具体错误表达，保留原有两轮上限。最终检查独立恢复默认推理，风格/文案/排版保留快速模式；隐藏品名时覆盖主图文案卡原来的产品标题命令，改用批准卖点或事实描述。
+- Regression test: `verifySuiteDesignQuality.js` 覆盖所有白底变体、功能证据任务、应用目标局部展示、旧逐图符号命令移除、修正指令末置及建议不触发重建；`verifySuiteDesignFlow.js` 验证建议返回接口、持续失败不创建图片任务。新增任务/指令断言均观察到修复前失败、修复后通过。
+- Verification: `node server/scripts/verifySuiteDesignQuality.js`; `node server/scripts/verifySuiteDesignFlow.js`; `node server/scripts/verifySuiteStyleContract.js`（109）；`node server/scripts/verifySuiteOntologyPipeline.js`（129）；`node server/scripts/verifySuiteConsistencyGate.js`（82）；`node server/scripts/verifySuiteNameVisibility.js`；`node server/scripts/verifyPromptAgentProvider.js`（79）；`npm.cmd run encoding:check`；修改文件的 `git diff --check`。
+- Evidence: 本地任务 `task_1793167691352_e8583945a851` 14:08:11–14:12:41 CST；同两张产品图、四张参考图和原风格/卖点的真实文字方案验证，规格采用包装可读的 8ml，品牌显示、品名隐藏，未声称恢复了未持久化的原始全部表单开关。真实请求 reasoning_tokens=0 时仍复现检查误判与修正照抄；末置修正后实际出现眉部卖点证据、移除对比背景水印。同份方案不开推理时 29 秒误报刷头没有白色凝胶；恢复默认推理时 64 秒、2486 reasoning tokens，认可使用场景并识别真正的隐藏品名冲突。最终复用有效风格、重新生成文案及排版后，结构门禁和六个图位真实模型检查全部通过；文案 22 秒、排版 42 秒、检查 69 秒，合计 133 秒不包含已复用的风格阶段，记录见 `.local/christmas-quality-final-3/result.json`，不能当作完整新任务耗时承诺。本地服务已重启并通过健康检查。文字验证未提交图片任务；期间另一次上游连接异常不在本条修复范围。
+- Confirmed: 2026-10-28
+- Supersedes: None
+
 ## New suite plans invent usage steps without a user-designated step reference
 
 - Module: `suiteStudio.js`, `server/services/suiteUsageEvidence.js`, `server/services/suiteOntologyPipelineService.js`, suite style/copy/creative/review agents and `promptSegmentCompiler.js`.
@@ -25,7 +86,9 @@
 - Regression test: `verifySuiteNetworkRecovery.js` observed RED/GREEN for classification, upload recovery, HTTP 408, response-body interruption and diagnostics; verifies bounded attempts, authentication rejection, cancellation and a single generation submission. `verifyAsyncGeneration.js` observed RED/GREEN for a failed historical query retaining its task ID; existing terminal-timeout and fidelity cases remain passing.
 - Verification: `node server/scripts/verifySuiteNetworkRecovery.js`; `npm.cmd run verify:providers`; `npm.cmd run verify:async-generation`; `npm.cmd run verify:generation-state`; `npm.cmd run verify:suite-ontology-pipeline`; changed-file encoding check using `checkEncoding.js`; `git diff --check`.
 - Evidence: Local task `task_1792462103534_357633119874`, existing upstream task read returned `completed`, matching proxy timeout log, offline RED/GREEN. After local restart, the authenticated retry preserved the original upstream ID and saved usage_scene as `succeeded` with version `version_1792467699763_e110e26d1842`; three existing successful versions were unchanged. See `docs/operations/2026-10-20-local-suite-network-failure-investigation.md` for historical evidence limits. Loaded locally only; no production deployment.
-- Confirmed: `2026-10-20`
+- Production follow-up: On 2026-10-23, production `f70e75ae` had 20 failed slots at 09:56–10:14 Asia/Shanghai, all `fetch failed` / `unknown`, no retained upstream ID, and 1.1–5.5s durations. Five matching Mihomo APIMart dial timeouts were observed at 10:12–10:14; later container probes also observed fast resets. Direct proxy TCP/authentication and an APIMart TLS probe later passed, establishing intermittency, not permanent recovery. Production lacks upload stage/cause evidence, so individual historical upload failures remain inferred from the code signature.
+- Production hotfix: Upload/classification/diagnostic fixes from `333ed4ac01ba75d2e573e99d04c0c8760387b431` shipped in `5573a19c2a8bb575f9a43b188cbb5237dab5169e`, one direct child of the prior production `f70e75ae`, together with the release-readiness repair cataloged above. Accepted-task runner recovery is outside this hotfix. Empty non-JSON HTTP 408 explicitly retains `timeout` classification after a demonstrated RED/GREEN regression. Slot/audit stage/code persistence also has RED/GREEN coverage. Network recovery, 99 async cases, 102 provider cases, 23 generation-state cases, download retry, encoding, production/operations artifacts and independent review passed. The application-only candidate checker passed for `333ed4ac`; for `5573a19c`, Windows shared-ingress fixture validation failed while the byte-identical Linux verifier passed 85 checks, as disclosed before approval. Production release/identity/health checks passed; intermittent network resets remain observed and no paid generation acceptance is claimed.
+- Confirmed: `2026-10-23`
 - Supersedes: None
 
 ## Suite design review returns `Unexpected server error` on an incomplete model response
@@ -40,6 +103,34 @@
 - Verification: `node server/scripts/verifySuiteDesignQuality.js`; `node server/scripts/verifySuiteDesignFlow.js`; `npm.cmd run verify:suite-studio` (126 cases); `npm.cmd run verify:suite-ontology-pipeline` (129 cases); `npm.cmd run verify:prompt-agent-provider` (79 cases).
 - Evidence: Local event `error_1792379409539_4bbd7f97a489` on `2026-10-19`; working-tree regression checks on `2026-10-20`. The current screenshot has not yet been correlated with this event. Local repair only, with no live provider acceptance or production release.
 - Confirmed: `2026-10-20`
+- Supersedes: None
+
+## Image download failure erases the previously accepted upstream task ID
+
+- Module: `server/services/generationService.js` / `failSlot`
+- Trigger: An accepted APIMart task reaches image retrieval, which throws an error without upstream task metadata.
+- Error signature: A failed slot retains its download error but loses its previously persisted `upstreamTaskId` and `providerStatus`.
+- Misleading wrapper: The UI reports that the image was generated but retrieval failed; the stored job no longer contains the identifier needed to query the original result.
+- Root cause: `failSlot` overwrote accepted task metadata with missing fields from the new error diagnostic. The failure audit and error event also omitted those identifiers.
+- Fix: When the new diagnostic has no upstream task ID or status, preserve the slot's existing values before persisting the failed slot, audit, and error event. Explicit metadata supplied by the new error still takes precedence.
+- Regression test: `server/scripts/verifyAsyncGeneration.js` accepts a task, throws the real download-validation error shape without upstream fields, and checks that the failed slot, audit, and error event retain the original task ID. The test failed before the repair and passed afterward; the existing explicit-upstream-failure contract remains covered.
+- Verification: `node server/scripts/verifyAsyncGeneration.js` (100 cases); `node --check server/services/generationService.js`; `git diff --check -- server/services/generationService.js server/scripts/verifyAsyncGeneration.js`.
+- Evidence: Local working-tree RED/GREEN on 2026-10-29. This prevents future identifier loss; it does not reconstruct identifiers or result URLs already removed from historical jobs. Historical image recovery remains dependent on the provider's original task records.
+- Confirmed: `2026-10-29`
+- Supersedes: None
+
+## `generated image download target must resolve only to public IP addresses` on a local Clash Verge network
+
+- Module: Local Clash Verge global merge override and active DNS configuration; `server/providers/openaiCompatibleProvider.js` / `validatePublicDownloadTarget`
+- Trigger: Retrieve an APIMart image from `getapib.org` while the workstation proxy resolves that hostname to a Fake-IP in `198.18.0.0/15`.
+- Error signature: `generated image download target must resolve only to public IP addresses`; download diagnostics stop in `dns` with zero bytes and no retry.
+- Misleading wrapper: `图片已生成，但取回图片时失败，请稍后重试；若持续出现，请联系管理员。`
+- Root cause: Local proxy DNS returned a synthetic, non-public destination. The existing public-address validation rejected it before HTTP retrieval. The committed downloader reproduced the same failure independently of the save-all frontend change.
+- Fix: Back up local configuration, add only `+.getapib.org` to the persistent global DNS Fake-IP blacklist filter and active configuration, validate and reload Mihomo, then clear local DNS cache. Preserve the application safety checks and all other routing/DNS settings.
+- Regression test: The real-system-DNS downloader boundary probe in `docs/operations/2026-10-29-local-generated-image-fake-ip.md` failed before repair and reached the injected HTTP boundary afterward. Existing download retry verification retains non-public-address rejection.
+- Verification: Installed Mihomo configuration validation; authenticated loopback reload (HTTP 204); Windows DNS cache clear; real `dns.lookup`; downloader boundary probe; real HTTPS reachability (HTTP 403); `node server/scripts/verifyGeneratedImageDownloadRetry.js`.
+- Evidence: Local repair and before/after evidence in `docs/operations/2026-10-29-local-generated-image-fake-ip.md`. Real DNS validation and HTTPS connectivity passed; no new generation or full image transfer acceptance is claimed. An old retained URL returned `AccessDenied`.
+- Confirmed: `2026-10-29`
 - Supersedes: None
 
 ## `generated image download timed out` immediately terminates an otherwise completed generation
@@ -1012,6 +1103,9 @@ Search by the visible message first, then by module, workflow, status code, or s
 - Regression test: `server/scripts/verifyProviderContracts.js` and `server/scripts/verifyAsyncGeneration.js` prove one provider call and sanitized persistence; the SKU compiler, service, HTTP, and UI verifiers prove complete input preservation, one user-triggered two-slot group, direct UI submission, visible fee/risk copy, and no automatic retry.
 - Verification: `node server/scripts/verifyProviderContracts.js`; `node server/scripts/verifyAsyncGeneration.js`; `node server/scripts/verifyGenerationUi.js`; `node server/scripts/verifySkuImagePromptCompiler.js`; `node server/scripts/verifySkuImageService.js`; `node server/scripts/verifySkuImageHttp.js`; `node server/scripts/verifySkuImageUi.js`; `npm.cmd run encoding:check`
 - Evidence: `fada93e`, `9798e15`, `f6fe2dd`, `b418c7a`, `242a078`, `223ee60`
+- Follow-up evidence (2026-11-12): Production read-only records showed three `gpt-image-2.5-flare` Jobs rejected with `Your request did not pass content safety review`, each with `attemptCount=3`, while 31 same-day Jobs succeeded. `providerTransport.js` did not recognize this explicit rejection and returned `upstream`, reproducing the misleading `图片生成服务暂时异常，请稍后重试；若持续出现，请联系管理员。` copy locally. Add only the explicit rejection phrase to the existing policy classifier. The real adapter regression in `verifyProviderContracts.js` failed before the repair and passed afterward, including localized output and non-retryable classification. `node server/scripts/verifyProviderContracts.js` (102 cases), `node server/scripts/verifyAsyncGeneration.js` (100 cases), and `node server/scripts/verifyGenerationUi.js` (129 cases) passed. This is a local working-tree repair; production was not changed and no real provider request was submitted. The provider response does not identify which input triggered review or prove an actual billing amount.
+- Expanded read-only audit (2026-11-12): The running `dca20613446573c61b32458353a832028a75e08b` code was verified against tracked Git blobs. All seven failed Jobs then present that day and two matching success controls were reconstructed with the deployed adapter and real stored image reads, intercepting every provider upload and generation call. Stored hashes, full image decode, uploaded bytes, reference order and preserved user text all passed. Both failure/success pairs had equal request hashes after replacing temporary reference URLs with image-content hashes. Direct status queries for all seven existing upstream tasks returned HTTP 200, terminal `failed`, `reason=content_policy_violation`, and empty `param`. Six fresh container connections returned HTTP 404 from the APIMart root; the initial diagnostic-client compatibility failures occurred before network I/O and are excluded. These observations do not establish which moderation rule fired or that historical networking was always healthy. Legacy HTTP request bodies and temporary upload URLs were not retained, so reconstruction is not a historical wire capture. A separate GPT size-field contract mismatch was found, as described below; it is not demonstrated to cause these policy rejections.
+- Superseding retry decision (2026-11-12): After review of the same-input success controls and possible repeated input charges, the user explicitly selected `保留最多 3 次自动尝试`. For legacy generation, keep accurate content-policy classification but permit bounded replacement after an explicit terminal failed status. The slot budget is at most three total attempts even when failure categories change or the configured maximum is higher; lower configured limits and the identity pipeline's no-replacement rule remain effective. Transport-level policy retries remain disabled, avoiding a nested submission multiplier. RED/GREEN integration cases cover second/third-attempt success, exhausted attempts, configured five capped at three, mixed `content_policy -> content_policy -> upstream`, and configured one. The five-file production-based candidate is `4b6fe782e63bfcf8e784f7c0383eedddaa1c9c4f`; Provider, async, UI, generation state, model selection, scheduler, independent review and the clean exact hotfix checker passed. This supersedes earlier no-automatic-replacement wording for legacy policy rejections. Production remains unchanged pending exact release, Git push, release-backup and route-refresh gates; the read-only host check also reports a 79% disk warning with 8.2 GiB available.
 - Confirmed: `2026-08-18`
 - Supersedes: None
 
@@ -1140,6 +1234,48 @@ Search by the visible message first, then by module, workflow, status code, or s
 - Confirmed: 2026-10-14
 - Supersedes: None
 
+## 切回 main 后已发布的 Mint UI 不再显示
+
+- Module: `index.html`, `assets/mint-ui/`, local HTTP server
+- Trigger: UI 提交仅在功能分支，工作区切换到尚未接入该提交的 main，本地服务仍运行并读取当前工作区文件。
+- Error signature: `/?ui=mint` 返回的 HTML 缺少 `/assets/mint-ui/boot.js`；实际运行入口没有新版资源。
+- Misleading wrapper: 浏览器已打开的页面仍保留之前的新版 DOM，让磁盘版本与当前显示结果看似一致。
+- Root cause: 功能分支上的 UI 提交未合入当前运行的主分支，URL 参数不能加载不存在的脚本。
+- Fix: 将 UI 提交独立合入 main，保留字体库与画布文字功能；记录主分支专用回退快照和新版标签。
+- Regression test: `.local/ui-release-20261026/verify-live-entry.cjs` 检查实际 HTTP 入口、三个 UI 资源及两个新增画布控件；`server/scripts/verifyUiThemeSwitch.js` 检查主题切换。
+- Verification: HTTP 检查先失败 `Served index must load boot.js`，接入后通过；主题切换 8 项通过；浏览器重新加载后显示 Mint 工作区。
+- Evidence: UI 接入提交 `814d3d9d`；接入前快照 `codex/ui-before-mint-main-20261026`；`docs/operations/2026-10-26-mint-ui-release.md`。
+- Confirmed: 2026-10-26
+- Supersedes: None
+
+## 对话发送箭头和停止方块在圆形按钮中向上偏移
+
+- Module: `styles.css`, `assets/mint-ui/theme.css`, `#singleConversationSubmit`
+- Trigger: 以零字号隐藏按钮文字，使用 Grid 放置图标伪元素。
+- Error signature: 实际 3000 样式的截图测量显示箭头向上偏 3 CSS 像素、停止方块向上偏 5 CSS 像素；390、768、1440 宽度均复现。
+- Misleading wrapper: `place-items:center` 只居中各自网格区域，未保证可见图标位于整个按钮中心。
+- Root cause: 隐藏文字仍参与布局并占据行高，伪元素与匿名文字网格项分处不同区域。
+- Fix: 图标伪元素改为相对按钮圆心绝对定位，使用 `left/top:50%` 和 `translate(-50%,-50%)`；同步实际运行目录并更新主题资源版本。
+- Regression test: `.local/conversation-stop/check-centering.cjs --live` 对真实 HTTP 样式生成截图并测量深色图标像素边界；修复前偏移断言失败，修复后两种状态、三个宽度的横纵偏移均为零。
+- Verification: `node .local/conversation-stop/check-centering.cjs --live`; `node .local/conversation-stop/verify-live.cjs`; `node .local/conversation-stop/verify-browser-live.cjs`; CSS diff whitespace 检查。
+- Evidence: 2026-11-11 本地 3000 实际资源和按钮截图核验通过，停止点击验证使用模拟请求。
+- Confirmed: 2026-11-11
+- Supersedes: None
+
+## 本地修改已验证，但 3000 端口仍显示旧版对话按钮
+
+- Module: `singleConversationWorkspace.js`, `assets/mint-ui/boot.js`, `index.html`, local server launcher
+- Trigger: 在主目录修改并验证功能，而 3000 服务由启动脚本切换到另一个修复工作区运行。
+- Error signature: 实际 HTTP 返回的对话脚本、主题 CSS 不包含 `is-stopping`，与主目录文件不同。
+- Misleading wrapper: 当前目录测试通过，容易被误认为浏览器访问的运行实例已经更新。
+- Root cause: 运行入口使用独立修复工作区，主目录修改不会自动同步；主题资源另有七天缓存，未变更 URL 时可继续显示旧样式。
+- Fix: 检查端口进程命令和启动脚本工作目录，仅同步本次功能并保留修复工作区已有改动；更新入口、主题和相关脚本版本号，确认活动生成任务为零后重启本地实例。
+- Regression test: `.local/conversation-stop/verify-live.cjs` 比对实际 HTTP 与运行目录文件并检查资源版本；修复前因缺少停止控件失败，修复后通过。`.local/conversation-stop/verify-browser-live.cjs` 使用实际 3000 页面与模拟生成请求验证显示及点击停止。
+- Verification: 运行目录 `npm run verify:single-conversation-stop`; `node server/scripts/verifyWorkspaceCoordinator.js`; `node server/scripts/verifyConversationDraftLifecycle.js`; 主目录 `node .local/conversation-stop/verify-live.cjs`; `node .local/conversation-stop/verify-browser-live.cjs`。
+- Evidence: 2026-11-11 检查原进程实际使用 `suite-evidence-repair/project_demo-main`；同步后本地健康版本带 `conversation-stop-local` 标记，HTTP 和浏览器验证通过。仅更新本地 3000；未调用真实生成服务。
+- Confirmed: 2026-11-11
+- Supersedes: None
+
 ## 上传较大图片显示 `Unexpected server error`，生成失败直接显示上游英文
 
 - Module: `server/middleware/upload.js`, `server/utils/response.js`, `server/index.js`, `app.js`, `generationLifecycle.js`, `singleOutputState.js`, `singleConversationWorkspace.js`, `skuImageWorkspace.js`, `suiteStudio.js`, `templateApply.js`
@@ -1152,4 +1288,187 @@ Search by the visible message first, then by module, workflow, status code, or s
 - Verification: `node server/scripts/verifyUserFacingErrors.js`; `node server/scripts/verifyGenerationUi.js`; `node server/scripts/verifySkuImageUi.js`; `node server/scripts/verifyProductCardHttp.js`; `node server/scripts/verifyStoredImageUpload.js`; `node server/scripts/verifyFileUploadUi.js`; `node server/scripts/verifyGenerationState.js`; `node server/scripts/verifyHttpApi.js`; `node server/scripts/verifyAsyncGeneration.js`; `npm.cmd run encoding:check`; `git diff --check`。
 - Evidence: 2026-10-26 线上脱敏日志中 14:55–15:06 的五次上传超限，以及本地 RED/GREEN 回归；本次代码尚未部署。
 - Confirmed: 2026-10-26
+- Supersedes: None
+
+## 生成任务失败有审计记录，错误中心没有历史记录；底层网络异常丢失
+
+- Module: `server/services/generationService.js`, `server/repositories/postgresRepository.js`, `server/services/errorEventService.js`, `server/services/generationFailureDiagnostics.js`, `server/providers/openaiCompatibleProvider.js`
+- Trigger: PostgreSQL 模式下生成图位失败，或参考图上传、任务提交、状态查询抛出被多层包装的网络异常。
+- Error signature: `generation.failed` 审计存在，但按相同 Job/Slot 查询错误中心为零条；最终只剩 `pre_tls_network` / `ECONNRESET` 和通用提示，底层异常链缺失。
+- Misleading wrapper: 实时错误通知能到达前端，但不代表历史事件已经落库；通用用户提示也不代表原始连接错误已保存。
+- Root cause: `failSlot()` 将错误事件追加到通用数据库快照；PostgreSQL 增量保存刻意排除 `errorEvents`，因此该事件仅被广播。Provider 重新创建异常时又未保留 `cause`。
+- Fix: 图位状态和审计提交后调用已有 `recordErrorEvent()` 专用持久化入口，沿用保留期限和数量上限，成功保存后广播。Provider 包装保留异常链，诊断边界仅提取最多六层名称、代码和脱敏消息，移除 URL、地址、凭证及请求内容，保存到图位、审计和错误历史，支持导出。
+- Regression test: `verifyGenerationErrorPersistence.js` 使用独立 PostgreSQL 测试库验证失败历史持久化、独立进程读取、配置数量上限和 Job/Slot 关联；`verifyGenerationTransportDiagnostics.js` 覆盖嵌套异常、AggregateError、循环、长度上限与敏感信息脱敏；已有网络恢复验证覆盖上传、提交、状态查询包装。
+- Verification: `npm run verify:error-events`（通过已有验证入口包含新检查）；`node server/scripts/verifyAsyncGeneration.js`（99）；`node server/scripts/verifyProviderContracts.js`（102）；`node server/scripts/verifySuiteNetworkRecovery.js`；`npm run encoding:check`；`git diff --check`。
+- Evidence: 2026-10-27 脱敏交叉查询确认 24 条失败审计对应零条错误历史；本地分别观察到缺失历史、丢失 cause、配置上限不生效的 RED，修复后 GREEN。修复提交 `9a5c85a3f404d65b3770f6b20119a060f056929c` 已于 2026-10-28 上线，10:23 CST 验证版本、运行代码摘要和脱敏检查一致；当时上线后尚无自然生成失败，未制造线上错误。此条记录日志缺陷修复，不将 Mihomo 秒断根因标记为已解决。
+- Confirmed: 2026-10-28
+- Supersedes: None
+
+## 套图自动修正后仍因品牌水印与清晰可读要求冲突而失败
+
+- Module: `server/services/suiteDesignReview.js`, `server/services/suiteOntologyPipelineService.js`, `server/agents/suiteStyleContractAgent.js`, `server/visualOntology/slotCreativePlan.js`, `server/visualOntology/slotCopy.js`
+- Trigger: 新套图生成的设计检查拒绝品牌水印等具体排版处理，进入唯一一次自动修正。
+- Error signature: `SUITE_DESIGN_REVIEW_FAILED`；`product_detail` 报 `faintly watermarked` 与品牌 `spelled exactly and legible` 冲突，尚未提交图片生成。
+- Misleading wrapper: “自动修正”实际上只传递检查意见，没有携带上一轮实际被检查的设计；不表示已经对冲突表达做过定点修改。
+- Root cause: `prepareSuiteDesign()` 丢弃上一轮设计，仅将问题字符串交给下一次完整重建。各策划任务无法对照原风格、文案和排版修改。L3 的 `productContext` 还遗漏 L0 的 `mustAppear`，导致必显品牌的准确可读要求未完整传递至具体排版。
+- Fix: 在原有两轮上限内将前一轮实际契约、文案和已清理排版分别传给对应策划阶段，明确修改冲突表达并保留无关决定。向 L3 传递 `mustAppear`，明确必显品牌不能以模糊水印替代。最终设计检查及失败不提交图片的限制保留。
+- Regression test: `server/scripts/verifySuiteDesignFlow.js` 注入淡水印排版及检查拒绝，验证修正请求包含上一轮被检查的设计和必显品牌要求，最终入队 Prompt 不含被拒绝水印处理；检查持续失败时仍不增加图片任务。缺失修正上下文断言修复前失败、修复后通过。
+- Verification: `node server/scripts/verifySuiteDesignFlow.js`; `node server/scripts/verifySuiteDesignQuality.js`; `node server/scripts/verifySuiteNameVisibility.js`; `node server/scripts/verifySuiteStyleContract.js`（109）; `node server/scripts/verifySuiteOntologyPipeline.js`（129）; `node server/scripts/verifySuiteConsistencyGate.js`（82）; 修改文件的 `git diff --check`。
+- Evidence: 本地 2026-10-28 11:24:35 CST 的 `/api/suite-studio/generate` 错误记录及工作区 RED/GREEN 回归。本项证明修正上下文传递缺陷已修复；不将离线模型响应桩等同于真实 Qwen 出图验收，也不涵盖独立的网络超时问题。
+- Confirmed: 2026-10-28
+- Supersedes: None
+
+## 本地套图准备等待近十分钟：重复 PNG 上传与 Qwen 检查深度思考
+
+- Module: `server/agents/suiteVisualContext.js`, `server/config/promptModelRoles.js`
+- Trigger: 本地新套图使用两张产品图和四张参考图，Qwen 串行生成风格、文案、排版并检查；被拒绝后进入现有整套修正轮次。
+- Error signature: 2026-10-28 13:48:25 创建任务，13:58:16 返回 `SUITE_DESIGN_REVIEW_FAILED`，总等待约 9 分 51 秒，尚无图片 Generation Job。
+- Misleading wrapper: 统一显示“正在生成”和“通常需要 2–4 分钟”，不能区分提示词准备、检查、整套修正和实际图片生成。
+- Root cause: 具体排版先前关闭 Qwen 深度思考，但复用风格角色的设计检查及文案没有关闭。本次最后一次检查实际 usage 为 completion_tokens=3539，其中 reasoning_tokens=3115、text_tokens=423。另一路将所有参考图转成无损 PNG 并在每次模型请求中重复附带；本次单轮图片 base64 约 17.59 MB，对应本地任务到 APIMart 的同一代理连接累计上传约 123.6 MB。串行四阶段、可选结构修复及整套重做进一步累计耗时。现有记录不能还原每个历史阶段的精确耗时，不能将全部延迟归于代理或思考。
+- Fix: 为 APIMart Chat Completions 的 Qwen 风格和文案角色同样发送 enable_thinking=false。分析副本保留 1600 像素上限，不透明图使用 quality=90、4:4:4 的 JPEG，带 alpha 的图继续使用 PNG；存储原图与最终生图素材保持不变，设计门禁和修正轮数保持不变。最初设计检查也复用快速配置；同日后续真实质量对照发现误判，最终检查已独立恢复默认推理，参见“白底节日套图反复被设计检查拒绝，修正照抄旧方案”，风格/文案/排版仍使用快速模式。
+- Regression test: `server/scripts/verifySuiteDesignQuality.js` 分别观察到 PNG 格式断言及风格调用 enable_thinking 缺失的 RED；修改后 GREEN。检查实际请求体、非 Qwen 协议隔离、颜色容差、透明 alpha 和源 Buffer 不变。
+- Verification: `node server/scripts/verifySuiteDesignQuality.js`; `node server/scripts/verifySuiteDesignFlow.js`; `node server/scripts/verifyPromptAgentProvider.js`（79）; `node server/scripts/verifySuiteOntologyPipeline.js`（129）; `node server/scripts/verifySuiteNameVisibility.js`; 修改文件的 `git diff --check`。同组本地资产离线测量每次图片请求由 17590168 字节降为 2433458 字节，减少 86.2%。
+- Evidence: 本地任务 task_1793166505112_dbb2a893ce49、只读数据库与 Mihomo 连接统计、短时运行诊断采集的真实 response usage；诊断断点已移除且本地 inspector 已关闭。没有为验证重复提交收费模型或生图请求，不能据离线体积与参数检查承诺真实总耗时恢复到四分钟。
+- Confirmed: 2026-10-28
+- Supersedes: None
+
+## 最终套图检查断连显示原因未确认，已完成的策划被整次丢弃
+
+- Module: `server/agents/openaiCompatibleTemuPromptAgent.js`, `server/services/suiteDesignReview.js`, `server/services/errorEventService.js`
+- Trigger: 套图完成风格、文案和排版后，最终 Qwen 设计检查等待响应时发生连接中断。
+- Error signature: `/api/suite-studio/generate` 返回 500 / `INTERNAL_ERROR`；底层记录 `failureCategory=network`、`Prompt agent request failed: 代理链路或 APIMart 上游网络连接异常。`，栈位于 `reviewSuiteDesign()`；没有图片 Generation Job。
+- Misleading wrapper: 页面显示“服务器暂时无法完成本次操作，原因尚未确认”，隐去了已经确认的失败阶段和网络类别。
+- Root cause: 通用结构化 Prompt 请求只恢复已确认的 pre-TLS 连接失败，遇到不明确的 socket 断连按原策略立即抛出；最终设计检查没有独立的有限恢复逻辑，导致检查前的已完成设计一并失去。异常包装又丢弃原始 cause 与传输代码，并且缺少供 HTTP 边界识别的 status/code。历史记录不能还原本次具体传输代码，不能确认是代理节点还是 APIMart 上游主动断开。
+- Fix: 仅在最终文字设计检查中对 network/timeout 复用相同请求恢复一次；第一次检查和 JSON 格式修复共用一次网络恢复预算。认证、验证、代理未启动和底层已处理的 pre-TLS 失败不增加重试；通用 Prompt 请求和图片计费提交的重试策略保持不变。耗尽后返回明确的 503 / `SUITE_DESIGN_REVIEW_UNAVAILABLE` 和“方案检查连接中断、尚未提交图片生成”。结构化请求保留 cause 及安全格式传输代码，错误历史仅持久化白名单代码与 `suite_design_review` 阶段。
+- Regression test: `server/scripts/verifySuiteDesignQuality.js` 注入真实结构化请求边界的 `UND_ERR_SOCKET`，验证相同请求恢复、只构建设计一次、持续失败仅两次请求、格式修复共用预算、503 中文反馈、cause 保留及安全诊断落入错误事件。首次断连及格式修复断连分别观察到 RED，修改后 GREEN。
+- Verification: `node server/scripts/verifySuiteDesignQuality.js`; `node server/scripts/verifySuiteDesignFlow.js`; `node server/scripts/verifyPromptAgentProvider.js`（79，含通用 socket 请求仍只提交一次）；`node server/scripts/verifyErrorEvents.js`（40）；`node server/scripts/verifyUserFacingErrors.js`；修改文件的 `git diff --check`。
+- Evidence: 本地任务 `task_1793181320100_ad37f136db18` 17:55:20 创建，错误 `error_1793181448615_6478d6f6ef7d` 于 17:57:28 CST 记录；只读查询显示此时段零个图片任务。三次无凭证、不计费的 APIMart GET 连通性检查返回 HTTP 404，耗时 2458/471/467ms，只能证明检查时可连接，不证明长请求稳定。本次验证没有重复调用真实模型或生图服务，未更改代理路由；不将恢复与诊断修复等同于底层网络根因已解决。
+- Confirmed: 2026-10-28
+- Supersedes: None
+
+## 未勾选额外品牌或品名后，产品包装原有印刷被抹除
+
+- Module: `suiteStudio.js`, `server/services/suiteOntologyPipelineService.js`, `server/visualOntology/promptSegmentCompiler.js`, `server/agents/suiteStyleContractAgent.js`, `server/visualOntology/slotCreativePlan.js`, `server/visualOntology/slotCopy.js`, `server/services/suiteDesignReview.js`
+- Trigger: 生成套图时取消品牌名或产品名选项，产品身份图中的包装本身带有品牌、Logo 或产品名印刷。
+- Error signature: 成功生成的产品外形保留，但瓶身与包装上的原有印刷变为空白；提示词包含 `Do not display any brand names ... including on the photographed packaging` 或 `Do not display the product name anywhere`。
+- Misleading wrapper: “展示品牌 / 产品名称”被实现为擦除产品印刷，用户实际要求仅是不在画面额外添加名称或 Logo。
+- Root cause: 两个开关同时删除 L0 的 brand_name/packaging_text 身份锁与包装文字事实，并在中英文编译、风格、排版、检查及二次修改指令中明确排除包装上的名字。无文案时的 `Set no text at all` 以及所有文字必须为英文的命令，也没有区分原始印刷与额外文案。
+- Fix: 所有开关组合都保留完整产品身份锁和已知包装印刷事实；开关仅约束产品之外额外添加的品牌、Logo、品名标题或文案。四个策划/检查阶段、中英文提示词及二次修改统一要求保留原有印刷，不擦除、遮盖、替换或翻译；无文案和语言设置只约束新增叠加文案。界面改为“额外添加品牌 / 产品名称”，明确提示包装原有印刷始终保留。保持开关字段、默认值、草稿兼容与勾选时的名称校验。
+- Regression test: `verifySuiteNameVisibility.js` 覆盖四种组合的身份锁、包装文字事实、必显品牌独立控制、中英文指令、四个模型阶段、无文案语言范围、草稿恢复、二次修改和真实浏览器控件；观察到关闭开关删除 brand_name 身份锁的 RED，修复后 GREEN。`verifySuiteDesignFlow.js` 验证新语义传递到完整入队链路，`verifySuitePipeline.js` 检查无文案只禁止额外文字。
+- Verification: `node server/scripts/verifySuiteNameVisibility.js`; `node server/scripts/verifySuiteDesignQuality.js`; `node server/scripts/verifySuiteDesignFlow.js`; `node server/scripts/verifySuitePipeline.js`（185）；`node server/scripts/verifySuiteStudioV2.js`（365）；`node server/scripts/verifySuiteOntologyPipeline.js`（129）；修改文件的 `git diff --check`。
+- Evidence: 2026-10-28 用户提供的已完成六图截图显示瓶身印刷被抹除，代码中可直接追溯到去除包装文字的指令；本地四组合 RED/GREEN 和浏览器回归通过。此次未新增收费生图请求，不将规则及离线验证等同于新生成图片的逐字保真验收。此前记录中的“隐藏品名”从本项起均指不额外添加品名，原包装印刷继续保留。
+- Confirmed: 2026-10-28
+- Supersedes: None
+
+## 套图六个图位逐张等待：本地同任务并发配置为一
+
+- Module: 本地 `.env`, `server/services/generationRunner.js`, `server/services/generationScheduler.js`
+- Trigger: 用户希望一套六张同时提交生成，但本地同任务图位排队逐张启动。
+- Error signature: 同一套图只有一个正在处理的图位，其余保持 queued；并发数不是供应商完成顺序造成的错觉。
+- Misleading wrapper: 代码和示例默认已经是总并发 12、同任务 6，但本地显式环境配置覆盖为总并发 4、同任务 1。
+- Root cause: 调度器按任务 ID 执行 `GENERATION_TASK_CONCURRENCY` 限制；六个独立 Job 仍属于同一个任务。创建 Job 的短暂数据库顺序写入不要求等待图片完成，逐张等待来自运行时同任务并发上限。
+- Fix: 按用户要求将本地总并发与同任务并发均设为 6，沿用现有队列、任务租约和重复入队保护。多套图共享总计六个执行位，不修改其他生成入口或供应商计费提交的重试策略。
+- Regression test: 使用本地实际环境构建真实 `createGenerationScheduler()`，六个图位由同一个完成屏障阻塞；旧配置只启动 1 个，观察到 `1 !== 6` 的 RED，新配置在任何图位完成前启动全部 6 个，GREEN。没有调用真实生图服务。
+- Verification: 实际环境六并发屏障检查；`node server/scripts/verifyGenerationScheduler.js`（21）；`node server/scripts/verifyAsyncGeneration.js`（99，含同任务六并发、重复提交保护与中断恢复）。
+- Evidence: 2026-10-28 本地非敏感配置读取确认为 4/1，修改后 6/6，屏障实测 startedTogether=6；实际队列只读观察同任务一张 polling、其余 queued。等待当时任务处理结束并确认活动任务为零后，19:02 后重启本地服务加载配置，健康检查 status=ok。配置只针对本地，未部署生产。
+- Confirmed: 2026-10-28
+- Supersedes: None
+
+## FRAME 登录约八小时后失效，无法覆盖九小时工作时段
+
+- Module: `server/services/sessionService.js`, `server/config/validateRuntimeConfig.js`, `.env.example`, `deploy/env/production.env.example`
+- Trigger: 登录后持续保留页面，超过原有八小时 Cookie 有效期再执行需要登录的操作。
+- Error signature: HTTP `401` / `UNAUTHORIZED`，登录框提示“请先登录后再继续操作”。
+- Misleading wrapper: 看起来像每天定时或午夜强制退出；已确认的代码路径是从登录起计算八小时有效期，未发现按日退出逻辑。
+- Root cause: 会话默认 `maxAge=28800000`，生产启动校验与会话选项均拒绝其他值；未启用 rolling Cookie，因此后台请求不能延长浏览器中最初的 Cookie 有效期。
+- Fix: 默认值及环境示例改为 `32400000`（九小时）；生产校验同时接受旧八小时配置与新九小时配置，但新程序的生产 Cookie 统一使用九小时，使受保护环境可以维持旧值以兼容旧镜像恢复。成功登录后重建会话，避免已有 Cookie 的 `originalMaxAge` 继续沿用八小时；旧 SID 立即失效。保留安全属性与主动退出、账号停用、密码重置的失效机制；发布后重新登录获取新 Cookie。
+- Regression test: `verifyPostgresSessions.js` 通过真实 HTTP 响应检查跨午夜的九小时 Cookie 到期时间，模拟登录后八小时五十九分钟仍可读取会话；修复前到期时间少一小时的断言 RED，修复后 GREEN。`verifyRuntimeConfig.js` 先观察到九小时生产配置被拒绝，再验证修复后接受该配置。
+- Verification: `node server/scripts/verifyPostgresSessions.js --unit`; `node server/scripts/verifyPostgresSessions.js`（独立临时 PostgreSQL，重启与失效检查通过并已清理）；`node server/scripts/verifyRuntimeConfig.js`; `node server/scripts/verifyProductionSecurity.js`; `node server/scripts/verifyProductionArtifacts.js`; `node server/scripts/checkEncoding.js`。安全检查退出零，但其既有错误事件持久化路径出现测试数据库密码认证警告，不把该路径计为已验证。
+- Evidence: 2026-11-09 工作区 diff 与上述 RED/GREEN；本项只证明八小时配置不足九小时，不能单独解释“刚登录不久又弹框”。18:22 CST 生产版本 `78104f433196d930611f4708aa6cc1c1d2443a20` 独立验收通过：公网与回环健康、精确归档及运行代码一致，生产 Cookie 选项实测为九小时且安全属性保留；原受保护八小时配置未改，数据库容器未更换，备份及临时凭据清理通过。证据为 `/srv/frame/logs/auth-postverify-78104f43-1794219740.json`；用户刷新并重新登录取得新 Cookie，不将配置验收表述为已观察九小时的真实线上时长。
+- Confirmed: 2026-11-09
+- Supersedes: None
+
+## 重新登录后旧请求返回 401，错误清空新登录并再次弹框
+
+- Module: `app.js` 的 `apiRequest`, `createUnauthorizedSessionTransition`, `loadCurrentUser`
+- Trigger: 登录前或旧登录中的请求尚未完成，新登录已成功，旧请求随后才返回 401；或启动时的旧 `/api/auth/me` 响应晚于新登录返回。
+- Error signature: 登录成功并关闭登录框后，旧请求又清空 `currentUser` 并弹出“请先登录后再继续操作”；旧用户查询成功响应也能覆盖新用户。
+- Misleading wrapper: 登录框文案看起来像新会话过期，实际可能是旧请求在客户端覆盖了新状态。
+- Root cause: API 请求未捕获其所属登录状态的 epoch，401 处理直接清除响应到达时的当前身份；`loadCurrentUser` 在成功和异常分支也无条件更新当前用户。
+- Fix: 请求发起时捕获现有工作区会话 epoch，401 与启动用户查询只接受 epoch 仍匹配的响应；`updateAuthUI` 在启动任何异步操作前递增 epoch，覆盖同账号重新登录以及“未登录→登录→退出→未登录”的旧响应回写。当前会话发出的真实 401 仍正常清空认证并提示登录。
+- Regression test: `server/scripts/verifyAuthSessionUi.js` 运行实际 API 与登录、退出函数，控制响应顺序，覆盖匿名请求、同账号旧请求、启动用户查询的 401 与成功响应，以及退出后的旧成功/失败响应；观察到旧请求清空新登录及退出后恢复旧用户的 RED，修复后六场景 GREEN，并检查当前会话真实 401 仍退出登录。
+- Verification: `node server/scripts/verifyAuthSessionUi.js`（6）；`node server/scripts/verifyMultiTaskWorkspaceUi.js`（162）；`node server/scripts/verifyPostgresSessions.js --unit`（31）；`node server/scripts/verifyRuntimeConfig.js`（38）。
+- Evidence: 2026-11-09 本地 RED/GREEN；原线上前端含相同的无会话上下文 401 处理。管理员错误日志有全站认证失败记录，但没有与该用户登录成功时间及请求先后顺序的关联证据，不能据此把本项认定为用户全部频繁弹框的唯一原因。18:22 CST 已发布 `78104f433196d930611f4708aa6cc1c1d2443a20`；运行镜像内六个客户端竞态场景、运行源文件摘要、公网与回环健康均通过，独立验收记录为 `/srv/frame/logs/auth-postverify-78104f43-1794219740.json`。
+- Confirmed: 2026-11-09
+- Supersedes: None
+
+## 新套图方案反复被拒绝：证据规则互相覆盖、英文文案漏检与细节画面缺少对应
+
+- Module: `server/visualOntology/slotRoleCards.js`, `slotCopy.js`, `slotCreativePlan.js`, `promptSegmentCompiler.js`, `server/services/suiteDesignReview.js`, `suiteOntologyPipelineService.js`, `server/agents/promptResponseContracts.js`
+- Trigger: 新套图同时选择核心卖点、细节和对比图；输入包含套装配置、便携卖点及中文场景描述。
+- Error signature: `SUITE_DESIGN_REVIEW_FAILED`；核心卖点被强制要求真人使用结果；英文支持文案夹带中文；细节文案提到收纳袋但画面没有对应；开盒/合盒或两种妆效被当作使用前后。
+- Misleading wrapper: “自动修正后仍未达标”是最终门禁结果；不意味着图片供应商生成失败，也不意味着此前一次修改已统一所有阶段的证据定义。
+- Root cause: L3及编译器在同时存在细节图时覆盖角色卡，将所有核心卖点改成必须提供使用结果；最终审核也有相同的全局规则。文案校验只检查形状/长度，细节布局没有逐条文案到画面的映射。固定BEFORE/AFTER标签只修了名字，没有确认对比对象、状态和依据。新增契约若未同步示例、规范化图位ID或检查自由文本，还会产生字段冲突与校验绕过。
+- Fix: 核心卖点按批准卖点选择真实配置、便携或使用证据；英文新增文案在进入布局前做ASCII语言检查并复用已有一次修复。细节布局逐条返回copyRef/view，缺失、重复、未知引用进入原有修复。对比图仅允许同一真实使用部位的使用前后，明确依据不足则跳过；其余图位继续，只有对比图且不足则明确失败。有效图位同步至布局、编译、审核及入队。同步JSON示例和版本，在检查前规范化图位及旧instanceId，将新增画面说明纳入额外文字检查。
+- Regression test: `verifySuiteEvidenceContracts.js` 验证对比依据、ID空格与旧ID绕过、漏收纳袋修复及映射进入最终Prompt；`verifySuiteDesignQuality.js` 验证六类英文文案混入中文进入有限修复及核心证据不被覆盖；`verifySuiteDesignFlow.js` 验证六变五、仅对比不足零Job、细节修复耗尽即使模型审核通过也零Job。
+- Verification: `node server/scripts/verifySuiteEvidenceContracts.js`; `node server/scripts/verifySuiteDesignQuality.js`; `node server/scripts/verifySuiteDesignFlow.js`; `node server/scripts/verifySuitePipeline.js`（185）; `node server/scripts/verifySuiteOntologyPipeline.js`（129）; `node server/scripts/verifySuiteConsistencyGate.js`（82）; `node server/scripts/verifySuiteStyleContract.js`（109）; `node server/scripts/verifySuiteNameVisibility.js`; `node server/scripts/verifyPromptContractRunner.js`（12）; `node server/scripts/verifyPromptCopyAgent.js`（26）; `node server/scripts/verifySuiteStudioV2.js`（365）; `node server/scripts/checkEncoding.js`; `git diff --check`。
+- Evidence: 2026-11-10 用户提供的线上错误与卖点/风格截图；隔离工作树RED/GREEN和独立代码复审；本地候选 `0bf18391905b87987a08f39278929bf1761a19d7`，基于线上 `275b72ddfa9b30467e5a3c2af3a1379bf0db0541`。所有本次模型响应均为本地mock，无真实模型或生图请求；不能据此承诺真实模型不再误判或最终图片满足全部要求。本项截至记录时未上线。
+- Confirmed: 2026-11-10
+- Supersedes: None
+
+## 新套图因事实文案或构图复用被重复检查强制拒绝
+
+- Module: `server/services/suiteDesignReview.js`, `suiteOntologyPipelineService.js`, `server/visualOntology/slotCopy.js`, `slotCreativePlan.js`, `suiteConsistencyGate.js`
+- Trigger: 核心卖点、主图或细节图复用真实套装/部件、支持文案、版式或图形；用户要求将差异化设计从硬门槛放宽为建议。
+- Error signature: `SUITE_DESIGN_REVIEW_FAILED`，包含 `repeat the same supporting messages`、`版式雷同` 或 `图形装置雷同`；即使模型审核通过也会整套重做后失败。
+- Misleading wrapper: 重复被当作缺少证据；用户可能误以为要改写卖点才能被接受。
+- Root cause: `findSuiteCopyRepetition()` 被纳入阻断 `qualityIssues`；一致性检查将构图、图形及相邻背景复用标为fail，再被服务统一升级为阻断。文案、布局和审核还包含强制差异化指令，与允许真实部件复用冲突。
+- Fix: 重复事实文案改为 `SUITE_COPY_REPETITION_ADVICE`；布局/图形/背景复用在gate中改warn，并将gate.warnings返回响应。文案、L3和审核统一允许复用，变化作为设计偏好。保留事实、显式要求、产品保真、细节对应、语言及已选定的同部位使用前后对比规则。
+- Regression test: `verifySuiteDesignFlow.js` 先复现重复支持文案两轮拒绝，再复现同版式/图形两轮拒绝；修改后五个有效图位四阶段一次通过并返回文案和版式建议，未触发整套修复。`verifySuiteConsistencyGate.js` 验证三个复用判断为warn；`verifySuiteDesignQuality.js` 检查生成指令无旧强制求异规则。原有无依据使用步骤和修复耗尽零Job仍通过。
+- Verification: `node server/scripts/verifySuiteDesignFlow.js`; `node server/scripts/verifySuiteDesignQuality.js`; `node server/scripts/verifySuiteEvidenceContracts.js`; `node server/scripts/verifySuiteConsistencyGate.js`（82）; `node server/scripts/verifySuitePipeline.js`（185）; `node server/scripts/verifySuiteOntologyPipeline.js`（129）; `node server/scripts/verifySuiteStyleContract.js`（109）; `node server/scripts/verifySuiteNameVisibility.js`; `node server/scripts/checkEncoding.js`; `git diff --check`。
+- Evidence: 2026-11-10 本地两类RED/GREEN与独立复审；未推送候选已更新为 `8c08408817a17f606302f3dbdd4295dabce20db4`，替代本地未发布候选 `0bf18391905b87987a08f39278929bf1761a19d7`。本地3000服务健康及版本匹配后生效，生产未变；无真实模型或生图调用，新SHA尚未重新执行完整发布候选检查。
+- Confirmed: 2026-11-10
+- Supersedes: None
+
+## 正常图片上传被误报损坏：图片识别组件的ESM依赖未解析
+
+- Module: `server/middleware/validateImageUpload.js`、本地修复工作树依赖设置、`server/utils/response.js`既有错误映射
+- Trigger: 从无node_modules的独立工作树启动本地服务，仅通过NODE_PATH借用主目录依赖，然后上传有效PNG。
+- Error signature: 上传接口HTTP400 / VALIDATION_ERROR / `Image signature could not be read`；底层动态import(file-type)实际为ERR_MODULE_NOT_FOUND。
+- Misleading wrapper: “图片文件可能已损坏，请重新导出图片后上传。”这次实际发生在组件加载阶段，并未检测图片字节。
+- Root cause: NODE_PATH能够让CommonJS的sharp解析成功，却不用于file-type的动态ESM解析；原try同时包住组件加载和格式检测，所有异常都被转成图片签名不可读，导致服务依赖问题归咎于用户文件。
+- Fix: 为本地工作树建立指向已安装项目依赖的node_modules Junction，使实际ESM解析成立。应用代码将组件加载与字节检测拆开：加载失败503 CONFIGURATION_ERROR并保留cause，实际字节检测异常仍按原VALIDATION_ERROR处理。保留格式、大小、解码、尺寸和动图像素限制。
+- Regression test: `verifyStoredImageUpload.js`复制真实validator及errors到临时隔离fixture，CJS sharp通过NODE_PATH可用而ESM组件缺失；修改前观察到400!=503的RED，修改后status/code/cause及客户端不再提示损坏均GREEN。正常8×8 PNG在主目录通过而旧修复树失败，补依赖后修复树无需NODE_PATH即可通过。
+- Verification: `node server/scripts/verifyStoredImageUpload.js`（24）；`node server/scripts/verifyMultiImageUpload.js`（48）；`node server/scripts/verifyUserFacingErrors.js`；`node server/scripts/verifySuiteDesignFlow.js`；`node server/scripts/verifySuiteDesignQuality.js`；`node server/scripts/verifySuiteEvidenceContracts.js`；`node server/scripts/checkEncoding.js`；`git diff --check`。
+- Evidence: 本地error_1794359841745_3f6c65c199ab于2026-11-11 09:17:21 CST记录，前日也有相同上传错误。候选已更新为4586811d76b30a8cdc1aa65a6b6ef3d5b94b46fd，本地3000服务健康及版本一致，独立复审通过。测试使用程序生成的有效PNG和隔离HTTP测试；未通过浏览器重复上传用户原始文件，未调用真实模型或生图，生产未变。新SHA完整发布候选检查仍待执行。
+- Confirmed: 2026-11-11
+- Supersedes: None
+
+
+## 对话点击停止等待取消确认，停止后旧任务图片重新出现
+
+- Module: `singleConversationWorkspace.js`, `server/services/generationRunner.js`
+- Trigger: 取消接口响应缓慢，已受理的图片任务仍在查询，或停止后重新打开任务。
+- Error signature: `正在停止本轮生成…` 最长等待15秒；旧任务返回图片、重新恢复轮询或读取任务详情。
+- Misleading wrapper: `正在停止`将后台取消同步与本地停止混为一个状态；排队取消不代表运行中的查询已中断。
+- Root cause: 控制器等待服务器确认才进入stopped；runner只取消scheduler队列，没有将取消信号传入已运行的Provider请求。任务恢复将全部持久化版本和活动Job作为权威状态，遗漏本地及持久化停止轮次；恢复后的详情GET也未绑定取消信号。
+- Fix: 点击后同步进入stopped并丢弃当前回调；按轮次保留停止标记，过滤旧Job及版本。后台取消保留独立确认/失败重试，不覆盖后续发送。runner按Job/slot保存执行AbortController并传递至查图、下载链路，取消后不再保存或重试该轮次；恢复详情GET使用同一取消信号。
+- Regression test: `verifyConversationStop.js` 延迟取消确认的RED/GREEN与下一轮隔离；`--runner`真实Provider解析链路配合隔离HTTP替身，已发任务取消后信号中断、迟到URL零下载、无后续task-ID查询及版本写入。`verifyConversationStopUi.js`验证按钮立即恢复、重新打开不恢复旧Job/存储版本、详情读取中断、持久化停止标记及保留先前完成轮次。
+- Verification: `node server/scripts/verifyConversationStop.js`; `node server/scripts/verifyConversationStop.js --server`; `node server/scripts/verifyConversationStop.js --runner`; `node server/scripts/verifyConversationStopUi.js`; `node server/scripts/verifyAsyncGeneration.js`（100）; `node server/scripts/verifyGenerationScheduler.js`（21）; `node server/scripts/verifyConversationDraftLifecycle.js`; `node server/scripts/verifyWorkspaceCoordinator.js`（105）; `node server/scripts/verifyProviderContracts.js`（102）; `node .local/conversation-stop/verify-live.cjs`; `git diff --check`。
+- Evidence: 候选 `dca20613446573c61b32458353a832028a75e08b`，基于当前生产`1166381a16e23581560b2acf3ebb89efb62834ed`，仅5个相关文件。本地3000资源同步且服务已重启验证。测试均使用隔离数据和模拟网络，无付费模型请求；补丁已发布，线上运行代码/停止控制器/服务/执行器、公网与回环健康、备份、数据库身份及清理验收均通过。根权限证据 `/srv/frame/logs/conversation-postverify-dca20613.json`。
+- Confirmed: 2026-11-12
+- Supersedes: None
+
+## APIMart GPT 请求发送 `aspect_ratio`，与当前文档要求的 `size` 不一致
+
+- Module: `server/providers/apimartProvider.js`, `server/scripts/verifyProviderContracts.js`
+- Trigger: 使用 GPT Image 2 或 GPT Image 2.5 Flare，运行环境共享配置为 `APIMART_IMAGE_SIZE_PARAMETER=aspect_ratio`。
+- Error signature: 实际适配器重建的请求包含 `aspect_ratio`、没有 `size`；当前官方 GPT 接口文档使用 `size` 表达 auto/比例，`resolution` 表达小写像素档位。
+- Misleading wrapper: 上游已受理且部分任务成功，不能据此认定所有请求字段符合当前接口契约；本项也不能据此被认定为内容审核拒绝的根因。
+- Root cause: GPT 字段构建器复用了其他模型需要的全局比例字段配置，把共享 `aspect_ratio` 设置用于 GPT 接口。
+- Fix: 仅 GPT 字段构建器固定输出 `size`，保持用户所选比例及 resolution；保留共享配置和 Nano/其他模型构建器。
+- Regression test: 真实 APIMart 适配器在共享配置分别为 size/aspect_ratio 时，对两种 GPT 模型及上传参考图路径断言 size 正确、无 aspect_ratio；修复前以 GPT Image 2 的字段断言失败，修复后通过。
+- Verification: `node server/scripts/verifyProviderContracts.js`; `node server/scripts/verifyAsyncGeneration.js`; `node server/scripts/verifyImageModelSelection.js`; `git diff --check -- server/providers/apimartProvider.js server/providers/providerTransport.js server/scripts/verifyProviderContracts.js`
+- Evidence: 2026-11-12 本地 RED/GREEN 输出；生产只读重建请求与 [APIMart GPT Image 2.5 文档](https://docs.apimart.ai/en/api-reference/images/gpt-image-2.5/generation.md) 对照。仅本地工作区已修正，生产未发布，未新增真实 Provider 上传或付费生成。尚未通过实际生图证明字段修正影响输出尺寸或审核结果。
+- Confirmed: 2026-11-12
 - Supersedes: None

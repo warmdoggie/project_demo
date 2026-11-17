@@ -422,14 +422,14 @@ function lockExplicitWhiteBackground(contract, brief = "") {
   const negativeWhite = /(?:不要|不想要|避免|排除|no\s+|not\s+(?:a\s+)?|avoid\s+)(?:纯白|白色|白底|白背景|白色背景|white\s+(?:background|backdrop))/i;
   if (!positiveWhite.test(source) || negativeWhite.test(source)) return contract;
   const uniformWhite = [
-    "A uniform solid #FFFFFF seamless background fills the entire frame; allow only a natural product contact shadow, with no gradient, horizon, reflective tabletop or surface texture.",
-    "The complete frame uses the same flat pure #FFFFFF white background from edge to edge with no gradient; keep every region white and omit colored panels, cream tint, set surfaces and environmental scenery.",
-    "One continuous pure #FFFFFF white sweep fills both backdrop and ground with no gradient or visible boundary, gray cast or material surface; only the product and its natural contact shadow interrupt it."
+    "A uniform solid #FFFFFF seamless background fills the frame behind the foreground subjects and graphics, with no gradient, horizon, reflective tabletop or surface texture.",
+    "The exposed background stays flat pure #FFFFFF from edge to edge with no gradient; omit colored background panels, cream tint, set surfaces and environmental scenery.",
+    "One continuous pure #FFFFFF white sweep fills both backdrop and ground with no gradient, visible boundary, gray cast or material surface; keep natural contact shadows distinct from the white field."
   ];
   return createSuiteStyleContract({
     ...contract,
     backgroundFamily: {
-      description: "Locked user request: uniform pure #FFFFFF across the whole image and every slot; no gradients, off-white areas, horizon, reflective surface or colored backdrop.",
+      description: "Locked user request: the background in every slot is uniform pure #FFFFFF, with no gradients, off-white cast, horizon, reflective surface or colored backdrop. Foreground product evidence, requested models, approved copy and thematic graphics are permitted; keep theme icons separate from the backdrop rather than using a tinted field, texture or wallpaper pattern.",
       members: uniformWhite
     }
   });

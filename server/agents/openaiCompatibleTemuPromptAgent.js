@@ -92,8 +92,10 @@ async function requestStructuredChatCompletionWithConfig(messages, config = {}) 
     });
   } catch (error) {
     const diagnostic = classifyTransportError(error, { proxyUrl: config.proxyUrl });
+    const transportCode = String(error?.cause?.code || error?.code || "");
     throw providerError(`Prompt agent request failed: ${diagnostic.userMessage}`, {
-      provider, model: config.model, failureCategory: diagnostic.failureCategory
+      provider, model: config.model, failureCategory: diagnostic.failureCategory, cause: error,
+      ...(/^[A-Z0-9_]{1,64}$/.test(transportCode) ? { transportCode } : {})
     });
   }
   const payload = await response.json().catch(() => null);

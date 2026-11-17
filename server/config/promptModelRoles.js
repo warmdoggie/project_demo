@@ -108,7 +108,8 @@ function getPromptRoleConfig(role, env = process.env) {
     timeoutMs: roleTimeoutMs(roleSpec, env),
     path: apiStyleSupported ? configuredPath || defaultPath : "/chat/completions",
     proxyUrl: prefix ? value(env, `${prefix}_PROXY_URL`) : "",
-    disableThinking: role === "layout_planner" && provider === "apimart" && apiStyle === "chat_completions",
+    disableThinking: provider === "apimart" && apiStyle === "chat_completions"
+      && (role === "layout_planner" || (/^qwen/i.test(model) && ["creative_concept_planner", "copy_agent"].includes(role))),
     requiresImages: roleSpec.requiresImages,
     structuredOutput: roleSpec.structuredOutput,
     apiStyle,

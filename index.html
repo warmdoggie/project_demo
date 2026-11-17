@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>FRAME · Creative Workflow</title>
   <link rel="stylesheet" href="styles.css">
-  <script src="/assets/mint-ui/boot.js?v=20261027-9"></script>
+  <script src="/assets/mint-ui/boot.js?v=20261111-conversation-center-1"></script>
 </head>
 <body>
   <div class="app-shell dock-layout">
@@ -1004,12 +1004,12 @@
             <section id="singleConversationThread" class="single-conversation-thread" aria-live="polite"></section>
 
             <form id="singleConversationForm" class="single-conversation-composer">
-              <div id="singleConversationContextList" class="single-conversation-context-list" aria-label="本次对话固定参考"></div>
+              <div id="singleConversationContextList" class="single-conversation-context-list" aria-label="本轮参考图片"></div>
               <div id="singleConversationEditContext" class="single-conversation-edit-context" hidden>
                 <span>已添加局部选区，将尽量只修改圈选区域</span>
                 <button type="button" id="singleConversationClearEditRegion">清除选区</button>
               </div>
-              <textarea id="singleConversationPrompt" required placeholder="描述想生成的图片，并说明 P1、P2…各自是什么、如何使用；有结果后可继续提出修改……"></textarea>
+              <textarea id="singleConversationPrompt" required placeholder="描述想生成的图片，并说明 P1、P2…各自是什么、如何使用；生成期间也可继续发送新任务……"></textarea>
               <div class="single-conversation-composer-actions">
                 <div class="single-conversation-attachment-tools">
                   <label class="single-conversation-add-button" aria-label="添加图片" title="添加图片"><input id="singleConversationFiles" type="file" accept="image/*" multiple><span aria-hidden="true">＋</span></label>
@@ -1776,13 +1776,13 @@
   <script src="singleConversationContext.js"></script>
   <script src="precisionRegionSelection.js"></script>
   <script src="templateDock.js"></script>
-  <script src="singleConversationWorkspace.js"></script>
+  <script src="singleConversationWorkspace.js?v=20261116-pending-style-1"></script>
   <script src="suiteStudio.js"></script>
   <script src="templateApply.js"></script>
   <script src="workspaceDraftModel.js"></script>
   <script src="workspaceDraftStore.js"></script>
   <script src="workspaceResultReadStore.js"></script>
-  <script src="workspaceCoordinator.js"></script>
+  <script src="workspaceCoordinator.js?v=20261111-conversation-center-1"></script>
   <script src="workspaceTaskList.js"></script>
   <script src="productImageStandardization.js"></script>
   <script src="productCardSelection.js"></script>
@@ -1801,7 +1801,7 @@
   <script src="promptOptimizationWorkspace.js?v=prompt-recovery-v1"></script>
   <script src="commerceDashboard.js"></script>
   <script src="workspaceRefreshCoordinator.js"></script>
-  <script src="app.js"></script>
+  <script src="app.js?v=20261111-conversation-center-1"></script>
   <script src="/assets/mint-ui/interface.js?v=20261027-3"></script>
 </body>
 </html>

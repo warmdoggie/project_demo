@@ -3,7 +3,7 @@ const connectPgSimple = require("connect-pg-simple");
 const { getPool } = require("../repositories/postgresRepository");
 
 const DEFAULT_SESSION_TABLE_NAME = "user_sessions";
-const SESSION_MAX_AGE_MS = 28800000;
+const SESSION_MAX_AGE_MS = 32400000;
 const SAFE_IDENTIFIER = /^[A-Za-z_][A-Za-z0-9_]*$/;
 
 function quoteIdentifier(value) {
@@ -72,8 +72,9 @@ function trustProxyHops(env = process.env) {
 function createSessionOptions({ env = process.env, store }) {
   const isProduction = env.NODE_ENV === "production";
   const maxAge = Number(env.SESSION_TTL_MS || SESSION_MAX_AGE_MS);
-  if (isProduction && maxAge !== SESSION_MAX_AGE_MS) {
-    throw new Error(`SESSION_TTL_MS must be ${SESSION_MAX_AGE_MS} in production`);
+  // Accept the previous deployment's setting so old-image recovery can reuse its environment.
+  if (isProduction && maxAge !== SESSION_MAX_AGE_MS && maxAge !== 28800000) {
+    throw new Error(`SESSION_TTL_MS must be 28800000 or ${SESSION_MAX_AGE_MS} in production`);
   }
 
   return {
@@ -86,7 +87,7 @@ function createSessionOptions({ env = process.env, store }) {
       httpOnly: true,
       sameSite: isProduction ? "strict" : "lax",
       secure: isProduction,
-      maxAge
+      maxAge: isProduction ? SESSION_MAX_AGE_MS : maxAge
     }
   };
 }

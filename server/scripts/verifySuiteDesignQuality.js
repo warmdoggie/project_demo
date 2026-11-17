@@ -12,6 +12,12 @@ async function main() {
     "A recognisable theme keyword must be a valid style brief");
   const contract = buildDefaultSuiteStyleContract({ userStyleBrief: "万圣节，精致高级，不要改变商品颜色" });
   const cards = buildSlotRoleCards();
+  const { buildUsageEvidence } = require("../services/suiteUsageEvidence");
+  const suppliedStatePolicy = buildUsageEvidence(["product-1"], [], []).policy;
+  assert.match(suppliedStatePolicy, /already shown separated/i,
+    "No-step-reference policy must allow static component states already shown in product identity photos");
+  assert.match(suppliedStatePolicy, /do not invent an application procedure/i,
+    "Allowing photographed component states must not authorize new application steps");
   const { findSuiteCopyRepetition } = require("../services/suiteDesignReview");
   const { lockExplicitWhiteBackground } = require("../visualOntology/suiteStyleContract");
   const whiteLocked = lockExplicitWhiteBackground(contract, "简约电商风，白色背景，纯白棚拍");
@@ -19,6 +25,8 @@ async function main() {
   assert.equal(new Set(whiteLocked.backgroundFamily.members).size, 3, "The contract schema keeps three distinct member descriptions");
   assert.equal(whiteLocked.backgroundFamily.members.every((member) => /#FFFFFF/.test(member) && /no gradient/i.test(member)), true,
     "Every assigned member must retain the same literal white field without gradients or surfaces");
+  assert.doesNotMatch(whiteLocked.backgroundFamily.members.join(" "), /allow only natural product shadow|only the product and its natural contact shadow/i,
+    "No white-background variant may exclude requested foreground subjects and graphics");
   assert.equal(lockExplicitWhiteBackground(contract, "warm beige studio").backgroundFamily, contract.backgroundFamily, "An unspecified background must retain its art direction");
   assert.equal(lockExplicitWhiteBackground(contract, "不要白底，暖米色背景").backgroundFamily, contract.backgroundFamily, "A negative white-background request must not activate the white lock");
   assert.equal(lockExplicitWhiteBackground(contract, "纯白包装，暖棕色背景").backgroundFamily, contract.backgroundFamily, "A white product/package description is not a white-background request");
@@ -37,6 +45,13 @@ async function main() {
     supporting: ["Apply a little gel with the spoolie", "Comb brow hairs into your desired direction", "Smooth the shape with the brush side"], badge: "", labels: [] }] }, { usage_scene: cards.usage_scene });
   assert.equal(instructionalCopy.slots.usage_scene.overBudget, false, "A useful three-action demonstration must fit without being reduced to an occasion slogan");
   const briefs = buildSlotCreativeBriefs({ cards, contract, slotTypes: ["core_selling_point"], slotInstanceIds: ["slot-1"] });
+  const pairedBriefs = buildSlotCreativeBriefs({ cards, contract, slotTypes: ["core_selling_point", "product_detail"], slotInstanceIds: ["slot-1", "slot-2"] });
+  assert.match(pairedBriefs[0].evidenceForm, /real application target/i,
+    "The core planner's own slot brief must require the same application evidence as the final review when detail has its own frame");
+  assert.match(pairedBriefs[0].mustHave.join(" "), /shared.*evidence/i,
+    "Multiple approved benefits may use one relevant shared evidence scene rather than requiring repeated products");
+  assert.equal(briefs[0].evidenceForm, cards.core_selling_point.evidenceForm,
+    "Without a separate detail frame, core may retain truthful physical-detail evidence");
   const plans = assembleSlotCreativePlans({ plans: [{ slotId: "core_selling_point", rationale: "a single approved benefit", variations: [], expressions: {
     layoutGrammar: "product left, benefit and detail right", productPlacement: "one product at the left", productBase: "standing on its real base",
     props: [], graphicTreatment: "engraved pumpkin silhouette in the background", themeExpression: "Halloween pumpkin silhouette, kept away from the product"
@@ -74,14 +89,20 @@ async function main() {
   assert.match(prompt, /Background family guidance:/, "The selected background family must reach the generator");
   assert.match(prompt, /packaging.*brand.*separate graphic mark/i, "A tool-only benefit or macro must still carry readable branding without forcing the full tube into every crop");
   const whitePrompt = compileSuitePrompts({ cards, contract: { ...whiteLocked, userStyleBrief: "简约电商，白色背景" }, plans, copy: { core_selling_point: copy } }).prompts[0].imagePrompt;
+  assert.doesNotMatch(whitePrompt, /only the product and its natural contact shadow interrupt it/i,
+    "A white background must not forbid the foreground evidence, models, text and thematic graphics requested by the user");
+  assert.match(whitePrompt, /foreground.*thematic graphics.*permitted/i,
+    "White-background prompts must distinguish foreground theme graphics from tinting or texturing the backdrop");
   assert.match(whitePrompt, /BACKGROUND LOCK: uniform solid pure #FFFFFF from edge to edge/i, "An explicit white background must become a hard image-prompt constraint");
   assert.match(whitePrompt, /Do not include:.*unrequested makeup mirrors/i, "The prompt must actively exclude unrelated beauty props by default");
   const requestedMirrorPrompt = compileSuitePrompts({ cards, contract: { ...contract, userStyleBrief: "include a makeup mirror" }, plans, copy: { core_selling_point: copy } }).prompts[0].imagePrompt;
   assert.doesNotMatch(requestedMirrorPrompt, /Do not include:.*unrequested makeup mirrors/i, "An explicitly requested physical prop stays available");
   const pairedPrompts = compileSuitePrompts({ cards: { core_selling_point: cards.core_selling_point, product_detail: cards.product_detail }, contract,
     plans: [plans[0], { ...plans[0], slotId: "product_detail" }], copy: { core_selling_point: copy, product_detail: copy } }).prompts;
-  assert.match(pairedPrompts.find((item) => item.slotId === "core_selling_point").imagePrompt, /Do not use magnified crops, circles, inset panels/i,
+  assert.match(pairedPrompts.find((item) => item.slotId === "core_selling_point").imagePrompt, /Do not use isolated component macros, circular component insets/i,
     "The core benefit frame must be explicitly separated from component close-ups when product_detail is also present");
+  assert.match(pairedPrompts.find((item) => item.slotId === "core_selling_point").imagePrompt, /close crop of the real application target is allowed/i,
+    "Component-detail restrictions must not prohibit a readable brow or other real application-target crop");
   const { composeSuiteStyleInput } = require("../services/suiteOntologyPipelineService");
   const fullBrief = composeSuiteStyleInput({ brief: "a".repeat(1000), supplement: `${"b".repeat(990)}不要出现蜘蛛网` });
   assert.match(fullBrief, /不要出现蜘蛛网$/, "Late prohibitions must never be silently truncated");
@@ -100,6 +121,35 @@ async function main() {
   const message = suiteUserMessage({ brief: "Halloween" }, context);
   assert.equal(message.content.filter((entry) => entry.type === "image_url").length, 3);
   assert.match(message.content[1].text, /Image 1.*product_identity/);
+  assert.match(context.references[0].url, /^data:image\/jpeg;base64,/,
+    "Opaque planning images must use compressed analysis copies rather than repeated lossless PNG uploads");
+  const analysisPixels = await sharp(Buffer.from(context.references[0].url.split(",")[1], "base64")).raw().toBuffer();
+  assert.ok(Math.abs(analysisPixels[0] - 170) <= 3 && Math.abs(analysisPixels[1] - 51) <= 3 && Math.abs(analysisPixels[2] - 85) <= 3,
+    "Compression must retain product colour within a small encoding tolerance");
+  const transparentImage = await sharp({ create: { width: 32, height: 32, channels: 4, background: { r: 170, g: 51, b: 85, alpha: 0.5 } } }).png().toBuffer();
+  const transparentBefore = Buffer.from(transparentImage);
+  const transparentContext = await buildSuiteVisualContext({ productAssets: [{ id: "transparent" }],
+    readImage: async () => ({ body: transparentImage, mimeType: "image/png" }) });
+  assert.match(transparentContext.references[0].url, /^data:image\/png;base64,/,
+    "Transparent planning references must retain alpha instead of receiving a new background");
+  const transparentPixels = await sharp(Buffer.from(transparentContext.references[0].url.split(",")[1], "base64")).raw().toBuffer();
+  assert.equal(transparentPixels[3], 128);
+  assert.deepEqual(transparentImage, transparentBefore, "Planning copies must not modify stored source images");
+
+  const { getPromptRoleConfig } = require("../config/promptModelRoles");
+  for (const [role, prefix] of [["creative_concept_planner", "CREATIVE_CONCEPT_PLANNER"], ["copy_agent", "COPY_AGENT"], ["layout_planner", "LAYOUT_PLANNER"]]) {
+    const config = getPromptRoleConfig(role, { [`${prefix}_PROVIDER`]: "apimart", [`${prefix}_MODEL`]: "qwen3.7-plus",
+      PROMPT_PROVIDER_APIMART_BASE_URL: "https://provider.invalid/v1", PROMPT_PROVIDER_APIMART_API_KEY: "test-only" });
+    let sent;
+    await requestSuiteCompletion([{ role: "user", content: "{}" }], { ...config, fetchImpl: async (_url, options) => {
+      sent = JSON.parse(options.body);
+      return { ok: true, json: async () => ({ choices: [{ finish_reason: "stop", message: { content: "{}" } }] }) };
+    } });
+    assert.equal(sent.enable_thinking, false, `${role} Qwen calls, including design review, must disable deep thinking`);
+  }
+  assert.equal(getPromptRoleConfig("creative_concept_planner", {
+    CREATIVE_CONCEPT_PLANNER_PROVIDER: "apimart", CREATIVE_CONCEPT_PLANNER_MODEL: "gpt-5.6-sol"
+  }).disableThinking, false, "Other model protocols must not inherit Qwen-specific controls");
   await assert.rejects(buildSuiteVisualContext({ productAssets: [{ id: "p1" }], readImage: async () => { throw Error("missing"); } }), /参考图/);
 
   let body;
@@ -118,6 +168,65 @@ async function main() {
   "Chat truncation must reach the UI as an actionable error instead of Unexpected server error");
   const { reviewSuiteDesign } = require("../services/suiteDesignReview");
   const reviewInput = { slotIds: ["hero"], prompts: [{ slotId: "hero", imagePrompt: "Product on white" }] };
+  const socketFailure = Object.assign(new TypeError("fetch failed"), { cause: { code: "UND_ERR_SOCKET", message: "other side closed" } });
+  const reviewBodies = [];
+  let reviewTransportBuilds = 0;
+  const transportConfig = { provider: "test", model: "qwen-test", baseUrl: "https://provider.invalid/v1", apiKey: "test-only", transientResponseAttempts: 1,
+    fetchImpl: async (_url, options) => {
+      reviewBodies.push(options.body);
+      if (reviewBodies.length === 1) throw socketFailure;
+      return { ok: true, json: async () => ({ choices: [{ finish_reason: "stop", message: { content: JSON.stringify({ slots: [{ slotId: "hero", passed: true, issues: [] }] }) } }] }) };
+    } };
+  const transportRecovered = await require("../services/suiteDesignReview").prepareSuiteDesign(reviewInput, {
+    build: async () => { reviewTransportBuilds += 1; return { prompts: reviewInput.prompts }; },
+    review: input => reviewSuiteDesign(input, { config: transportConfig, sleep: async () => {} })
+  });
+  assert.equal(transportRecovered.designReview.passed, true);
+  assert.equal(reviewTransportBuilds, 1, "A transient review disconnect must not rebuild the completed suite design");
+  assert.equal(reviewBodies.length, 2, "Only the final review may retry one ambiguous connection failure");
+  assert.equal(reviewBodies[0], reviewBodies[1], "Review recovery must reuse the exact compiled prompts");
+  let exhaustedCalls = 0;
+  let exhaustedReview;
+  await assert.rejects(reviewSuiteDesign(reviewInput, { config: { ...transportConfig, fetchImpl: async () => { exhaustedCalls += 1; throw socketFailure; } }, sleep: async () => {} }), error => {
+    exhaustedReview = error;
+    return error.status === 503 && error.code === "SUITE_DESIGN_REVIEW_UNAVAILABLE";
+  });
+  assert.equal(exhaustedCalls, 2, "A persistent review disconnect must stop after one recovery attempt");
+  assert.equal(exhaustedReview.cause.cause, socketFailure, "Prompt transport wrapping must preserve the original exception");
+  assert.equal(exhaustedReview.transportCode, "UND_ERR_SOCKET");
+  const exhaustedResponse = require("../utils/response").requestErrorResponse(exhaustedReview);
+  assert.match(exhaustedResponse.message, /方案检查.*连接.*尚未提交图片生成/);
+  assert.doesNotMatch(exhaustedResponse.message, /原因尚未确认/);
+  const transportEvent = require("../services/errorEventService").createErrorEvent({ error: exhaustedReview });
+  assert.equal(transportEvent.transportCode, "UND_ERR_SOCKET", "Error history must retain a safe transport code");
+  assert.equal(transportEvent.requestStage, "suite_design_review");
+  const invalidTransportEvent = require("../services/errorEventService").createErrorEvent({ error: { transportCode: "https://secret.invalid/token", requestStage: "secret arbitrary stage" } });
+  assert.equal(invalidTransportEvent.transportCode, undefined);
+  assert.equal(invalidTransportEvent.requestStage, undefined);
+  let sharedRetryCalls = 0;
+  await assert.rejects(reviewSuiteDesign(reviewInput, { config: transportConfig, sleep: async () => {}, requestCompletion: async () => {
+    sharedRetryCalls += 1;
+    if (sharedRetryCalls === 2) return { rawContent: "not valid JSON" };
+    throw Object.assign(new Error("review connection closed"), { failureCategory: "network" });
+  } }), error => error.status === 503 && error.code === "SUITE_DESIGN_REVIEW_UNAVAILABLE");
+  assert.equal(sharedRetryCalls, 3, "Initial review and JSON repair must share one network recovery budget");
+  const reviewEnv = { CREATIVE_CONCEPT_PLANNER_PROVIDER: "apimart", CREATIVE_CONCEPT_PLANNER_MODEL: "qwen3.7-plus",
+    PROMPT_PROVIDER_APIMART_BASE_URL: "https://provider.invalid/v1", PROMPT_PROVIDER_APIMART_API_KEY: "test-only" };
+  const previousReviewEnv = Object.fromEntries(Object.keys(reviewEnv).map(key => [key, process.env[key]]));
+  try {
+    Object.assign(process.env, reviewEnv);
+    let finalReviewConfig;
+    await reviewSuiteDesign(reviewInput, { requestCompletion: async (_messages, config) => {
+      finalReviewConfig = config;
+      return { rawContent: JSON.stringify({ slots: [{ slotId: "hero", passed: true, issues: [] }] }) };
+    } });
+    assert.equal(finalReviewConfig.disableThinking, false,
+      "Final design verification must retain reasoning independently of fast style/copy planning");
+  } finally {
+    for (const [key, value] of Object.entries(previousReviewEnv)) {
+      if (value === undefined) delete process.env[key]; else process.env[key] = value;
+    }
+  }
   const reviewBudgets = [];
   const reviewConfig = {
     provider: "test", model: "qwen3.7-plus", baseUrl: "https://provider.invalid/v1", maxTokens: 100,
@@ -164,8 +273,13 @@ async function main() {
   });
   assert.match(plannerRequests.at(-1)[0].content, /Physical props are opt-in.*makeup mirrors/i, "The planner must not invent unrelated beauty props");
   assert.match(plannerRequests.at(-1)[0].content, /visibly different subject emphasis and evidence carrier/i, "The planner must distinguish actual slot evidence rather than only copy");
-  assert.match(plannerRequests.at(-1)[0].content, /Do not use magnified crops, circles, inset panels or leader-line part callouts in core/i,
+  assert.match(plannerRequests.at(-1)[0].content, /Do not use isolated component macros, circular component insets/i,
     "The planner must reserve component macro layouts for product detail when both roles are selected");
+  assert.doesNotMatch(plannerRequests.at(-1)[0].content, /every selected frame.*needs a specific recognisable visible cue/i,
+    "A stale per-frame icon mandate must not contradict the shared-theme policy");
+  assert.equal(plannerRequests.at(-1).at(-1).role, "user");
+  assert.match(plannerRequests.at(-1).at(-1).content, /add visible theme cues/,
+    "Repair instructions must be the final request after the previous design and reference images, not buried before the rejected plan");
   const tokenBudgets = [];
   const recovered = await planSlotCreatives({ cards, contract, slotTypes: ["core_selling_point"], slotInstanceIds: ["slot-1"] }, {
     config: { provider: "test", apiStyle: "responses", model: "gpt-5.6-sol", baseUrl: "https://provider.invalid/v1", maxTokens: 100, proxyPreflight: async () => {},
@@ -189,6 +303,12 @@ async function main() {
   });
   assert.match(copyTask.userStyleBrief, /万圣节/);
   assert.deepEqual(copyTask.correctionFeedback, ["one real benefit only"]);
+  await generateSlotCopy({ cards: { hero: cards.hero }, contract, productFacts: { showProductName: false }, approvedClaims: ["Waterproof"] }, {
+    config: { provider: "mock" }, requestCompletion: async (messages) => { copyTask = JSON.parse(messages[1].content); return { rawContent: JSON.stringify({ slots: [{ slotId: "hero", headline: "Waterproof Hold", supporting: [], labels: [], badge: "" }] }), data: {} }; }
+  });
+  assert.doesNotMatch(copyTask.slots[0].copyBrief.instruction, /headline is the product TITLE/i,
+    "A hidden product name must remove the conflicting title mandate from the copy writer's own slot brief");
+  assert.match(copyTask.slots[0].copyBrief.instruction, /approved.*benefit/i);
 
   const { validateSuiteDesignReview, prepareSuiteDesign, findUnapprovedPlanCopy, sanitizeSlotPlanCopy } = require("../services/suiteDesignReview");
   const originalPlan = { slotId: "comparison", expressions: { graphicTreatment: "Labels 'Untreated' and 'Treated' sit below each state. The wordmark 'heci BEAUTY' sits above." } };
@@ -221,6 +341,17 @@ async function main() {
   assert.throws(() => validateSuiteDesignReview({ slots: [] }, ["hero"]), /完整/);
   assert.throws(() => validateSuiteDesignReview({ slots: [{ slotId: "hero", passed: "true", issues: [] }] }, ["hero"]), /格式/);
   assert.throws(() => validateSuiteDesignReview({ slots: [{ slotId: "hero", passed: true, issues: ["no theme cues"] }] }, ["hero"]), /矛盾/);
+  const advice = validateSuiteDesignReview({ slots: [{ slotId: "hero", passed: true, issues: [], warnings: [" Keep labels readable against skin tones. "] }] }, ["hero"]);
+  assert.deepEqual(advice.slots[0].warnings, ["Keep labels readable against skin tones."],
+    "Non-blocking design advice must survive review normalization");
+  assert.throws(() => validateSuiteDesignReview({ slots: [{ slotId: "hero", passed: true, issues: [], warnings: "maybe obscure" }] }, ["hero"]), /格式/);
+  let advisoryBuilds = 0;
+  const advised = await prepareSuiteDesign({ slotIds: ["hero"] }, {
+    build: async () => { advisoryBuilds += 1; return { prompts: [{ slotId: "hero" }] }; },
+    review: async () => advice
+  });
+  assert.equal(advisoryBuilds, 1, "Advisory layout risks must not trigger an entire suite rebuild");
+  assert.deepEqual(advised.designReview.slots[0].warnings, ["Keep labels readable against skin tones."]);
   let attempts = 0;
   const repaired = await prepareSuiteDesign({ slotIds: ["hero"] }, {
     build: async (feedback) => { attempts += 1; if (attempts === 2) assert.match(feedback.join(" "), /Halloween.*colour alone/); return { prompts: [{ slotId: "hero" }] }; },

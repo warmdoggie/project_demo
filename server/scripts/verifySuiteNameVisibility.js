@@ -13,6 +13,9 @@ const { compileSlotPrompt } = require("../visualOntology/promptSegmentCompiler")
 const { buildSlotCreativeTask } = require("../visualOntology/slotCreativePlan");
 
 async function main() {
+  const packagingOnly = await buildSuiteProductFacts({ factsSnapshot: { showBrand: false, showProductName: false, packageText: ["Original packaging print"] } });
+  assert.equal(packagingOnly.identityLocks.includes("brand_name"), true, "Disabling extra branding must preserve the product's printed brand");
+  assert.equal(packagingOnly.facts.find(fact => fact.type === "packaging_text")?.value, "Original packaging print");
   for (const showBrand of [true, false]) {
     for (const showProductName of [true, false]) {
       const input = { taskId: "visibility", showBrand, showProductName,
@@ -22,16 +25,23 @@ async function main() {
       assert.equal(payload.showBrand, showBrand);
       assert.equal(payload.showProductName, showProductName);
       assert.deepEqual(payload.claims, ["Portable Design"]);
-      const facts = await buildSuiteProductFacts({ factsSnapshot: { ...input, brand: "Example Brand", productName: "Travel Brush" } });
+      const facts = await buildSuiteProductFacts({ factsSnapshot: { ...input, brand: "Example Brand", productName: "Travel Brush", packageText: ["Example Brand", "Travel Brush"] } });
       assert.equal(facts.facts.some((fact) => fact.type === "brand"), showBrand);
       assert.equal(facts.mustAppear.some((line) => line.includes("Example Brand")), showBrand);
       assert.equal(Boolean(facts.productName), showProductName);
-      assert.equal(facts.identityLocks.includes("brand_name"), showBrand);
+      assert.equal(facts.identityLocks.includes("brand_name"), true, "Brand-copy selection must never remove product identity preservation");
+      assert.equal(facts.identityLocks.includes("packaging_text"), true);
+      assert.equal(facts.facts.find(fact => fact.type === "packaging_text")?.value, "Example Brand; Travel Brush");
       const card = buildSlotRoleCards({}).hero;
       const prompt = compileSlotPrompt({ card, contract: buildDefaultSuiteStyleContract({}), productFacts: facts,
         plan: { slotId: "hero", locked: [], variations: [], expressions: null } });
-      if (!showBrand) assert.match(prompt.imagePrompt, /Do not display any brand names/);
-      if (!showProductName) assert.match(prompt.imagePrompt, /Do not display the product name/);
+      assert.match(prompt.imagePrompt, /Preserve all existing product and packaging print exactly/i);
+      assert.match(prompt.imagePrompt, /Set no added text in this frame/i,
+        "An empty copy layer must not turn the photographed packaging into a blank label");
+      assert.match(prompt.imagePrompt, /Added overlay copy must be in English; existing product and packaging print retains its original wording and language/i);
+      assert.doesNotMatch(prompt.imagePrompt, /overrides printed-detail preservation|Do not display .*anywhere/i);
+      if (!showBrand) assert.match(prompt.imagePrompt, /Do not add extra brand names, logos or wordmarks outside the product/i);
+      if (!showProductName) assert.match(prompt.imagePrompt, /Do not add an extra product name outside the product/i);
       const task = buildSlotCreativeTask([], {}, { productFacts: facts });
       assert.equal(task.productContext.showBrand, showBrand);
       assert.equal(task.productContext.showProductName, showProductName);
@@ -62,8 +72,24 @@ async function main() {
   assert.equal(state.readDelivery("legacy").showProductName, true);
   const instruction = studio.buildSuiteRevisionInstruction({ userPrompt: "放大产品", brand: "Example Brand", productName: "Travel Brush", showBrand: false, showProductName: false });
   assert.doesNotMatch(instruction, /Example Brand|Travel Brush/);
-  assert.match(instruction, /不展示品牌/);
-  assert.match(instruction, /不展示产品名称/);
+  assert.match(instruction, /不额外添加品牌/);
+  assert.match(instruction, /不额外添加产品名称/);
+  assert.match(instruction, /保留产品及包装上的原有印刷/);
+  assert.doesNotMatch(instruction, /不展示品牌|不展示产品名称|包括包装上的/);
+  const policies = [
+    require("../agents/suiteStyleContractAgent").STYLE_CONTRACT_POLICY,
+    require("../visualOntology/slotCreativePlan").SLOT_CREATIVE_POLICY,
+    require("../visualOntology/slotCopy").COPY_POLICY
+  ];
+  let reviewPolicy;
+  await require("../services/suiteDesignReview").reviewSuiteDesign({ slotIds: ["hero"], prompts: [{ slotId: "hero", imagePrompt: "Preserve the printed label" }] }, {
+    config: {}, requestCompletion: async messages => { reviewPolicy = messages[0].content; return { rawContent: JSON.stringify({ slots: [{ slotId: "hero", passed: true, issues: [] }] }) }; }
+  });
+  for (const policy of [...policies, reviewPolicy]) {
+    assert.match(policy, /preserve existing product and packaging print/i,
+      "All planning and review stages must distinguish packaging fidelity from added name copy");
+    assert.doesNotMatch(policy, /omit that name everywhere|omit all brand names.*including packaging|excludes logos and wordmarks, including packaging/i);
+  }
   await verifyBrowser();
   console.log(JSON.stringify({ ok: true, nameVisibilityCombinations: 4, draftRestore: true, revision: true }));
 }
@@ -97,6 +123,9 @@ async function verifyBrowser() {
       await page.locator('[data-suite-identity="productName"]').fill("Travel Brush");
       await page.locator('[data-suite-visibility="showBrand"]').setChecked(showBrand);
       await page.locator('[data-suite-visibility="showProductName"]').setChecked(showProductName);
+      assert.match(await page.locator('[data-suite-visibility="showBrand"]').locator('..').innerText(), /额外添加品牌/);
+      assert.match(await page.locator('[data-suite-visibility="showProductName"]').locator('..').innerText(), /额外添加产品名称/);
+      assert.match(await page.locator('.suite-studio-field-hint').allTextContents().then(lines => lines.join(' ')), /包装原有印刷始终保留/);
       assert.equal(await page.locator('[data-suite-identity="brand"]').isDisabled(), !showBrand);
       assert.equal(await page.locator('[data-suite-identity="productName"]').isDisabled(), !showProductName);
       await page.locator("[data-suite-brief]").fill("产品排版、模特展示，保留卖点");

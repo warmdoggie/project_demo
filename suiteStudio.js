@@ -305,8 +305,8 @@
     const size = normalizeImageRatio(input.modelConfig?.size);
 
     if (!taskId) throw new Error("缺少套图任务，请重新进入本页再试。");
-    if (input.showProductName !== false && !productName) throw new Error("请先填写产品名称，或取消展示产品名称。");
-    if (input.showBrand !== false && !brand) throw new Error("请先填写品牌，或取消展示品牌。");
+    if (input.showProductName !== false && !productName) throw new Error("请先填写产品名称，或取消额外添加产品名称。");
+    if (input.showBrand !== false && !brand) throw new Error("请先填写品牌，或取消额外添加品牌。");
     if (brief.length < BRIEF_MIN_CHARS) throw new Error("请先填写风格简报，可直接写主题名称。");
     if (!productAssetIds.length) throw new Error("请先添加至少 1 张产品图。");
     if (stepReferenceAssetIds.some((id) => !referenceAssetIds.includes(id))) throw new Error("步骤参考必须来自本次参考图。");
@@ -351,8 +351,8 @@
     const claims = parseLineList(input.claims);
     const forbid = parseLineList(input.forbid);
     const context = [
-      input.showProductName === false ? "不展示产品名称，包括包装上的产品名称；可保留卖点文案。" : productName ? `产品名称：${productName}` : "",
-      input.showBrand === false ? "不展示品牌，包括品牌名、Logo 和包装上的品牌标识；其余产品外观保持不变。" : brand ? `品牌：${brand}` : "",
+      input.showProductName === false ? "不额外添加产品名称或品名标题；产品及包装上的原有品名印刷保持不变，卖点文案可保留。" : productName ? `产品名称：${productName}` : "",
+      input.showBrand === false ? "不额外添加品牌名、Logo 或独立品牌标识；产品及包装上的原有品牌印刷保持不变。" : brand ? `品牌：${brand}` : "",
       volume ? `规格 / 容量：${volume}` : "",
       brief ? `原始风格简报：${brief}` : "",
       claims.length ? `原始卖点：${claims.join("；")}` : "",
@@ -361,7 +361,7 @@
     return [
       `本次二次修改要求：${userPrompt}`,
       context.length ? `请继续遵守以下基础资料：\n${context.join("\n")}` : "",
-      input.showBrand === false || input.showProductName === false ? "以上不展示品牌 / 产品名称的选项优先于原始风格简报中冲突的文字要求。" : "",
+      "保留产品及包装上的原有印刷、品牌标识和文字，不得因品牌 / 产品名称开关而擦除、遮盖或替换；开关只控制画面额外添加的文字。",
       "以当前选中的第一次生成图为唯一修改基准；未明确要求修改的产品、构图、文字、光影和画面细节保持不变。"
     ].filter(Boolean).join("\n\n");
   }
@@ -507,8 +507,8 @@
       if (task.currentStep !== 1) return null;
       if (!task.productImages.length) return "请先添加至少 1 张产品图";
       const delivery = deliveryRecord(task.id);
-      if (delivery.showProductName && !delivery.productName.trim()) return "请先填写产品名称，或取消展示产品名称";
-      if (delivery.showBrand && !delivery.brand.trim()) return "请先填写品牌，或取消展示品牌";
+      if (delivery.showProductName && !delivery.productName.trim()) return "请先填写产品名称，或取消额外添加产品名称";
+      if (delivery.showBrand && !delivery.brand.trim()) return "请先填写品牌，或取消额外添加品牌";
       return null;
     }
 
@@ -1457,12 +1457,12 @@
       const enabled = !visibilityKey || delivery[visibilityKey];
       return `<div class="suite-studio-field">
           <div class="suite-studio-field-head">
-            <h3>${meta.label} <b class="suite-studio-badge${meta.required && enabled ? " is-required" : ""}">${!enabled ? "不展示" : meta.required ? "必填" : "选填"}</b></h3>
+            <h3>${meta.label} <b class="suite-studio-badge${meta.required && enabled ? " is-required" : ""}">${!enabled ? "不额外添加" : meta.required ? "必填" : "选填"}</b></h3>
             <span class="suite-studio-field-count" data-suite-identity-count="${key}">${value.length} / ${IDENTITY_LIMIT}</span>
           </div>
-          ${visibilityKey ? `<div class="suite-studio-reference-purposes"><label><input type="checkbox" data-suite-visibility="${visibilityKey}"${enabled ? " checked" : ""}>展示${meta.label}</label></div>` : ""}
+          ${visibilityKey ? `<div class="suite-studio-reference-purposes"><label><input type="checkbox" data-suite-visibility="${visibilityKey}"${enabled ? " checked" : ""}>额外添加${meta.label}</label></div>` : ""}
           <input type="text" class="suite-studio-text-input" data-suite-identity="${key}" maxlength="${IDENTITY_LIMIT}" value="${escapeHtml(value)}" placeholder="${escapeHtml(meta.placeholder)}" aria-label="${meta.label}"${enabled ? "" : " disabled"}>
-          ${visibilityKey ? `<p class="suite-studio-field-hint">取消后可留空，不展示${meta.label}${key === "brand" ? "或 Logo" : ""}，卖点仍可保留。</p>` : ""}
+          ${visibilityKey ? `<p class="suite-studio-field-hint">取消后不额外添加${meta.label}${key === "brand" ? "或 Logo" : ""}，可留空；产品包装原有印刷始终保留。</p>` : ""}
         </div>`;
     }
 
@@ -1706,15 +1706,15 @@
         : "";
       return `<div class="suite-studio-generate-bar">
           <label class="image-model-control suite-studio-image-provider-control">
-            <span>本次生图渠道</span>
+            <span>生图渠道</span>
             <select data-suite-image-provider aria-label="本次套图生图服务商"></select>
           </label>
           <label class="image-model-control suite-studio-image-model-control">
-            <span>本次生图模型</span>
+            <span>图片模型</span>
             <select data-suite-image-model aria-label="本次套图生图模型"></select>
           </label>
           <label class="image-model-control suite-studio-image-resolution-control">
-            <span>生成尺寸</span>
+            <span>分辨率</span>
             <select data-suite-image-resolution aria-label="本次套图生成尺寸"${running ? " disabled" : ""}>
               ${IMAGE_RESOLUTIONS.map((item) => `<option value="${item}"${item === resolution ? " selected" : ""}>${item}</option>`).join("")}
             </select>
@@ -1725,10 +1725,12 @@
               ${IMAGE_RATIOS.map((item) => `<option value="${item}"${item === ratio ? " selected" : ""}>${IMAGE_RATIO_LABELS[item] || item}</option>`).join("")}
             </select>
           </label>
-          ${transparentOption}
-          <button type="button" class="suite-studio-next suite-studio-generate" data-suite-generate${running ? " disabled" : ""}>${running ? "生成中…" : "生成套图"}${running ? "" : " <span>→</span>"}</button>
-          <button type="button" class="suite-studio-cancel" data-suite-cancel${generationIsCancellable(gen) ? "" : " hidden"}${gen.status === "cancelling" ? " disabled" : ""}>${gen.status === "cancelling" ? "正在停止…" : "取消生成"}</button>
-          <p class="suite-studio-generate-status" data-suite-generate-status role="status" aria-live="polite">${escapeHtml(deliveryStatusCopy(gen))}</p>
+          <div class="suite-studio-generate-actions">
+            ${transparentOption}
+            <button type="button" class="suite-studio-next suite-studio-generate" data-suite-generate${running ? " disabled" : ""}>${running ? "生成中…" : "生成套图"}${running ? "" : " <span>→</span>"}</button>
+            <button type="button" class="suite-studio-cancel" data-suite-cancel${generationIsCancellable(gen) ? "" : " hidden"}${gen.status === "cancelling" ? " disabled" : ""}>${gen.status === "cancelling" ? "正在停止…" : "取消生成"}</button>
+            <p class="suite-studio-generate-status" data-suite-generate-status role="status" aria-live="polite">${escapeHtml(deliveryStatusCopy(gen))}</p>
+          </div>
         </div>`;
     }
 
@@ -1986,8 +1988,8 @@
       if (!task?.mode) return "请先选择套图模式。";
       if (!task.productImages.length) return "请先回到「基础资料」添加至少 1 张产品图。";
       if (plan.brief.trim().length < BRIEF_MIN_CHARS) return "请先回到「基础资料」填写风格简报。";
-      if (delivery.showProductName && !delivery.productName.trim()) return "请先填写产品名称，或取消展示产品名称。";
-      if (delivery.showBrand && !delivery.brand.trim()) return "请先填写品牌，或取消展示品牌。";
+      if (delivery.showProductName && !delivery.productName.trim()) return "请先填写产品名称，或取消额外添加产品名称。";
+      if (delivery.showBrand && !delivery.brand.trim()) return "请先填写品牌，或取消额外添加品牌。";
       return null;
     }
 

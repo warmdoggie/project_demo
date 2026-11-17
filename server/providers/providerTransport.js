@@ -2,7 +2,7 @@ const net = require("net");
 
 const RETRYABLE_CATEGORIES = new Set(["pre_tls_network", "network", "timeout", "rate_limit", "upstream"]);
 const DETERMINISTIC_PROVIDER_FAILURE = /(?:requested option|unsupported (?:option|parameter|capability)|invalid request|isn't supported|is not supported)/i;
-const CONTENT_POLICY_FAILURE = /(?:prohibited words or images|flagged as containing|content policy|safety policy)/i;
+const CONTENT_POLICY_FAILURE = /(?:prohibited words or images|flagged as containing|content policy|safety policy|did not pass content safety review)/i;
 const PRE_TLS_NETWORK_FAILURE = /before secure TLS connection was established/i;
 
 function transportError(message, details = {}) {

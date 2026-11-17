@@ -2,6 +2,108 @@
 
 Use this catalog for diagnosis and recovery only. Perform read-only checks first and obtain the applicable authorization gate before a mutation. Record only non-secret conclusions, exact approved SHAs, trusted digests, and root-only evidence classes.
 
+## Release build exhausts disk and prevents recorded-app recovery
+
+**Symptom:** The image builds, then new and recorded app containers fail startup
+with `ENOSPC`; public health returns 502. The release leaves authoritative state
+unchanged and the recorded-image app stopped after failed recovery.
+
+**Root cause:** Available space at the preflight did not cover peak release and
+activation write demand. Observed usable space reached zero with ample free
+inodes; release archive/context occupied about 1.55 GiB while Docker image and
+build-cache storage remained allocated. Recreating the original image alone
+could not restore service while its startup writes also failed.
+
+**Read-only diagnosis:** Compare authoritative state, both app OCI labels, startup
+error code, free blocks/inodes, exact release temporary usage, Docker cache
+reclaimability and the launcher's cleanup/recovery markers. Preserve backups,
+rollback images, database and root evidence. A completed build does not prove
+activation has enough disk headroom.
+
+**Authorized fix:** The user paused the new release and selected original-version
+recovery only. Under an explicit exception for the missing maintenance/start
+launcher verbs, verify the existing container's original exact SHA, reclaim only
+unused build cache with `docker builder prune --force`, then `docker start
+frame-app`. Do not retry the candidate while the user pause is active.
+
+**Acceptance:** The before/after health probe changed from 502 to 200 and identified
+original SHA `d04dda31c5c5048c2694b6cb1469cf38b028b98f`. Loopback/public health,
+runtime SHA and five public asset digests matched; PostgreSQL/GitLab stayed healthy
+with unchanged container identities. Available space was 1343 MiB after recovery.
+Root evidence: `/srv/frame/logs/conversation-original-restore-d04dda31.json`.
+Future release capacity remains unresolved.
+
+**Forbidden:** Do not prune volumes, databases, backups, protected rollback images
+or authoritative evidence; bypass the root launcher without an explicit scoped
+exception; change disk capacity without its own authorization; or resume a
+user-paused release merely because the original service recovered.
+
+## Release wrapper corrupts a full base SHA during text substitution
+
+**Symptom:** A temporary release wrapper rejects its base-state assertion before
+calling the privileged release launcher; the recorded application remains healthy.
+
+**Root cause:** Replacing a short display prefix across the whole generated wrapper
+also rewrote the beginning of its separately inserted full base SHA.
+
+**Read-only diagnosis:** Compare the wrapper's complete target/base constants with
+the exact manifest and authoritative release state; check whether the launcher ran.
+
+**Authorized fix:** Replace only the base constant, validate both full immutable
+identities, and rerun within the same authorized target/action scope.
+
+**Acceptance:** The corrected wrapper and sole launcher exit zero; state, image
+labels, public health, backup and temporary-authentication cleanup all verify.
+
+**Forbidden:** Do not relax the assertion, alter authoritative state, or substitute
+short SHAs to force the wrapper past its guard.
+
+## Provider route failure rejects release or removes healthy application availability
+
+### Symptom
+
+Release activation fails after app recreation and Mihomo refresh; recovery may
+stop the recorded app even though PostgreSQL and exact-SHA app HTTP health work.
+
+### Root cause
+
+Container APIMart TLS was a single attempt outside the bounded readiness loop.
+Recovery reused provider-dependent activation and stopped before independently
+checking recorded-app availability. Regression tests demonstrated both defects;
+older production logs do not identify their exact historical readiness stage.
+
+### Read-only diagnosis
+
+Compare authoritative state, OCI/runtime identity, loopback/public health,
+database health, fixed readiness-stage markers and non-billed host/container
+TLS. Use only sanitized counts for protected Mihomo logs. Repeat independent
+TLS connections: a successful reused HTTP connection alone cannot prove route
+stability.
+
+### Fix
+
+Release `5573a19c2a8bb575f9a43b188cbb5237dab5169e` places container TLS in
+the bounded readiness loop. On activation failure, preserve availability only
+after original app configuration, recorded OCI/runtime identity, database/app
+health and exact-SHA loopback/public responses all pass. A failed provider route
+still rejects the candidate and preserves authoritative release state.
+
+### Acceptance
+
+Transient-TLS and degraded-route recovery regressions passed, including negative
+identity/HTTP-version cases. The approved production release exited 0; independent
+state, image, runtime, manifest, health, backup and credential-cleanup checks
+passed. Post-release fresh TLS still failed 3 of 6 attempts with matching Mihomo
+APIMart dial deadlines: application deployment succeeded; route stability and
+paid-generation acceptance remain unresolved.
+
+### Forbidden actions
+
+Do not publish candidate state after failed provider readiness, retain an app
+with mismatched identity/health, restore production PostgreSQL, bypass APIMart
+through DIRECT, or replace the protected proxy configuration without its own
+authorization. Do not describe successful deployment as permanent network repair.
+
 ## Production hotfix candidate policy failure
 
 ### Symptom
@@ -28,15 +130,15 @@ The checker reports `candidate_mode: production_hotfix`, matching production and
 
 Do not bypass the checker, move `main`, merge or rebase merely to satisfy ancestry, create a merge-and-revert candidate, broaden the release to unrelated changes, or infer push/release authority from a passing check.
 
-## Docker manifest or proxy-digest mismatch
+## Docker manifest retrieval or proxy-digest mismatch
 
 ### Symptom
 
-An image cannot be trusted after a registry proxy returns a manifest or digest that differs from the official registry.
+An image cannot be retrieved, or cannot be trusted after a registry proxy returns a manifest or digest that differs from the official registry.
 
 ### Root cause
 
-The proxy artifact is not proven identical to the official immutable image.
+The required base is absent locally, registry retrieval is unavailable, or the proxy artifact is not proven identical to the official immutable image. On 2026-11-09, `node:22-bookworm-slim` was absent from ECS cache, tag resolution reported not found, the existing mirror returned 500 for its immutable digest, and official retrieval ended with EOF. This was a validation-environment limitation, not an application or candidate defect.
 
 ### Read-only diagnosis
 
@@ -44,11 +146,11 @@ Compare the official manifest digest, proxy manifest digest, and any local image
 
 ### Fix
 
-Use official retrieval when available; otherwise use an approved proxy artifact only when its immutable digest equals the official digest. Pin the resulting digest.
+Use official retrieval when available; otherwise use an approved proxy artifact only when its immutable digest equals the official digest. Pin the resulting digest. An already verified local official image can instead be exported for the target platform and transferred through the approved ECS session: compare its config and every decompressed layer with the official manifest/config, verify the complete transferred archive SHA-256 and safe file boundary before import, then verify the imported image's full identity and platform. Continue the same approved SHA through the standard root launcher; do not skip its exact archive build.
 
 ### Acceptance
 
-The selected image has one recorded trusted digest matching the official source and no mutable tag is used as the release identity.
+The selected image has one recorded trusted digest matching the official source and no mutable tag is used as the release identity. The 2026-11-09 recovery imported the locally tested official linux/amd64 manifest `sha256:a17d50af28002a160548bd4225b3cfcb12c5efcb171f79e68758f2885fb1b066`; the standard release and independent application, backup, network and cleanup acceptance then passed. The temporary transfer archive was removed; Docker and proxy configuration remained unchanged.
 
 ### Forbidden actions
 

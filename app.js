@@ -1333,21 +1333,27 @@ function showView(requestedName) {
       request: apiRequest,
       openImage: showImageLightbox,
       imageModelSelection,
-      downloadImage: async (versionId) => {
-        const { blob, fileName } = await fetchHistoryDownload({ id: versionId, title: "generated-image" });
-        saveHistoryBlob(blob, fileName);
-      },
+      downloadImages: (versionIds) => window.HistorySelection.downloadSequential(
+        versionIds.map((id) => ({ id, title: "generated-image" })),
+        {
+          fetchDownload: fetchHistoryDownload,
+          saveBlob: saveHistoryBlob,
+          wait: (milliseconds) => new Promise((resolve) => setTimeout(resolve, milliseconds))
+        }
+      ),
       getDraftHandle: (workspaceRef) => window.FrameGenerationWorkspace?.captureDraftHandle?.(workspaceRef),
-      ensureDraft: async (projection) => {
+      ensureDraft: async (projection, { signal } = {}) => {
         if (generationActiveWorkspaceRef?.workflowType === "single_conversation") return;
         if (!generationWorkspaceCoordinator) throw new Error("工作区尚未准备好，请登录后重试。");
-        const draft = await generationWorkspaceCoordinator.createDraft("single_conversation", projection);
+        const draft = await generationWorkspaceCoordinator.createDraft("single_conversation", projection, { signal });
+        if (signal?.aborted) return null;
         await generationWorkspaceTaskList?.refresh();
         return draft;
       },
-      pollJob: ({ jobId, onUpdate }) => GenerationLifecycle.pollJob({
+      pollJob: ({ jobId, onUpdate, signal }) => GenerationLifecycle.pollJob({
         jobId,
         onUpdate,
+        signal,
         fetchJob: loadBackendGeneration,
         intervalMs: 1000
       })
@@ -1718,6 +1724,7 @@ const unauthorizedSessionTransition = createUnauthorizedSessionTransition({
 });
 
 async function apiRequest(path, options = {}) {
+  const sessionToken = generationWorkspaceSessionEpoch.current();
   const isFormData = typeof FormData !== "undefined" && options.body instanceof FormData;
   const response = await fetch(`${API_BASE_URL}${path}`, {
     credentials: "include",
@@ -1749,7 +1756,7 @@ async function apiRequest(path, options = {}) {
     error.status = response.status;
     error.code = payload?.error?.code;
     error.details = payload?.error?.details;
-    if (error.status === 401) {
+    if (error.status === 401 && generationWorkspaceSessionEpoch.isCurrent(sessionToken)) {
       unauthorizedSessionTransition();
     }
     throw error;
@@ -3358,12 +3365,12 @@ function roleLabel(role) {
 }
 
 function updateAuthUI(user) {
+  const generationSessionToken = generationWorkspaceSessionEpoch.begin();
   const previousIdentityKey = currentUser?.id && currentUser?.role ? `${currentUser.id}:${currentUser.role}` : "guest";
   currentUser = user || null;
   errorEventConsole.setUser(currentUser);
   imageModelSelection?.load().catch((error) => console.error("[image-model-selection]", error));
   const nextIdentityKey = currentUser?.id && currentUser?.role ? `${currentUser.id}:${currentUser.role}` : "guest";
-  const generationSessionToken = generationWorkspaceSessionEpoch.begin();
   if (previousIdentityKey !== nextIdentityKey) {
     workspaceRefreshCoordinator.invalidate();
     historyRenderGeneration += 1;
@@ -3451,10 +3458,13 @@ function hideAuthModal() {
 }
 
 async function loadCurrentUser() {
+  const sessionToken = generationWorkspaceSessionEpoch.current();
   try {
     const data = await apiRequest("/api/auth/me", { method: "GET" });
+    if (!generationWorkspaceSessionEpoch.isCurrent(sessionToken)) return;
     updateAuthUI(data.user);
   } catch {
+    if (!generationWorkspaceSessionEpoch.isCurrent(sessionToken)) return;
     updateAuthUI(null);
   }
 }

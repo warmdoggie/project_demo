@@ -8,6 +8,7 @@ const {
   recordTurn
 } = require("../../singleConversationContext.js");
 const { createController, createWorkspaceStore } = require("../../singleConversationWorkspace.js");
+const { downloadSequential } = require("../../historySelection.js");
 
 function verifyFixedReferencesRemainUntilRemoved() {
   const initial = createConversation({
@@ -343,6 +344,9 @@ async function verifyGeneratedConversationImageOpensPreview() {
   try {
     const previewCalls = [];
     const downloadedVersionIds = [];
+    let downloadFailure = null;
+    let releaseDownload = null;
+    let holdDownload = false;
     const controller = require("../../singleConversationWorkspace.js").mount({
       ensureDraft: async (projection) => {
         initialDrafts.push(projection);
@@ -386,7 +390,18 @@ async function verifyGeneratedConversationImageOpensPreview() {
       };
       },
       openImage: (url, caption) => previewCalls.push({ url, caption }),
-      downloadImage: async (versionId) => downloadedVersionIds.push(versionId)
+      downloadImages: (versionIds) => downloadSequential(versionIds.map((id) => ({ id })), {
+        fetchDownload: async ({ id }) => {
+          if (holdDownload) {
+            holdDownload = false;
+            await new Promise((resolve) => { releaseDownload = resolve; });
+          }
+          if (id === downloadFailure?.id) throw downloadFailure.error;
+          return { blob: id, fileName: `${id}.png` };
+        },
+        saveBlob: async (versionId) => downloadedVersionIds.push(versionId),
+        wait: async () => {}
+      })
     });
     for (const method of ["restoreDraft", "openServerTask", "captureDraft", "disposeActiveTask", "evictWorkspace", "reset"]) {
       assert.equal(typeof controller[method], "function",
@@ -447,7 +462,8 @@ async function verifyGeneratedConversationImageOpensPreview() {
     );
     elements.singleConversationFiles.files = [{ name: "new-reference.png", type: "image/png" }];
     await elements.singleConversationFiles.dispatch("change");
-    assert.equal(elements.singleConversationContextList.children.length, 2);
+    assert.equal(elements.singleConversationContextList.children.length, 1,
+      "Submitted references must leave the composer before the next task");
     elements.singleConversationPrompt.value = "Use the new reference where helpful";
     elements.singleConversationResolution.value = "1K";
     elements.singleConversationTransparentBackground.checked = true;
@@ -461,8 +477,8 @@ async function verifyGeneratedConversationImageOpensPreview() {
       outputFormat: "png",
       background: "transparent"
     }, "Resolution and optional transparency should apply to later conversational revisions");
-    assert.deepEqual(submittedGenerationConfigs[1].inputAssetIds, ["asset_product", "asset_product"],
-      "A newly added reference should join the existing conversation references");
+    assert.deepEqual(submittedGenerationConfigs[1].inputAssetIds, ["asset_product"],
+      "A new task should use only its newly attached reference");
     const resultImage = createdElements.find((element) => element.tagName === "IMG" && element.src === "/generated-preview.png");
     assert.ok(resultImage, "Conversation result should render its generated image");
     await resultImage.dispatch("click");
@@ -524,6 +540,7 @@ async function verifyGeneratedConversationImageOpensPreview() {
     }, {
       workspaceRef: { source: "server-task", id: "task_resume", workflowType: "single_conversation" }
     });
+    controller.addFiles([{ name: "unsent-resume.png", type: "image/png" }]);
     await elements.singleConversationContextList.children[0].children[2].dispatch("click");
     await new Promise((resolve) => setImmediate(resolve));
     assert.equal(polledJobIds.includes("job_resume"), true,
@@ -584,6 +601,8 @@ async function verifyGeneratedConversationImageOpensPreview() {
     controller.openServerTask(removedContextDetail, {
       workspaceRef: { source: "server-task", id: "task_removed_context", workflowType: "single_conversation" }
     });
+    assert.deepEqual(controller.getState().fixedFiles, [], "Previously submitted images must not refill a reopened composer");
+    controller.addFiles([{ name: "new-unsent.png", type: "image/png" }]);
     const removeContextButton = elements.singleConversationContextList.children[0].children[2];
     await removeContextButton.dispatch("click");
     elements.singleConversationPrompt.value = "Continue without that reference";
@@ -616,6 +635,56 @@ async function verifyGeneratedConversationImageOpensPreview() {
       "Create the product hero",
       "Move the product to the right"
     ], "Reopening a conversation must restore prompts from generation jobs when no revision request exists");
+
+    const batchCandidates = [1, 2, 3].map((index) => ({
+      version: { id: `batch_version_${index}`, assetId: `batch_asset_${index}`, versionNumber: 2, candidateIndex: index },
+      asset: { id: `batch_asset_${index}`, url: `/batch-${index}.png` }
+    }));
+    controller.restoreDraft({ id: "batch-download", formState: { conversationState: {
+      turns: [
+        { prompt: "Earlier result", version: { id: "earlier_version", versionNumber: 1 } },
+        { prompt: "Same prompt for three images", candidates: batchCandidates, ...batchCandidates[0] }
+      ],
+      latestVersion: batchCandidates[0].version,
+      latestAsset: batchCandidates[0].asset
+    } } });
+    const latestSaveButton = () => createdElements.findLast((element) => element["data-save-result"] === "true");
+    const secondCandidate = createdElements.findLast((element) => element["aria-label"] === "查看候选 2");
+    await secondCandidate.dispatch("click");
+    downloadedVersionIds.length = 0;
+    await latestSaveButton().dispatch("click");
+    assert.deepEqual(downloadedVersionIds, ["batch_version_1", "batch_version_2", "batch_version_3"],
+      "One save must download every candidate in its turn, regardless of preview selection, excluding other turns");
+    assert.equal(latestSaveButton().textContent, "保存全部图片");
+    assert.match(elements.singleConversationStatus.textContent, /3 张/);
+
+    downloadedVersionIds.length = 0;
+    downloadFailure = { id: "batch_version_2", error: new Error("Network failure") };
+    await latestSaveButton().dispatch("click");
+    assert.deepEqual(downloadedVersionIds, ["batch_version_1", "batch_version_3"],
+      "A failed candidate must not prevent later candidates from downloading");
+    assert.match(elements.singleConversationStatus.textContent, /2 张.*1 张/,
+      "Partial failure feedback must report successful and failed download counts");
+    assert.equal(latestSaveButton().disabled, false, "A failed batch can be retried");
+
+    downloadedVersionIds.length = 0;
+    downloadFailure = { id: "batch_version_2", error: Object.assign(new Error("Session expired"), { status: 401 }) };
+    await latestSaveButton().dispatch("click");
+    assert.deepEqual(downloadedVersionIds, ["batch_version_1"], "Session expiry must stop the batch");
+    assert.match(elements.singleConversationStatus.textContent, /登录.*失效/);
+
+    downloadedVersionIds.length = 0;
+    downloadFailure = null;
+    holdDownload = true;
+    const batchButton = latestSaveButton();
+    const saving = batchButton.dispatch("click");
+    assert.equal(batchButton.disabled, true, "The save button must be disabled during a batch");
+    await batchButton.dispatch("click");
+    releaseDownload();
+    await saving;
+    assert.deepEqual(downloadedVersionIds, ["batch_version_1", "batch_version_2", "batch_version_3"],
+      "Repeated clicks while saving must not start duplicate downloads");
+    assert.equal(batchButton.disabled, false);
     controller.openEmpty();
     assert.equal(elements.singleConversationPrompt.value, "", "Deleted conversation content must leave the composer");
     assert.equal(controller.getState().turns.length, 0);

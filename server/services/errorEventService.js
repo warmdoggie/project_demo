@@ -93,6 +93,8 @@ function createErrorEvent(input = {}, options = {}) {
     ...(stackPreview ? { stackPreview } : {}),
     ...diagnosticResponse(input, error),
     ...(text(error.failureCategory || input.failureCategory, 100) ? { failureCategory: text(error.failureCategory || input.failureCategory, 100) } : {}),
+    ...(/^[A-Z0-9_]{1,64}$/.test(error.transportCode || "") ? { transportCode: error.transportCode } : {}),
+    ...(error.requestStage === "suite_design_review" ? { requestStage: error.requestStage } : {}),
     ...(Number(error.statusCode || input.statusCode) ? { statusCode: Number(error.statusCode || input.statusCode) } : {}),
     ...(text(error.provider || input.provider, 100) ? { provider: text(error.provider || input.provider, 100) } : {}),
     ...(text(error.model || input.model, 200) ? { model: text(error.model || input.model, 200) } : {}),

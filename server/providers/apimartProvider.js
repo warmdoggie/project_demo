@@ -47,15 +47,21 @@ function isGptImageModel(model) {
   return GPT_IMAGE_MODELS.has(String(model || "").trim().toLowerCase());
 }
 
-function buildGptImageFields(input, imageSizeParameter, context = {}) {
+function buildMidjourneyFields(input) {
+  const size = normalizeAspectRatio(input.modelConfig?.size);
+  // The dedicated MJ endpoint injects the model and returns a fixed image batch;
+  // omit the shared OpenAI model/count fields when serializing the request.
+  return { model: undefined, n: undefined, size: size === "auto" ? undefined : size };
+}
+
+function buildGptImageFields(input) {
   // APIMart ignores resolution when size is an exact pixel value. GPT Image
   // text-to-image requests therefore use the aspect-ratio form of size.
   // The suite UI allows the user to choose the output ratio even when product
   // references are uploaded, so never let reference-image inference override
   // that explicit selection.
-  const ratioField = imageSizeParameter === "aspect_ratio" ? "aspect_ratio" : "size";
   return {
-    [ratioField]: normalizeAspectRatio(input.modelConfig?.size),
+    size: normalizeAspectRatio(input.modelConfig?.size),
     resolution: normalizedResolution(input.modelConfig?.resolution).toLowerCase()
   };
 }
@@ -75,15 +81,18 @@ async function generate(input, dependencies = {}) {
     throw error;
   }
   const effectiveOperationMode = input.providerRequest?.operationMode || input.operationMode;
-  const precisionEdit = effectiveOperationMode === "exact_edit";
-  const guidedEdit = effectiveOperationMode === "guided_edit";
-  const specialEdit = precisionEdit || guidedEdit;
   const effectiveModel = String(input.modelConfig?.model || process.env.APIMART_IMAGE_MODEL || "").trim();
-  const ordinaryFields = isNanoBananaProModel(effectiveModel)
-    ? buildNanoBananaProFields
-    : isGptImageModel(effectiveModel)
-      ? (generationInput, context) => buildGptImageFields(generationInput, process.env.APIMART_IMAGE_SIZE_PARAMETER || "aspect_ratio", context)
-      : undefined;
+  const midjourneyModel = effectiveModel.toLowerCase() === "midjourney";
+  const precisionEdit = effectiveOperationMode === "exact_edit";
+  const guidedEdit = effectiveOperationMode === "guided_edit" && !midjourneyModel;
+  const specialEdit = precisionEdit || guidedEdit;
+  const ordinaryFields = midjourneyModel
+    ? buildMidjourneyFields
+    : isNanoBananaProModel(effectiveModel)
+      ? buildNanoBananaProFields
+      : isGptImageModel(effectiveModel)
+        ? buildGptImageFields
+        : undefined;
   const startedAt = Date.now();
   let upstreamTaskId = String(input.upstreamTaskId || "").trim();
   const normalizedInput = specialEdit ? {
@@ -93,6 +102,9 @@ async function generate(input, dependencies = {}) {
       upstreamTaskId = String(task?.upstreamTaskId || upstreamTaskId);
       await input.onTaskAccepted?.(task);
     }
+  } : midjourneyModel ? {
+    ...input,
+    modelConfig: { ...input.modelConfig, outputFormat: undefined, background: undefined }
   } : input;
   const transparentBackground = String(normalizedInput.modelConfig?.background || "").trim().toLowerCase() === "transparent";
   const result = await generateWithConfig(normalizedInput, {
@@ -106,22 +118,22 @@ async function generate(input, dependencies = {}) {
     submitMaxAttempts: identityRequest ? 1 : numberFromEnv("APIMART_SUBMIT_MAX_ATTEMPTS", 3),
     pollErrorRetries: numberFromEnv("APIMART_POLL_ERROR_RETRIES", 5),
     recoveryWindowMs: numberFromEnv("APIMART_TASK_RECOVERY_WINDOW_MS", 30 * 60 * 1000),
-    maxImagesPerRequest: numberFromEnv("APIMART_MAX_IMAGES_PER_REQUEST", 4),
+    maxImagesPerRequest: midjourneyModel ? 1 : numberFromEnv("APIMART_MAX_IMAGES_PER_REQUEST", 4),
     maxOutputCount: numberFromEnv("GENERATED_IMAGE_MAX_OUTPUTS", 6),
     useFetch: true,
     downloadExternalImages: process.env.APIMART_DOWNLOAD_IMAGES !== "false" || transparentBackground,
     downloadFetchImpl: dependencies.downloadFetchImpl,
     uploadFetchImpl: dependencies.uploadFetchImpl,
-    imageGenerationPath: process.env.APIMART_IMAGE_GENERATION_PATH || "/images/generations",
+    imageGenerationPath: midjourneyModel ? "/midjourney/generations" : process.env.APIMART_IMAGE_GENERATION_PATH || "/images/generations",
     imageSizeParameter: process.env.APIMART_IMAGE_SIZE_PARAMETER || "aspect_ratio",
-    referenceImagesParameter: process.env.APIMART_REFERENCE_IMAGES_PARAMETER || "image_urls",
+    referenceImagesParameter: midjourneyModel ? "image_urls" : process.env.APIMART_REFERENCE_IMAGES_PARAMETER || "image_urls",
     referenceImageTransport: isGptImageModel(effectiveModel) ? "upload" : undefined,
     referenceImageUploadPath: process.env.APIMART_IMAGE_UPLOAD_PATH || "/uploads/images",
     maxReferenceImages: numberFromEnv("APIMART_MAX_REFERENCE_IMAGES", 10),
     maxReferenceImageBytes: numberFromEnv("APIMART_MAX_REFERENCE_IMAGE_BYTES", 30 * 1024 * 1024),
     includeQuality: isGptImageModel(effectiveModel),
     pollTask: true,
-    taskStatusPath: process.env.APIMART_TASK_STATUS_PATH || "/tasks/{task_id}",
+    taskStatusPath: midjourneyModel ? "/tasks/{task_id}" : process.env.APIMART_TASK_STATUS_PATH || "/tasks/{task_id}",
     taskPollAttempts: numberFromEnv("APIMART_TASK_POLL_ATTEMPTS", 80),
     taskPollIntervalMs: numberFromEnv("APIMART_TASK_POLL_INTERVAL_MS", 3000),
     providerLabel: "apimart",

@@ -234,7 +234,7 @@ async function buildSuiteProductFacts({ factsSnapshot = {}, referenceImage = nul
   const dimensions = text(factsSnapshot.dimensions);
   if (dimensions) facts.push({ type: "dimensions", value: dimensions, lockLevel: "exact" });
   const packageText = (Array.isArray(factsSnapshot.packageText) ? factsSnapshot.packageText : []).map(text).filter(Boolean);
-  if (showBrand && showProductName && packageText.length) facts.push({ type: "packaging_text", value: packageText.join("; "), lockLevel: "exact" });
+  if (packageText.length) facts.push({ type: "packaging_text", value: packageText.join("; "), lockLevel: "exact" });
 
   if (referenceImage) {
     try {
@@ -265,7 +265,7 @@ async function buildSuiteProductFacts({ factsSnapshot = {}, referenceImage = nul
     productName: showProductName ? text(factsSnapshot.productName) : "",
     showBrand,
     showProductName,
-    identityLocks: SUITE_IDENTITY_LOCKS.filter((key) => (showBrand || key !== "brand_name") && ((showBrand && showProductName) || key !== "packaging_text")),
+    identityLocks: [...SUITE_IDENTITY_LOCKS],
     // `mustAppear` is the concept that did not exist before: `identityLocks` only says "preserve it if it
     // appears", and the brand never appeared. The exact wording is the one the reference run proved
     // produces a legible wordmark, so it is reproduced verbatim rather than paraphrased.
@@ -1259,16 +1259,16 @@ async function generateSuiteFromInput({ input = {}, actorInput } = {}) {
   const design = await prepareSuiteDesign({
     slotIds: supportedSlotIds, userStyleBrief: styleInput, userNegatives, productFacts, approvedClaims, visualContext, aspectRatio, usageEvidence
   }, {
-    build: async (correctionFeedback) => {
+    build: async (correctionFeedback, previousDesign) => {
       if (await suiteGenerationCancellationRequested({ taskId, actor })) {
         throw createHttpError(409, "GENERATION_CANCELLED", "用户已取消生成");
       }
-      const l1 = await extractSuiteStyleContract({ userStyleBrief: styleInput, productFacts, visualContext, correctionFeedback, userNegatives, cards, slotTypes: supportedSlotIds, aspectRatio,
+      const l1 = await extractSuiteStyleContract({ userStyleBrief: styleInput, productFacts, visualContext, correctionFeedback, previousContract: previousDesign?.contract, userNegatives, cards, slotTypes: supportedSlotIds, aspectRatio,
         targetMarket: DEFAULT_TARGET_MARKET, copyLanguage: DEFAULT_COPY_LANGUAGE });
       const contract = lockExplicitWhiteBackground({ ...l1.contract, userStyleBrief: styleInput }, styleInput);
       // Plan evidence against the actual captions, rather than independently inventing a subject.
-      const copy = await generateSlotCopy({ cards, contract, productFacts, approvedClaims, visualContext, correctionFeedback, aspectRatio });
-      const l3 = await planSlotCreatives({ cards, contract, productFacts, approvedClaims, userNegatives, visualContext, correctionFeedback, aspectRatio,
+      const copy = await generateSlotCopy({ cards, contract, productFacts, approvedClaims, visualContext, correctionFeedback, previousCopy: previousDesign?.copy?.slots, aspectRatio });
+      const l3 = await planSlotCreatives({ cards, contract, productFacts, approvedClaims, userNegatives, visualContext, correctionFeedback, previousPlans: previousDesign?.l3?.plans, aspectRatio,
         slotCopy: copy.slots, slotTypes: suiteSlots.map((slot) => slot.slotType), slotInstanceIds: suiteSlots.map((slot) => slot.slotInstanceId) });
       const projected = sanitizeSlotPlanCopy({ plans: l3.plans, productFacts });
       l3.plans = projected.plans;
@@ -1320,6 +1320,9 @@ async function generateSuiteFromInput({ input = {}, actorInput } = {}) {
     ...(l3.warnings || []).map((warning) => ({ ...warning, stage: "L3" })),
     ...(copy.warnings || []).map((warning) => ({ ...warning, stage: "copy" })),
     ...(compiled.warnings || []).map((warning) => ({ ...warning, stage: "compile" })),
+    ...design.designReview.slots.flatMap((slot) => (slot.warnings || []).map((message) => ({
+      code: "SUITE_DESIGN_ADVICE", stage: "review", slotId: slot.slotId, message
+    }))),
     ...(droppedSlots.length ? [{
       code: "SUITE_SLOTS_DROPPED",
       stage: "slots",

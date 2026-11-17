@@ -11,10 +11,12 @@ async function buildSuiteVisualContext({ productAssets = [], styleAssets = [], s
     for (const asset of assets) {
       try {
         const image = await readImage(asset);
-        const buffer = await sharp(image.body, { limitInputPixels: 40000000 }).rotate()
-          .resize({ width: 1600, height: 1600, fit: "inside", withoutEnlargement: true })
-          .png().toBuffer();
-        references.push({ role: role === "style_reference" && stepReferenceAssetIds.includes(asset.id) ? "step_reference" : role, assetId: asset.id, url: `data:image/png;base64,${buffer.toString("base64")}` });
+        const pipeline = sharp(image.body, { limitInputPixels: 40000000 });
+        const { hasAlpha } = await pipeline.metadata();
+        const preview = pipeline.rotate().resize({ width: 1600, height: 1600, fit: "inside", withoutEnlargement: true });
+        const buffer = await (hasAlpha ? preview.png() : preview.jpeg({ quality: 90, chromaSubsampling: "4:4:4" })).toBuffer();
+        const mimeType = hasAlpha ? "image/png" : "image/jpeg";
+        references.push({ role: role === "style_reference" && stepReferenceAssetIds.includes(asset.id) ? "step_reference" : role, assetId: asset.id, url: `data:${mimeType};base64,${buffer.toString("base64")}` });
       } catch {
         throw createHttpError(400, "SUITE_REFERENCE_UNAVAILABLE", "套图参考图无法读取，请重新上传该图片。", { assetId: asset.id, role });
       }

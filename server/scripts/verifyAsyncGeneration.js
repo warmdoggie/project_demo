@@ -1693,6 +1693,36 @@ async function main() {
   expect(structuredAudit?.metadata.requestStage === "task_status" && structuredAudit?.metadata.transportCode === "UND_ERR_SOCKET",
     "Failure audit should retain the safe request stage and transport code");
 
+  const downloadFailureTask = await taskService.createTask({
+    title: "Retain accepted task after image download failure", workflowType: "single", imageTypes: ["main"]
+  });
+  const downloadFailureJob = await generationService.createGenerationJob(downloadFailureTask.id, {
+    requestedCount: 1,
+    imageType: "main",
+    prompt: { userPrompt: "Retrieve the existing image without generating again" },
+    modelConfig: { provider: "apimart", model: "gpt-image-2" }
+  });
+  const downloadFailureSlotId = downloadFailureJob.job.slots[0].id;
+  await generationService.markSlotSubmitting(downloadFailureJob.job.id, downloadFailureSlotId);
+  await generationService.markSlotPolling(downloadFailureJob.job.id, downloadFailureSlotId, {
+    upstreamTaskId: "task_download_recovery", providerStatus: "processing"
+  });
+  await generationService.failSlot(downloadFailureJob.job.id, downloadFailureSlotId,
+    new Error("generated image download target must resolve only to public IP addresses"));
+  const downloadFailure = await generationService.getGenerationJob(downloadFailureJob.job.id);
+  expect(downloadFailure.job.slots[0].upstreamTaskId === "task_download_recovery",
+    "A download error without upstream fields must preserve the accepted task ID for result recovery");
+  expect(downloadFailure.job.slots[0].providerStatus === "processing",
+    "A download error must retain the last known upstream status without inventing a terminal status");
+  const downloadFailureAudits = await auditService.listAuditLogs({
+    action: "generation.failed", entityId: downloadFailureJob.job.id
+  });
+  expect(downloadFailureAudits[0]?.metadata.upstreamTaskId === "task_download_recovery",
+    "The download failure audit must retain the accepted task ID");
+  expect((await readDatabase()).errorEvents.some((event) => event.jobId === downloadFailureJob.job.id
+    && event.upstreamTaskId === "task_download_recovery"),
+    "The download failure event must retain the accepted task ID");
+
   const progressTask = await taskService.createTask({
     title: "Per-image APIMart progress",
     workflowType: "single",
@@ -1862,46 +1892,67 @@ async function main() {
   }
 
   const originalContentPolicyGenerate = generationProvider.generate;
-  let contentPolicyCalls = 0;
+  const originalPolicyMaxAttempts = process.env.APIMART_SLOT_MAX_ATTEMPTS;
   try {
-    generationProvider.generate = async (input) => {
-      contentPolicyCalls += 1;
-      await input.onTaskAccepted({
-        upstreamTaskId: "task_content_policy_rejection",
-        providerStatus: "submitted"
+    for (const scenario of [
+      { name: "second", successAt: 2, limit: "3", calls: 2 },
+      { name: "third", successAt: 3, limit: "3", calls: 3 },
+      { name: "exhausted", successAt: 0, limit: "3", calls: 3 },
+      { name: "capped", successAt: 0, limit: "5", calls: 3 },
+      { name: "mixed", successAt: 0, limit: "5", calls: 3, categories: ["content_policy", "content_policy", "upstream"] },
+      { name: "disabled", successAt: 0, limit: "1", calls: 1 }
+    ]) {
+      process.env.APIMART_SLOT_MAX_ATTEMPTS = scenario.limit;
+      let contentPolicyCalls = 0;
+      generationProvider.generate = async (input) => {
+        contentPolicyCalls += 1;
+        const upstreamTaskId = `task_content_policy_${scenario.name}_${contentPolicyCalls}`;
+        await input.onTaskAccepted({ upstreamTaskId, providerStatus: "submitted" });
+        if (scenario.successAt === contentPolicyCalls) {
+          return { outputs: [{ body: Buffer.from("policy-recovered-image"), fileName: "policy-recovered.png", mimeType: "image/png" }] };
+        }
+        const failureCategory = scenario.categories?.[contentPolicyCalls - 1] || "content_policy";
+        const error = new Error(failureCategory === "content_policy"
+          ? "输入图片或描述可能触发供应商内容审核，请调整后重试" : "upstream temporarily unavailable");
+        Object.assign(error, {
+          provider: "apimart", upstreamTaskId, providerStatus: "failed", failureCategory
+        });
+        throw error;
+      };
+      const contentPolicyTask = await taskService.createTask({
+        title: `Bounded content policy ${scenario.name}`, workflowType: "single", imageTypes: ["main"]
       });
-      const error = new Error("输入图片或描述可能触发供应商内容审核，请调整后重试");
-      Object.assign(error, {
-        provider: "apimart",
-        upstreamTaskId: "task_content_policy_rejection",
-        providerStatus: "failed",
-        failureCategory: "content_policy"
+      const contentPolicyJob = await generationService.createGenerationJob(contentPolicyTask.id, {
+        requestedCount: 1,
+        imageType: "main",
+        prompt: { userPrompt: "Preserve the user's input during bounded policy retries" },
+        modelConfig: { provider: "apimart", model: "gpt-image-2.5-flare" }
       });
-      throw error;
-    };
-    const contentPolicyTask = await taskService.createTask({
-      title: "Terminal content policy rejection", workflowType: "single", imageTypes: ["main"]
-    });
-    const contentPolicyJob = await generationService.createGenerationJob(contentPolicyTask.id, {
-      requestedCount: 1,
-      imageType: "main",
-      prompt: { userPrompt: "Do not resubmit a policy-rejected request" },
-      modelConfig: { provider: "apimart", model: "gemini-3-pro-image-preview-official" }
-    });
-    generationRunner.enqueueGenerationJob(contentPolicyJob.job.id);
-    const contentPolicyDetail = await waitFor(async () => {
-      const detail = await generationService.getGenerationJob(contentPolicyJob.job.id);
-      return detail.job.status === "failed" ? detail : null;
-    });
-    const contentPolicySlot = contentPolicyDetail.job.slots[0];
-    expect(contentPolicyCalls === 1, "A content-policy rejection must not create an identical replacement submission");
-    expect(contentPolicySlot.failureCategory === "content_policy", "Content-policy classification must cross the runner boundary");
-    expect(contentPolicySlot.errorMessage === "输入图片或描述可能触发供应商内容审核，请调整后重试",
-      "Content-policy failures must persist localized actionable copy");
-    expect(!/prohibited words or images|flagged as containing/i.test(contentPolicySlot.errorMessage),
-      "Raw provider policy text must not cross the runner boundary");
+      generationRunner.enqueueGenerationJob(contentPolicyJob.job.id);
+      const contentPolicyDetail = await waitFor(async () => {
+        const detail = await generationService.getGenerationJob(contentPolicyJob.job.id);
+        return ["succeeded", "failed"].includes(detail.job.status) ? detail : null;
+      }, 10000);
+      const contentPolicySlot = contentPolicyDetail.job.slots[0];
+      expect(contentPolicyDetail.job.status === (scenario.successAt ? "succeeded" : "failed"),
+        `Policy ${scenario.name} must reach the expected terminal outcome`);
+      expect(contentPolicyCalls === scenario.calls && contentPolicySlot.attemptCount === scenario.calls,
+        `Policy ${scenario.name} must respect the bounded submission count`);
+      expect(contentPolicyDetail.versions.length === (scenario.successAt ? 1 : 0),
+        "Policy recovery must create at most the single requested output");
+      if (!scenario.successAt) {
+        const expectedCategory = scenario.categories?.[scenario.calls - 1] || "content_policy";
+        expect(contentPolicySlot.failureCategory === expectedCategory, "Retry exhaustion must retain the final failure category");
+      }
+      if (!scenario.successAt && !scenario.categories) {
+        expect(contentPolicySlot.errorMessage === "输入图片或描述可能触发供应商内容审核，请调整后重试",
+          "Policy exhaustion must retain localized actionable copy");
+      }
+    }
   } finally {
     generationProvider.generate = originalContentPolicyGenerate;
+    if (originalPolicyMaxAttempts === undefined) delete process.env.APIMART_SLOT_MAX_ATTEMPTS;
+    else process.env.APIMART_SLOT_MAX_ATTEMPTS = originalPolicyMaxAttempts;
   }
 
   const ambiguousStatusEnvKeys = [
@@ -2357,7 +2408,7 @@ async function main() {
   if (previousFidelityEnabled === undefined) delete process.env.FIDELITY_VERIFICATION_ENABLED;
   else process.env.FIDELITY_VERIFICATION_ENABLED = previousFidelityEnabled;
 
-  console.log(JSON.stringify({ ok: true, cases: 99 }, null, 2));
+  console.log(JSON.stringify({ ok: true, cases: 100 }, null, 2));
 }
 
 main().catch((error) => {

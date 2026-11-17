@@ -268,7 +268,7 @@ async function verifyHttpSecurity() {
   process.env.UPLOAD_MAX_SIZE = "31457280";
   process.env.UPLOAD_MAX_FILES = "8";
   process.env.UPLOAD_MAX_PIXELS = "40000000";
-  process.env.SESSION_TTL_MS = "28800000";
+  process.env.SESSION_TTL_MS = "32400000";
   process.env.SESSION_TABLE_NAME = "user_sessions";
   process.env.TRUST_PROXY_HOPS = "1";
   process.env.APP_VERSION = "0123456789abcdef0123456789abcdef01234567";

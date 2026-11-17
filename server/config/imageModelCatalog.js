@@ -20,7 +20,8 @@ const LEGACY_SUITE_IMAGE_MODEL_IDS = Object.freeze([
 const IMAGE_MODELS = Object.freeze([
   Object.freeze({ id: NANO_BANANA_MODEL_ID, label: "Nano Banana Pro", provider: "apimart", providers: Object.freeze(["apimart"]), supportsTransparentBackground: false }),
   Object.freeze({ id: GPT_IMAGE_MODEL_ID, label: "GPT Image 2", provider: "apimart", providers: Object.freeze(["apimart", "pixai"]), supportsTransparentBackground: true }),
-  Object.freeze({ id: GPT_IMAGE_25_MODEL_ID, label: "GPT Image 2.5 Flare", provider: "apimart", providers: Object.freeze(["apimart", "pixai"]), supportsTransparentBackground: true })
+  Object.freeze({ id: GPT_IMAGE_25_MODEL_ID, label: "GPT Image 2.5 Flare", provider: "apimart", providers: Object.freeze(["apimart", "pixai"]), supportsTransparentBackground: true }),
+  Object.freeze({ id: "midjourney", label: "MidJourney", provider: "apimart", providers: Object.freeze(["apimart"]), supportsTransparentBackground: false })
 ]);
 const IMAGE_MODELS_BY_ID = new Map(IMAGE_MODELS.map((model) => [model.id, model]));
 

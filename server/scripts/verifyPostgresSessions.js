@@ -4,6 +4,7 @@ const session = require("express-session");
 const net = require("net");
 const path = require("path");
 const { spawn } = require("child_process");
+const { mock } = require("node:test");
 require("../config/env");
 
 const {
@@ -184,7 +185,7 @@ async function verifyPostgresStoreConfiguration() {
     try {
       await new Promise((resolve, reject) => {
         store.set("session-1", {
-          cookie: { maxAge: 28800000 },
+          cookie: { maxAge: 32400000 },
           userId: "store-user",
           sessionVersion: 1
         }, (error) => error ? reject(error) : resolve());
@@ -210,16 +211,15 @@ async function verifyPostgresStoreConfiguration() {
   }
 }
 
-async function verifySecureCookieBehindProxy() {
+async function verifySecureCookieBehindProxy(sessionTtl) {
   const env = {
     NODE_ENV: "production",
     SESSION_SECRET: "session-verifier-secret",
-    SESSION_TTL_MS: "28800000",
+    ...(sessionTtl ? { SESSION_TTL_MS: sessionTtl } : {}),
     TRUST_PROXY_HOPS: "1"
   };
   const app = express();
   const options = createSessionOptions({ env, store: new session.MemoryStore() });
-  assert.equal(options.cookie.maxAge, 28800000, "production session lifetime must be exactly eight hours");
   app.set("trust proxy", trustProxyHops(env));
   app.use(session(options));
   app.post("/login", (req, res) => {
@@ -227,9 +227,13 @@ async function verifySecureCookieBehindProxy() {
     req.session.sessionVersion = 1;
     res.json({ ok: true });
   });
+  app.get("/me", (req, res) => {
+    res.status(req.session.userId ? 200 : 401).json({ userId: req.session.userId || null });
+  });
   const server = await listen(app);
   const { port } = server.address();
 
+  mock.timers.enable({ apis: ["Date"], now: Date.UTC(2026, 10, 9, 22) });
   try {
     const response = await fetch(`http://127.0.0.1:${port}/login`, {
       method: "POST",
@@ -241,19 +245,33 @@ async function verifySecureCookieBehindProxy() {
     assert.match(cookie, /; HttpOnly(?:;|$)/, "the session cookie must be HttpOnly");
     assert.match(cookie, /; Secure(?:;|$)/, "the session cookie must be Secure behind the trusted proxy");
     assert.match(cookie, /; SameSite=Strict(?:;|$)/, "the production session cookie must use SameSite=Strict");
+    const expires = Date.parse(/; Expires=([^;]+)/.exec(cookie)?.[1]);
+    assert.equal(expires, Date.UTC(2026, 10, 10, 7), "the browser cookie must remain valid for nine hours across midnight");
+    mock.timers.setTime(Date.UTC(2026, 10, 10, 6, 59));
+    const stillLoggedIn = await fetch(`http://127.0.0.1:${port}/me`, {
+      headers: { "X-Forwarded-Proto": "https", Cookie: cookie.split(";")[0] }
+    });
+    assert.equal(stillLoggedIn.status, 200, "a session must still authenticate eight hours and 59 minutes after login");
+    assert.equal((await stillLoggedIn.json()).userId, "cookie-user");
     assert.equal(trustProxyHops({}), 1, "one proxy hop must be trusted by default");
     assert.equal(trustProxyHops({ TRUST_PROXY_HOPS: "2" }), 2, "an explicit proxy hop count must be honored");
   } finally {
+    mock.timers.reset();
     await closeServer(server);
   }
 
+  assert.equal(
+    createSessionOptions({ env: { ...env, SESSION_TTL_MS: "32400000" }, store: new session.MemoryStore() }).cookie.maxAge,
+    32400000,
+    "production must accept an explicit nine-hour lifetime"
+  );
   assert.throws(
     () => createSessionOptions({
       env: { ...env, SESSION_TTL_MS: "3600000" },
       store: new session.MemoryStore()
     }),
-    /SESSION_TTL_MS.*28800000/,
-    "production sessions must reject a lifetime other than exactly eight hours"
+    /SESSION_TTL_MS.*32400000/,
+    "production sessions must reject a lifetime other than exactly nine hours"
   );
   assert.equal(
     createSessionOptions({
@@ -279,6 +297,7 @@ function startApp({ databaseUrl, email, password, port }) {
       PROMPT_AGENT_PROVIDER: "mock",
       FIDELITY_PROVIDER: "mock",
       SESSION_SECRET: "postgres-session-verifier-secret",
+      SESSION_TTL_MS: "32400000",
       SESSION_TABLE_NAME: "user_sessions",
       DEFAULT_ADMIN_EMAIL: email,
       DEFAULT_ADMIN_PASSWORD: password,
@@ -357,8 +376,17 @@ async function verifyPostgresRestartAndInvalidation() {
     });
     assert.equal(loginA.response.status, 200, `initial login failed: ${JSON.stringify(loginA.payload)}`);
     const adminId = loginA.payload.data.user.id;
-    const originalCookie = loginA.response.headers.get("set-cookie")?.split(";")[0];
+    let originalCookie = loginA.response.headers.get("set-cookie")?.split(";")[0];
     assert.ok(originalCookie?.startsWith("frame.sid="), "initial login must return a session cookie");
+    const legacyPool = new Pool({ connectionString: testDatabase.connectionString });
+    try {
+      const legacy = (await legacyPool.query("SELECT sid, sess FROM user_sessions WHERE sess->>'userId' = $1", [adminId])).rows[0];
+      legacy.sess.cookie.originalMaxAge = 28800000;
+      legacy.sess.cookie.expires = new Date(Date.now() + 28800000).toISOString();
+      await legacyPool.query("UPDATE user_sessions SET sess = $1, expire = $2 WHERE sid = $3", [legacy.sess, legacy.sess.cookie.expires, legacy.sid]);
+    } finally {
+      await legacyPool.end();
+    }
     await stopApp(instance);
     instance = null;
 
@@ -369,6 +397,22 @@ async function verifyPostgresRestartAndInvalidation() {
     const afterRestart = await request(baseUrlB, "/api/auth/me", { headers: { Cookie: originalCookie } });
     assert.equal(afterRestart.response.status, 200, "the same session cookie must survive an app restart");
     assert.equal(afterRestart.payload?.data?.user?.email, email, "the restarted app must reload the current user from PostgreSQL");
+
+    const renewedAt = Date.now();
+    const renewedLogin = await request(baseUrlB, "/api/auth/login", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Cookie: originalCookie },
+      body: JSON.stringify({ email, password: oldPassword })
+    });
+    assert.equal(renewedLogin.response.status, 200);
+    const renewedHeader = renewedLogin.response.headers.get("set-cookie") || "";
+    const renewedCookie = renewedHeader.split(";")[0];
+    const renewedExpiry = Date.parse(/; Expires=([^;]+)/.exec(renewedHeader)?.[1]);
+    assert.ok(renewedExpiry >= renewedAt + 32399000, "re-login with an existing eight-hour session must issue a fresh nine-hour cookie");
+    assert.notEqual(renewedCookie, originalCookie, "successful login must rotate the session identifier");
+    const superseded = await request(baseUrlB, "/api/auth/me", { headers: { Cookie: originalCookie } });
+    assert.equal(superseded.response.status, 401, "the pre-login session identifier must no longer authenticate");
+    originalCookie = renewedCookie;
 
     const operatorEmail = "session-operator@example.com";
     const operatorPassword = "OperatorPassword-2026!";
@@ -438,6 +482,7 @@ async function verifyPostgresRestartAndInvalidation() {
       const sessions = await pool.query("SELECT sess FROM user_sessions");
       assert.ok(sessions.rows.length > 0, "at least one persisted session must remain for inspection");
       for (const { sess } of sessions.rows) {
+        assert.equal(sess.cookie.originalMaxAge, 32400000, "persisted login sessions must use the nine-hour lifetime");
         assert.equal(Object.hasOwn(sess, "user"), false, "persisted sessions must not contain a user snapshot");
         assert.equal(JSON.stringify(sess).includes("passwordHash"), false, "persisted sessions must never contain passwordHash");
         assert.equal(typeof sess.userId, "string", "persisted authenticated sessions must contain userId");
@@ -463,12 +508,13 @@ async function main() {
   await verifyPostgresStoreConfiguration();
   await verifyInvalidationQuery();
   await verifySecureCookieBehindProxy();
+  await verifySecureCookieBehindProxy("28800000");
   if (process.argv.includes("--unit")) {
-    console.log(JSON.stringify({ ok: true, cases: 28, database: "not requested" }, null, 2));
+    console.log(JSON.stringify({ ok: true, cases: 31, database: "not requested" }, null, 2));
     return;
   }
   await verifyPostgresRestartAndInvalidation();
-  console.log(JSON.stringify({ ok: true, cases: 39 }, null, 2));
+  console.log(JSON.stringify({ ok: true, cases: 42 }, null, 2));
 }
 
 main().catch((error) => {

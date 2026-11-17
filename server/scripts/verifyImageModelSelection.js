@@ -44,9 +44,19 @@ function verifyCatalog() {
     { id: gemini, label: "Nano Banana Pro", provider: "apimart", supportsTransparentBackground: false },
     { id: gpt, label: "GPT Image 2", provider: "apimart", supportsTransparentBackground: true },
     { id: "gpt-image-2.5-flare", label: "GPT Image 2.5 Flare", provider: "apimart", supportsTransparentBackground: true },
+    { id: "midjourney", label: "MidJourney", provider: "apimart", supportsTransparentBackground: false },
   ], "the public catalog exposes the reviewed APIMart choices");
   assert.deepEqual(Object.keys(listPublicImageModels()[0]).sort(), ["id", "label", "provider", "supportsTransparentBackground"]);
   assert.equal(assertSelectableImageModel({ provider: "apimart", model: gpt }).id, gpt);
+  assert.equal(assertSelectableImageModel({ provider: "apimart", model: "midjourney" }).id, "midjourney");
+  assert.throws(
+    () => assertSelectableImageModel({ provider: "pixai", model: "midjourney" }),
+    (error) => error.status === 400 && error.code === "VALIDATION_ERROR"
+  );
+  assert.throws(
+    () => assertSelectableImageModel({ provider: "apimart", model: "midjourney", background: "transparent" }),
+    (error) => error.status === 400 && error.code === "IMAGE_MODEL_OPTION_UNSUPPORTED"
+  );
   assert.equal(assertSelectableImageModel({ provider: "apimart", model: "gpt-image-2.5-flare" }).label, "GPT Image 2.5 Flare");
   assert.throws(
     () => assertSelectableImageModel({ provider: "apimart", model: gemini, background: "transparent" }),
@@ -151,6 +161,7 @@ async function verifyHttp() {
         { id: "gemini-3-pro-image-preview-official", label: "Nano Banana Pro", provider: "apimart", supportsTransparentBackground: false },
         { id: "gpt-image-2", label: "GPT Image 2", provider: "apimart", supportsTransparentBackground: true },
         { id: "gpt-image-2.5-flare", label: "GPT Image 2.5 Flare", provider: "apimart", supportsTransparentBackground: true },
+        { id: "midjourney", label: "MidJourney", provider: "apimart", supportsTransparentBackground: false },
       ],
       providers: [
         { id: "apimart", label: "APIMart" },
@@ -178,9 +189,12 @@ async function verifyHttp() {
     const saved = await request(baseUrl, "/api/image-model-preferences", {
       method: "PUT",
       headers: { "Content-Type": "application/json", "X-Test-Actor": "designer" },
-      body: JSON.stringify({ defaultModelId: "gemini-3-pro-image-preview-official" })
+      body: JSON.stringify({ defaultModelId: "midjourney" })
     });
     assert.equal(saved.response.status, 200, "authenticated users persist model preferences");
+    assert.equal(saved.payload.data.defaultModelId, "midjourney");
+    const reloaded = await request(baseUrl, "/api/image-models", { headers: { "X-Test-Actor": "designer" } });
+    assert.equal(reloaded.payload.data.defaultModelId, "midjourney", "MidJourney preferences survive a catalog reload");
     const unauthenticated = await request(baseUrl, "/api/image-model-preferences", {
       method: "PUT",
       headers: { "Content-Type": "application/json" },

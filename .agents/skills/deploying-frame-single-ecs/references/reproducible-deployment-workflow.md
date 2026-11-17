@@ -1,8 +1,26 @@
 # Reproducible Single-ECS Deployment Workflow
 
-Use this workflow only for the approved Ubuntu 24.04 ECS that cohosts FRAME and GitLab. The production authority is an exact full lowercase Git SHA, never a branch name, tag alone, or `latest`. Current production is `37355cf516661c4830c1992ba013ba869ba17fc8`; the approved application rollback is `6918f33ad3f9e445b70d97a078d7b7c4efdb876e`.
+Use this workflow only for the approved Ubuntu 24.04 ECS that cohosts FRAME and GitLab. The production authority is an exact full lowercase Git SHA, never a branch name, tag alone, or `latest`. Current production is `d04dda31c5c5048c2694b6cb1469cf38b028b98f`; the approved application rollback is `6918f33ad3f9e445b70d97a078d7b7c4efdb876e`.
 
 Every privileged FRAME deployment action after bootstrap is dispatched through `sudo /usr/local/sbin/frame-operations`; do not run a checkout `deploy/scripts/*`, Compose release command, backup, restore, or ingress-switch script directly. Use the authoritative [production runbook](../../../../docs/operations/frame-production-runbook.md) and [shared-ingress runbook](../../../../docs/operations/frame-gitlab-cohost-runbook.md) for their full, reviewed command blocks.
+
+## Active frontend pilot prerequisite
+
+The 2026-11-16 explicitly approved frontend-package exception is active:
+frontend `35f8e8d41b2f5f5fb5d5d7343012c6d8b7c9a97f` overlays unchanged backend
+`d04dda31c5c5048c2694b6cb1469cf38b028b98f`. Its state and rollback evidence
+are separate under `/var/www/frame-frontend`. The installed backend launcher
+does not know about this overlay.
+
+Before any ordinary full-image release, rollback, ingress finalization or
+operations-snapshot replacement, inspect `/var/www/frame-frontend/state.json`.
+If it exists, stop and review the frontend ledger/backup. Under applicable
+authorization, repeat the verified frontend rollback until state is absent and
+the backend's static files are public again; then repeat the ordinary preflight.
+Do not publish a new backend beneath an old frontend or silently overwrite the
+approved frontend Nginx include. A frontend verb and enforced backend-launcher
+guard must be reviewed and installed before this becomes a default workflow.
+The pilot approval does not grant standing exceptions to the root launcher.
 
 ## Independent approvals
 

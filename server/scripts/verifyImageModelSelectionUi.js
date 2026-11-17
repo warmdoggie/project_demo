@@ -11,6 +11,7 @@ const catalog = [
   { id: GEMINI, label: "Nano Banana Pro", provider: "apimart" },
   { id: GPT, label: "GPT Image 2", provider: "apimart" },
   { id: "gpt-image-2.5-flare", label: "GPT Image 2.5 Flare", provider: "apimart" },
+  { id: "midjourney", label: "MidJourney", provider: "apimart" },
 ];
 
 function createSelect() {
@@ -53,6 +54,26 @@ async function main() {
   assert.equal(initial.getDefaultModelId(), GPT_25, "the client starts with GPT Image 2.5 Flare as the default");
   assert.equal(typeof initial.supportsTransparentBackground, "function", "the client exposes transparent background capability metadata");
   assert.equal(initial.supportsTransparentBackground(GPT), true, "GPT Image exposes transparent background support");
+  await initial.load();
+  const midjourneySelector = createSelect();
+  midjourneySelector.value = "midjourney";
+  initial.mountSelector(midjourneySelector, {});
+  assert.ok(midjourneySelector.options.some((option) => option.value === "midjourney"),
+    "APIMart selectors offer MidJourney");
+  assert.equal(JSON.stringify(initial.resolveModelConfig(midjourneySelector)),
+    JSON.stringify({ provider: "apimart", model: "midjourney" }));
+  assert.equal(initial.supportsTransparentBackground("midjourney"), false);
+  await initial.setDefaultModelId("midjourney");
+  assert.equal(initial.resolveModelId(""), "midjourney", "MidJourney can be the local default");
+  const midjourneyOnPixai = loadController({ request: async () => ({
+    models: catalog, activeProvider: "pixai", defaultModelId: "midjourney"
+  }) });
+  await midjourneyOnPixai.load();
+  midjourneyOnPixai.mountSelector(midjourneySelector, {});
+  assert.equal(midjourneySelector.options.some((option) => option.value === "midjourney"), false,
+    "PixAI hides the APIMart-only MidJourney route");
+  assert.equal(midjourneyOnPixai.resolveModelConfig("midjourney").model, GPT,
+    "switching channels falls back to an available model");
   const pixai = loadController({ request: async () => ({
     models: catalog.map((model) => ({ ...model, provider: "pixai" })),
     providers: [{ id: "apimart", label: "APIMart" }, { id: "pixai", label: "PixAI" }],
@@ -171,7 +192,7 @@ async function main() {
     getCurrentUser: () => ({ id: "designer-degraded", isLocalDemo: false })
   });
   await assert.rejects(() => degraded.load(), /catalog unavailable/);
-  assert.equal(Array.from(degraded.listModels(), (model) => model.id).join(","), `${GEMINI},${GPT},${GPT_25}`,
+  assert.equal(Array.from(degraded.listModels(), (model) => model.id).join(","), `${GEMINI},${GPT},${GPT_25},midjourney`,
     "catalog failure preserves the reviewed APIMart choices including the default");
   assert.equal(degraded.resolveModelId(""), GPT_25,
     "catalog failure keeps GPT Image 2.5 Flare as the default submission");

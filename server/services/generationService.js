@@ -737,6 +737,9 @@ async function createGenerationJob(taskId, input, actorInput) {
     const currentTask = current.tasks.find((item) => item.id === taskId);
     if (!currentTask) throw createHttpError(404, "NOT_FOUND", "Task was not found");
     requireOwnerWrite(actor, currentTask.ownerUserId);
+    if (currentTask.stoppedGenerationKeys?.includes(normalized.idempotencyKey)) {
+      throw createHttpError(409, "CONVERSATION_TURN_STOPPED", "本轮生成已停止，请重新发送要求");
+    }
     if (currentTask.sidebarHiddenAt) {
       throw createHttpError(409, "TASK_SIDEBAR_HIDDEN", "Task was paused and removed from the sidebar");
     }
@@ -929,6 +932,10 @@ async function updateSlot(jobId, slotId, status, extra = {}) {
     if (!job) throw createHttpError(404, "NOT_FOUND", "Generation job was not found");
     const slot = job.slots.find((item) => item.id === slotId);
     if (!slot) throw createHttpError(404, "NOT_FOUND", "Generation slot was not found");
+    if (slot.status === "cancelled") {
+      updatedJob = job;
+      return db;
+    }
     const extraPatch = typeof extra === "function" ? extra(slot) : extra;
     const slots = patchSlot(job.slots, slotId, { status, ...extraPatch });
     updatedJob = withSummary(job, slots);
@@ -1032,11 +1039,17 @@ async function failSlot(jobId, slotId, error, context = {}) {
     if (!job) throw createHttpError(404, "NOT_FOUND", "Generation job was not found");
     const slot = job.slots.find((item) => item.id === slotId);
     if (!slot) throw createHttpError(404, "NOT_FOUND", "Generation slot was not found");
+    if (slot.status === "cancelled") {
+      updatedJob = job;
+      return db;
+    }
     const diagnostic = createFailureDiagnostic(error, {
       provider: job.modelConfig?.provider,
       model: job.modelConfig?.model,
       elapsedMs: context.elapsedMs
     });
+    if (!diagnostic.upstreamTaskId && slot.upstreamTaskId) diagnostic.upstreamTaskId = slot.upstreamTaskId;
+    if (!diagnostic.providerStatus && slot.providerStatus) diagnostic.providerStatus = slot.providerStatus;
     const completedAt = new Date().toISOString();
     const slots = patchSlot(job.slots, slotId, {
       status: "failed",
@@ -1109,6 +1122,7 @@ const queueSlotAttempt = async (jobId, slotId, error, nextRetryAt) => {
     if (!job) throw createHttpError(404, "NOT_FOUND", "Generation job was not found");
     const slot = job.slots.find((item) => item.id === slotId);
     if (!slot) throw createHttpError(404, "NOT_FOUND", "Generation slot was not found");
+    if (slot.status === "cancelled") return db;
     const task = db.tasks.find((item) => item.id === job.taskId);
     if (!task) throw createHttpError(404, "NOT_FOUND", "Task was not found");
     const cancellationRequested = Boolean(task.sidebarHiddenAt || task.generationCancellationRequestedAt);

@@ -18,6 +18,7 @@ const { validateFinalGenerationRequest } = require("./promptQualityGate");
 
 const recoveryTimers = new Map();
 const expansionRetryTimers = new Map();
+const activeExecutions = new Map();
 const workId = (jobId, slotId) => `${jobId}:${slotId}`;
 
 function parseWorkId(value) {
@@ -85,7 +86,7 @@ function validateIdentityFinalRequest(providerRequest, trustedProvenance, persis
   });
 }
 
-async function runSlot(jobId, slotId) {
+async function runSlot(jobId, slotId, signal) {
   let { job, task, assets } = await jobContext(jobId);
   const slot = job.slots.find((item) => item.id === slotId);
   if (!slot || !["queued", "polling", "waiting_recovery", "verifying"].includes(slot.status)) return;
@@ -176,15 +177,18 @@ async function runSlot(jobId, slotId) {
       providerInput = { ...providerInput, operationMode: providerRequest.operationMode, providerRequest };
     }
     assertPipelineExecutionEnabled(executionJob.pipelineVersion || "legacy_v5");
+    signal.throwIfAborted();
     const providerResult = await runWithinExecutionDeadline(executionJob, executionSlot, (signal) => generationProvider.generate({
       ...providerInput,
       signal
-    }));
+    }), signal);
+    signal.throwIfAborted();
     if (await failExpiredGeneration(executionJob, executionSlot)) return;
     if (await failExpiredRevision(executionJob, executionSlot)) return;
     await generationService.markSlotSaving(jobId, slotId);
     await generationService.completeSlot(jobId, slotId, providerResult.outputs[0]);
   } catch (error) {
+    if (signal.aborted) return;
     if (error?.code === "PIPELINE_DISABLED") return;
     if (await failExpiredGeneration(executionJob, executionSlot)) return;
     if (await failExpiredRevision(executionJob, executionSlot)) return;
@@ -257,8 +261,8 @@ function executionDeadlineTime(job, slot) {
     .reduce((earliest, candidate) => Math.min(earliest, candidate), Number.POSITIVE_INFINITY);
 }
 
-async function runWithinExecutionDeadline(job, slot, operation) {
-  if (!Number.isFinite(executionDeadlineTime(job, slot))) return operation();
+async function runWithinExecutionDeadline(job, slot, operation, signal) {
+  if (!Number.isFinite(executionDeadlineTime(job, slot))) return operation(signal);
   const controller = new AbortController();
   const monitorController = new AbortController();
   const monitorDeadline = async () => {
@@ -295,7 +299,7 @@ async function runWithinExecutionDeadline(job, slot, operation) {
   };
   try {
     return await Promise.race([
-      operation(controller.signal),
+      operation(AbortSignal.any([signal, controller.signal])),
       monitorDeadline()
     ]);
   } finally {
@@ -305,9 +309,9 @@ async function runWithinExecutionDeadline(job, slot, operation) {
 
 function mayStartNewAttempt(currentAttempt, error, job) {
   if (job?.pipelineVersion === "identity_creative_v1") return false;
-  const maxAttempts = Math.max(1, Number(process.env.APIMART_SLOT_MAX_ATTEMPTS || 3));
+  const maxAttempts = Math.max(1, Math.min(3, Number(process.env.APIMART_SLOT_MAX_ATTEMPTS || 3)));
   return error.providerStatus === "failed"
-    && ["upstream", "rate_limit"].includes(error.failureCategory)
+    && ["upstream", "rate_limit", "content_policy"].includes(error.failureCategory)
     && currentAttempt < maxAttempts;
 }
 
@@ -319,7 +323,15 @@ function retryDelayMs(error, currentAttempt) {
 async function runWork(value) {
   const { jobId, slotId } = parseWorkId(value);
   try {
-    await generationSlotLease.run({ jobId, slotId }, () => runSlot(jobId, slotId));
+    await generationSlotLease.run({ jobId, slotId }, async () => {
+      const controller = new AbortController();
+      activeExecutions.set(value, controller);
+      try {
+        return await runSlot(jobId, slotId, controller.signal);
+      } finally {
+        activeExecutions.delete(value);
+      }
+    });
   } catch (error) {
     const status = Number(error.status || error.statusCode);
     error.retryBeforeExecution = error.code !== "GENERATION_JOB_NOT_FOUND"
@@ -390,6 +402,9 @@ function enqueueGenerationJob(jobId) {
 
 function cancelGenerationJobs(jobIds = []) {
   const ids = new Set(jobIds.map(String));
+  for (const [value, controller] of activeExecutions) {
+    if (ids.has(parseWorkId(value).jobId)) controller.abort();
+  }
   for (const [value, timer] of recoveryTimers) {
     if (!ids.has(parseWorkId(value).jobId)) continue;
     clearTimeout(timer);
@@ -406,6 +421,7 @@ function cancelGenerationJobs(jobIds = []) {
 function cancelGenerationSlots(slots = []) {
   const values = new Set(slots.map(({ jobId, slotId }) => workId(String(jobId), String(slotId))));
   for (const value of values) {
+    activeExecutions.get(value)?.abort();
     const timer = recoveryTimers.get(value);
     if (timer) clearTimeout(timer);
     recoveryTimers.delete(value);
@@ -459,6 +475,10 @@ async function retryGenerationSlot(jobId, slotId, actorInput) {
     }
     const slot = jobRecord.slots.find((item) => item.id === slotId);
     if (!slot) throw createHttpError(404, "NOT_FOUND", "Generation slot was not found");
+    if (task.workflowType === "single_conversation" && (slot.status === "cancelled"
+      || task.stoppedGenerationKeys?.includes(jobRecord.idempotencyKey))) {
+      throw createHttpError(409, "CONVERSATION_TURN_STOPPED", "本轮生成已停止，请重新发送要求");
+    }
     const shouldResumeAcceptedTask = canResumeAcceptedTask(slot, jobRecord);
     const slots = patchSlot(jobRecord.slots, slotId, shouldResumeAcceptedTask ? {
       status: "polling",

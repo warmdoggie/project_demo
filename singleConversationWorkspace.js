@@ -26,7 +26,8 @@
       ...snapshot,
       fixedFiles: Array.isArray(snapshot.fixedFiles) ? snapshot.fixedFiles.map((entry) => ({ ...entry })) : snapshot.fixedFiles,
       fixedAssets: Array.isArray(snapshot.fixedAssets) ? snapshot.fixedAssets.map((asset) => ({ ...asset })) : snapshot.fixedAssets,
-      turns: Array.isArray(snapshot.turns) ? snapshot.turns.map(cloneTurnSnapshot) : snapshot.turns
+      turns: Array.isArray(snapshot.turns) ? snapshot.turns.map(cloneTurnSnapshot) : snapshot.turns,
+      pendingTurns: snapshot.pendingTurns?.map((turn) => ({ ...turn }))
     };
   }
 
@@ -155,6 +156,10 @@
       latestAsset: null,
       selectedVersionId: null,
       editRegion: null,
+      pendingTurn: null,
+      pendingTurns: [],
+      stoppedTurns: [],
+      settledTurns: [],
       phase: "idle",
       error: ""
     };
@@ -167,9 +172,25 @@
         turns: Array.isArray(initialState.turns) ? initialState.turns.map(cloneTurnSnapshot) : []
       };
     }
+    state.pendingTurns = initialState?.pendingTurns?.map((turn) => ({ ...turn }))
+      || (state.pendingTurn ? [{ ...state.pendingTurn, id: state.pendingTurn.id || state.pendingTurn.jobId }] : []);
+    const operations = new Map();
+    let taskCreation = null;
+    let nextTurnOrder = Math.max(-1, ...[...state.turns, ...state.pendingTurns].map((turn, index) => turn.order ?? index)) + 1;
+    let pendingStop = state.stopTarget || null;
+
+    function updatePhase(fallback) {
+      state.pendingTurn = state.pendingTurns[0] || null;
+      state.phase = state.pendingTurns.some((turn) => turn.status !== "stop_failed") ? "generating"
+        : state.pendingTurns.length ? "stop_failed" : fallback;
+    }
 
     const snapshot = () => ({
       ...state,
+      pendingTurn: state.pendingTurn ? { ...state.pendingTurn } : null,
+      pendingTurns: state.pendingTurns.map((turn) => ({ ...turn })),
+      stoppedTurns: state.stoppedTurns.map((turn) => ({ ...turn })),
+      settledTurns: state.settledTurns.map((turn) => ({ ...turn })),
       editRegion: state.editRegion ? { ...state.editRegion } : null,
       fixedFiles: state.fixedFiles.map((entry) => ({ ...entry })),
       fixedAssets: state.fixedAssets.map((asset) => ({ ...asset })),
@@ -193,7 +214,6 @@
     }
 
     function selectVersion(versionId) {
-      if (state.phase === "generating") throw new Error("生成进行中，暂不能切换编辑版本");
       const selectedTurn = state.turns.find((turn) => turnCandidates(turn).some((candidate) => candidate.version?.id === versionId));
       const selectedCandidate = turnCandidates(selectedTurn).find((candidate) => candidate.version?.id === versionId);
       if (!selectedTurn || !selectedCandidate) throw new Error("未找到要继续编辑的图片版本");
@@ -205,7 +225,6 @@
     }
 
     function setEditRegion(region) {
-      if (state.phase === "generating") throw new Error("生成进行中，暂时不能更改局部选区");
       if (!state.latestVersion) throw new Error("请先选择一张已生成图片");
       const normalized = ["x", "y", "width", "height"].reduce((result, key) => {
         const value = Number(region?.[key]);
@@ -241,72 +260,55 @@
       return assets;
     }
 
-    function slotInputAssetIdsFor(requestedCount) {
-      const assetIds = state.fixedAssets.map((asset) => asset.id).filter(Boolean);
+    function slotInputAssetIdsFor(requestedCount, assets = state.fixedAssets) {
+      const assetIds = assets.map((asset) => asset.id).filter(Boolean);
       return requestedCount > 1 && assetIds.length === requestedCount
         ? assetIds.map((assetId) => [assetId])
         : undefined;
     }
 
-    async function createFirstTurn({ prompt, modelConfig = {}, requestedCount = 1, onTaskCreated, onJobUpdate, assertCurrent = () => {} }) {
+    async function createFirstTurn({ prompt, modelConfig = {}, requestedCount = 1, onTaskCreated, onJobUpdate, operation, assertCurrent = () => {} }) {
       const imageType = "main";
       const productName = "对话式单图";
       const title = String(prompt || "").trim().slice(0, 40) || productName;
       const clientSubmissionId = randomUUID();
-      const created = await request("/api/tasks", {
-        method: "POST",
-        body: {
-          clientSubmissionId,
-          title,
-          productName,
-          platform: "TEMU",
-          workflowType: "single_conversation",
-          imageTypes: [imageType],
-          brief: { promptText: prompt, productFacts: {}, promptSource: "manual", promptReviewed: true },
-          constraints: ["product_shape", "product_color", "logo_text"]
-        }
-      });
+      if (!taskCreation) {
+        taskCreation = (async () => {
+          const created = await request("/api/tasks", {
+            method: "POST",
+            body: {
+              clientSubmissionId,
+              title,
+              productName,
+              platform: "TEMU",
+              workflowType: "single_conversation",
+              imageTypes: [imageType],
+              brief: { promptText: prompt, productFacts: {}, promptSource: "manual", promptReviewed: true },
+              constraints: ["product_shape", "product_color", "logo_text"]
+            }
+          });
+          state.task = created.task;
+          if (typeof onTaskCreated === "function") await onTaskCreated(created.task);
+        })().finally(() => { taskCreation = null; });
+      }
+      await taskCreation;
+      operation.taskId = state.task.id;
+      if (operation.cancelled) await stopOperation(operation);
       assertCurrent();
-      state.task = created.task;
-      if (typeof onTaskCreated === "function") await onTaskCreated(created.task);
-      assertCurrent();
-      state.fixedAssets = await uploadFixedFiles(state.task.id, state.fixedFiles, assertCurrent);
-      const slotInputAssetIds = slotInputAssetIdsFor(Number(requestedCount));
-      const generation = await request(`/api/tasks/${state.task.id}/generation-jobs`, {
-        method: "POST",
-        body: {
-          prompt: {
-            userPrompt: prompt,
-            systemInstruction: slotInputAssetIds
-              ? "Each generation slot receives exactly one reference image in P order. Preserve that reference image's subject, shape, color, logo and text, and apply the user's instruction without inventing an unrelated product."
-              : "Uploaded images are ordered as P1, P2, P3 and so on. Follow the user's explanation of each P image exactly.",
-            negativePrompt: "",
-            preservedElements: ["product_shape", "product_color", "logo_text"],
-            assistScopes: ["background"]
-          },
-          inputAssetIds: state.fixedAssets.map((asset) => asset.id),
-          pipelineVersion: "legacy_v5",
-          modelConfig: { size: "1:1", quality: "high", ...modelConfig },
-          requestedCount: Number(requestedCount),
-          ...(slotInputAssetIds ? { slotInputAssetIds } : {}),
-          imageType,
-          idempotencyKey: `${clientSubmissionId}:generation:single-conversation`
-        }
-      });
-      assertCurrent();
-      const detail = await pollJob({ jobId: generation.job.id, onUpdate: onJobUpdate || (() => {}) });
-      assertCurrent();
-      return detail;
+      return createRevision(prompt, { size: "1:1", ...modelConfig }, requestedCount, onJobUpdate, operation, assertCurrent);
     }
 
-    async function createRevision(prompt, modelConfig = {}, requestedCount = 1, onJobUpdate, assertCurrent = () => {}) {
-      const uploadedIds = new Set(state.fixedAssets.map((asset) => asset.contextFileId));
-      const pendingFiles = state.fixedFiles.filter((entry) => !uploadedIds.has(entry.id));
+    async function createRevision(prompt, modelConfig = {}, requestedCount = 1, onJobUpdate, operation, assertCurrent = () => {}) {
+      operation.taskId = state.task.id;
+      const uploadedIds = new Set(operation.fixedAssets.map((asset) => asset.contextFileId));
+      const pendingFiles = operation.fixedFiles.filter((entry) => !uploadedIds.has(entry.id));
       if (pendingFiles.length) {
-        state.fixedAssets.push(...await uploadFixedFiles(state.task.id, pendingFiles, assertCurrent));
+        const uploaded = await uploadFixedFiles(state.task.id, pendingFiles, assertCurrent);
+        operation.fixedAssets.push(...uploaded);
+        state.fixedAssets.push(...uploaded.filter((asset) => state.fixedFiles.some((entry) => entry.id === asset.contextFileId)));
       }
       assertCurrent();
-      const slotInputAssetIds = slotInputAssetIdsFor(Number(requestedCount));
+      const slotInputAssetIds = slotInputAssetIdsFor(Number(requestedCount), operation.fixedAssets);
       const generation = await request(`/api/tasks/${state.task.id}/generation-jobs`, {
         method: "POST",
         body: {
@@ -317,40 +319,103 @@
               : "Uploaded images are ordered as P1, P2, P3 and so on. Use the attached images as the sole visual source for this turn and follow the user's explanation of each P image exactly.",
             negativePrompt: "",
             preservedElements: ["product_shape", "product_color", "logo_text"],
-            assistScopes: state.editRegion ? ["localized_region"] : ["background"]
+            assistScopes: operation.editRegion ? ["localized_region"] : ["background"]
           },
-          inputAssetIds: state.fixedAssets.map((asset) => asset.id),
-          ...(state.editRegion ? { editRegion: state.editRegion } : {}),
+          inputAssetIds: operation.fixedAssets.map((asset) => asset.id),
+          ...(operation.editRegion ? { editRegion: operation.editRegion } : {}),
           pipelineVersion: "legacy_v5",
           modelConfig: { quality: "high", ...modelConfig },
           requestedCount: Number(requestedCount),
           ...(slotInputAssetIds ? { slotInputAssetIds } : {}),
           imageType: "main",
-          idempotencyKey: `${randomUUID()}:generation:single-conversation`
+          idempotencyKey: operation.idempotencyKey
         }
       });
+      operation.jobId = generation.job.id;
+      const pendingTurn = state.pendingTurns.find((turn) => turn.id === operation.id);
+      if (pendingTurn) pendingTurn.jobId = generation.job.id;
       assertCurrent();
-      const detail = await pollJob({ jobId: generation.job.id, onUpdate: onJobUpdate || (() => {}) });
+      const detail = await pollJob({ jobId: generation.job.id, signal: operation.abortController.signal, onUpdate: onJobUpdate || (() => {}) });
       assertCurrent();
       return detail;
     }
 
-    async function submit({ prompt, modelConfig, requestedCount = 1, onJobUpdate, onTaskCreated, assertCurrent = () => {} } = {}) {
+    async function stopOperation(operation) {
+      if (!operation.taskId) return Promise.resolve();
+      try {
+        return await request(`/api/tasks/${encodeURIComponent(operation.taskId)}/conversation-stop`, {
+          method: "POST",
+          signal: AbortSignal.timeout(15000),
+          body: operation.idempotencyKey ? { idempotencyKey: operation.idempotencyKey } : { jobId: operation.jobId }
+        });
+      } catch (error) {
+        if (operation.cancelled) {
+          state.stopTarget = { id: operation.id, turn: operation.turn, taskId: operation.taskId, idempotencyKey: operation.idempotencyKey, jobId: operation.jobId };
+          state.error = `本地已停止，服务器取消失败，请点击停止按钮重试：${error.message || "网络异常"}`;
+          state.pendingTurns = state.pendingTurns.filter((turn) => turn.id !== operation.id);
+          state.pendingTurns.push({ ...operation.turn, id: operation.id, status: "stop_failed" });
+          updatePhase("stop_failed");
+        }
+        throw error;
+      }
+    }
+
+    async function stop(turnId) {
+      const turn = turnId ? state.pendingTurns.find((entry) => entry.id === turnId) : state.pendingTurns.at(-1);
+      const operation = operations.get(turnId || turn?.id) || (pendingStop && (!turnId || pendingStop.id === turnId) ? pendingStop : null)
+        || (turn || state.activeJob ? { id: turn?.id || state.activeJob.id, turn, idempotencyKey: turn?.idempotencyKey, taskId: state.task?.id, jobId: turn?.jobId || state.activeJob?.id } : null);
+      if (!operation) return snapshot();
+      pendingStop = operation;
+      operation.cancelled = true;
+      operation.abortController?.abort();
+      state.stoppedTurns = [...state.stoppedTurns, { jobId: operation.jobId, idempotencyKey: operation.idempotencyKey }];
+      state.pendingTurns = state.pendingTurns.filter((entry) => entry.id !== operation.id);
+      updatePhase("stopped");
+      state.error = "";
+      await stopOperation(operation);
+      return snapshot();
+    }
+
+    async function submit({ prompt, modelConfig, requestedCount = 1, turnId, onJobUpdate, onTaskCreated, assertCurrent: assertSessionCurrent = () => {} } = {}) {
       const normalizedPrompt = String(prompt || "").trim();
       if (!normalizedPrompt) throw new Error("请输入本轮要求");
+      const id = turnId || `${randomUUID()}:generation:single-conversation`;
+      const operation = {
+        id, taskId: state.task?.id, idempotencyKey: id, abortController: new AbortController(),
+        fixedFiles: state.fixedFiles.map((entry) => ({ ...entry })),
+        fixedAssets: state.fixedAssets.map((asset) => ({ ...asset })),
+        editRegion: state.editRegion ? { ...state.editRegion } : null
+      };
+      operations.set(id, operation);
+      const assertCurrent = () => {
+        assertSessionCurrent();
+        if (operation.cancelled) {
+          const error = new Error("已停止本轮生成");
+          error.name = "AbortError";
+          throw error;
+        }
+      };
+      const reportUpdate = (detail) => {
+        if (!operation.cancelled) onJobUpdate?.(detail);
+      };
       state.phase = "generating";
       state.error = "";
       const submittedEditRegion = state.editRegion ? { ...state.editRegion } : null;
+      operation.turn = { id, idempotencyKey: id, order: nextTurnOrder++, prompt: normalizedPrompt, requestedCount: Number(requestedCount), editRegion: submittedEditRegion };
+      state.editRegion = null;
+      state.pendingTurns.push(operation.turn);
+      updatePhase("generating");
       const submittedParentVersionId = null;
       try {
-        const detail = state.latestVersion
-          ? await createRevision(normalizedPrompt, modelConfig, requestedCount, onJobUpdate, assertCurrent)
+        const detail = state.task
+          ? await createRevision(normalizedPrompt, modelConfig, requestedCount, reportUpdate, operation, assertCurrent)
           : await createFirstTurn({
               prompt: normalizedPrompt,
               modelConfig,
               requestedCount,
               onTaskCreated,
-              onJobUpdate,
+              onJobUpdate: reportUpdate,
+              operation,
               assertCurrent
             });
         assertCurrent();
@@ -370,8 +435,8 @@
         state.latestVersion = primaryCandidate.version;
         state.latestAsset = primaryCandidate.asset;
         state.selectedVersionId = null;
-        state.editRegion = null;
         state.turns.push({
+          id, order: operation.turn.order,
           prompt: normalizedPrompt,
           version: primaryCandidate.version,
           asset: primaryCandidate.asset,
@@ -379,16 +444,25 @@
           parentVersionId: submittedParentVersionId,
           editRegion: submittedEditRegion
         });
-        state.phase = "ready";
+        state.turns.sort((a, b) => (a.order ?? 0) - (b.order ?? 0));
+        state.pendingTurns = state.pendingTurns.filter((turn) => turn.id !== id);
+        updatePhase("ready");
         return snapshot();
       } catch (error) {
-        state.phase = "error";
-        state.error = error.message || String(error);
+        if (!operation.cancelled) {
+          state.pendingTurns = state.pendingTurns.filter((turn) => turn.id !== id);
+          updatePhase("error");
+          state.error = error.message || String(error);
+        }
         throw error;
+      } finally {
+        state.settledTurns.push({ id, jobId: operation.jobId });
+        operations.delete(id);
       }
     }
 
     function restore(restoredState) {
+      const localPending = state.pendingTurns.filter((turn) => operations.has(turn.id) || turn.status === "stop_failed");
       state = {
         ...state,
         ...restoredState,
@@ -396,19 +470,25 @@
         fixedAssets: Array.isArray(restoredState?.fixedAssets) ? restoredState.fixedAssets.map((asset) => ({ ...asset })) : [],
         turns: Array.isArray(restoredState?.turns) ? restoredState.turns.map((turn) => ({ ...turn })) : []
       };
+      state.pendingTurns = [...(restoredState?.pendingTurns || (restoredState?.pendingTurn ? [restoredState.pendingTurn] : []))
+        .filter((turn) => !localPending.some((pending) => pending.id === turn.id)), ...localPending];
+      nextTurnOrder = Math.max(nextTurnOrder, ...[...state.turns, ...state.pendingTurns].map((turn, index) => (turn.order ?? index) + 1));
+      updatePhase(state.phase);
       return snapshot();
     }
 
-    return { addFiles, clearEditRegion, getState: snapshot, removeFile, restore, selectVersion, setEditRegion, submit };
+    return { addFiles, clearEditRegion, getState: snapshot, removeFile, restore, selectVersion, setEditRegion, stop, submit };
   }
 
-  function mount({ root, request, pollJob, openImage, downloadImage, imageModelSelection, getDraftHandle = () => null, ensureDraft = async () => {} }) {
+  function mount({ root, request, pollJob, openImage, downloadImages, imageModelSelection, getDraftHandle = () => null, ensureDraft = async () => {} }) {
     if (!root) throw new TypeError("Conversation workspace root is required");
     const legacyRef = { source: "local-draft", id: "legacy-current", workflowType: "single_conversation" };
     const workspaceStore = createWorkspaceStore();
     const controllers = new Map();
     const draftHandles = new Map();
     const resumedJobs = new Map();
+    const resumedPolls = new Map();
+    const submissions = new Map();
     const formStates = new Map();
     const dirtyContextKeys = new Set();
     let lifecycleEpoch = 0;
@@ -432,6 +512,72 @@
     const thread = root.querySelector("#singleConversationThread");
     const status = root.querySelector("#singleConversationStatus");
     const submitButton = root.querySelector("#singleConversationSubmit");
+    let preparingDraft = null;
+    let renderedController = null;
+    let followingLatest = true;
+    let programmaticScrollTop = null;
+    function scrollThread(top) {
+      thread.scrollTop = top;
+      programmaticScrollTop = thread.scrollTop;
+    }
+    thread.addEventListener("scroll", () => {
+      if (thread.scrollTop === programmaticScrollTop) return;
+      followingLatest = thread.scrollHeight - thread.clientHeight - thread.scrollTop < 48;
+    });
+
+    function renderSubmitButton() {
+      const state = controller.getState();
+      const label = state.latestVersion || state.pendingTurns.length ? "发送任务" : "生成第一张";
+      submitButton.disabled = Boolean(preparingDraft && !preparingDraft.cancelled);
+      submitButton.type = "submit";
+      submitButton.classList.toggle("is-stopping", false);
+      submitButton.textContent = label;
+      submitButton.setAttribute("aria-label", label);
+      submitButton.title = label;
+    }
+
+    async function stopActiveGeneration(turnId) {
+      if (preparingDraft && (!turnId || turnId === "preparing")) {
+        preparingDraft.cancelled = true;
+        preparingDraft.abortController.abort();
+        preparingDraft = null;
+        renderSubmitButton();
+        renderThread();
+        status.textContent = "已停止本轮生成";
+        return;
+      }
+      const targetController = controller;
+      const workspaceRef = { ...activeRef };
+      const run = submissions.get(turnId);
+      if (run) run.cancelled = true;
+      const key = workspaceKey(workspaceRef);
+      const pendingTurn = targetController.getState().pendingTurns.find((turn) => turn.id === turnId);
+      const pollKey = `${key}:${pendingTurn?.jobId}`;
+      resumedPolls.get(pollKey)?.abort();
+      resumedPolls.delete(pollKey);
+      resumedJobs.delete(pollKey);
+      const pending = targetController.stop(turnId);
+      syncPartition(workspaceRef, targetController);
+      renderSubmitButton();
+      renderContext();
+      renderThread();
+      renderEditContext();
+      status.textContent = targetController.getState().phase === "stopping" ? "正在停止本轮生成…" : "已停止本轮生成";
+      try {
+        await pending;
+        syncPartition(workspaceRef, targetController);
+        if (controller === targetController && workspaceStore.isActive(workspaceRef)) {
+          renderSubmitButton();
+          status.textContent = targetController.getState().pendingTurns.length ? "其他任务正在生成…" : "已停止本轮生成";
+        }
+      } catch (error) {
+        if (controller === targetController && workspaceStore.isActive(workspaceRef)) {
+          status.textContent = targetController.getState().error || error.message;
+          renderSubmitButton();
+          renderThread();
+        }
+      }
+    }
     const editContext = root.querySelector("#singleConversationEditContext");
     const clearEditRegionButton = root.querySelector("#singleConversationClearEditRegion");
     const queryEditorElement = (selector) => root.querySelector(selector)
@@ -540,28 +686,39 @@
       if (dirtyContextKeys.delete(fromKey)) dirtyContextKeys.add(toKey);
       workspaceStore.promote(fromRef, toRef);
       if (activeRef?.source === fromRef.source && activeRef?.id === fromRef.id) activeRef = { ...toRef };
+      for (const run of submissions.values()) {
+        if (run.controller === target) Object.assign(run.workspaceRef, toRef);
+      }
     }
 
-    function stateFromTaskDetail(detail) {
+    function withoutStoppedTurns(detail, stoppedTurns = []) {
+      const stoppedKeys = new Set([...(detail?.task?.stoppedGenerationKeys || []), ...stoppedTurns.map((turn) => turn.idempotencyKey).filter(Boolean)]);
+      const stoppedJobIds = new Set(stoppedTurns.map((turn) => turn.jobId).filter(Boolean));
+      for (const job of [...(detail?.jobs || []), detail?.job].filter(Boolean)) {
+        if (stoppedKeys.has(job.idempotencyKey)) stoppedJobIds.add(job.id);
+      }
+      return {
+        ...detail,
+        job: stoppedJobIds.has(detail?.job?.id) ? null : detail?.job,
+        jobs: (detail?.jobs || []).filter((job) => !stoppedJobIds.has(job.id)),
+        versions: (detail?.versions || []).filter((version) => !stoppedJobIds.has(version.jobId))
+      };
+    }
+
+    function stateFromTaskDetail(detail, stoppedTurns = []) {
+      detail = withoutStoppedTurns(detail, stoppedTurns);
       const assets = detail?.assets || [];
       const revisionByResultVersionId = new Map((detail?.revisionRequests || [])
         .filter((request) => request?.resultVersionId)
         .map((request) => [request.resultVersionId, request]));
-      const sourceAssets = assets.filter((asset) => asset.type !== "generated_output");
       const versions = (detail?.versions || []).slice().sort((a, b) => (
         Number(a.versionNumber || 0) - Number(b.versionNumber || 0)
         || Number(a.candidateIndex || 0) - Number(b.candidateIndex || 0)
         || String(a.createdAt || "").localeCompare(String(b.createdAt || ""))
       ));
-      const jobsById = new Map((detail?.jobs || [])
-        .filter((job) => job?.id)
-        .map((job) => [job.id, job]));
-      const fixedFiles = sourceAssets.map((asset, index) => ({
-        id: asset.id,
-        name: asset.originalName || asset.fileName || `image-${index + 1}`,
-        type: "reference_layout",
-        previewUrl: asset.url || asset.thumbnailUrl
-      }));
+      const jobsById = new Map([...(detail?.jobs || []), detail?.job].filter((job) => job?.id).map((job) => [job.id, job]));
+      const jobs = [...jobsById.values()].sort((a, b) => a.createdAt && b.createdAt ? String(a.createdAt).localeCompare(String(b.createdAt)) : 0);
+      const jobOrder = new Map(jobs.map((job, index) => [job.id, index]));
       const groupedVersions = new Map();
       versions.forEach((version) => {
         const groupKey = version.jobId || `version:${version.id}`;
@@ -580,6 +737,7 @@
           ? jobPrompt
           : jobPrompt?.userPrompt || jobPrompt?.renderedPromptText;
         return {
+          order: jobOrder.get(primaryCandidate.version.jobId) ?? index,
           prompt: revision?.instruction
             || persistedPrompt
             || (index ? "已恢复的修改轮次" : detail?.task?.brief?.promptText || "已恢复的首轮生成"),
@@ -589,45 +747,76 @@
           parentVersionId: revision?.versionId || null,
           editRegion: revision?.editRegion || null
         };
-      });
+      }).sort((a, b) => a.order - b.order);
       const activeStatuses = new Set(["queued", "running", "submitting", "polling", "waiting_recovery", "saving", "verifying"]);
-      const latestJob = detail?.job
-        || detail?.jobs?.find((job) => activeStatuses.has(job?.status)
-          || job?.slots?.some((slot) => activeStatuses.has(slot?.status)))
-        || detail?.jobs?.[0]
-        || null;
-      const hasActiveJob = activeStatuses.has(latestJob?.status)
-        || latestJob?.slots?.some((slot) => activeStatuses.has(slot?.status));
+      const activeJobs = jobs.filter((job) => activeStatuses.has(job?.status) || job?.slots?.some((slot) => activeStatuses.has(slot?.status)));
+      const pendingTurns = activeJobs.map((job, index) => ({
+        id: job.idempotencyKey || job.id, idempotencyKey: job.idempotencyKey, jobId: job.id,
+        order: jobOrder.get(job.id) ?? turns.length + index,
+        prompt: (typeof job.prompt === "string" ? job.prompt : job.prompt?.userPrompt || job.prompt?.renderedPromptText)
+          || detail?.task?.brief?.promptText || "正在恢复的任务",
+        requestedCount: Number(job.requestedCount || 1)
+      }));
       return {
         task: detail?.task || null,
-        fixedFiles,
-        fixedAssets: sourceAssets.map((asset) => ({ ...asset, contextFileId: asset.id })),
+        fixedFiles: [],
+        fixedAssets: [],
         turns,
         latestVersion: turns.at(-1)?.version || null,
         latestAsset: turns.at(-1)?.asset || null,
         selectedVersionId: null,
         editRegion: null,
-        phase: hasActiveJob ? "generating" : versions.length ? "ready" : "idle",
+        phase: pendingTurns.length ? "generating" : versions.length ? "ready" : "idle",
+        activeJob: activeJobs[0] || null,
+        pendingTurn: pendingTurns[0] || null,
+        pendingTurns,
         error: ""
       };
     }
 
     function resumeServerJob(workspaceRef, jobId) {
       const key = workspaceKey(workspaceRef);
-      if (!jobId || resumedJobs.has(key)) return resumedJobs.get(key) || null;
+      const pollKey = `${key}:${jobId}`;
+      if (!jobId || resumedJobs.has(pollKey)) return resumedJobs.get(pollKey) || null;
       const targetController = controllers.get(key);
       if (!targetController) return null;
       const task = targetController.getState().task;
-      const pending = pollJob({ jobId, onUpdate: () => {} })
+      const abortController = new AbortController();
+      resumedPolls.set(pollKey, abortController);
+      const pending = pollJob({ jobId, signal: abortController.signal, onUpdate: () => {} })
         .then(async (detail) => {
+          if (abortController.signal.aborted) return;
           let restoredState = null;
           try {
+            const beforeRefresh = targetController.getState();
+            const versionsBeforeRefresh = new Set(beforeRefresh.turns.flatMap((turn) => turnCandidates(turn).map((candidate) => candidate.version?.id)));
+            const settledBeforeRefresh = new Set(beforeRefresh.settledTurns.map((turn) => turn.id));
             const fullDetail = task?.id
-              ? await request(`/api/tasks/${encodeURIComponent(task.id)}`, { method: "GET" })
+              ? await request(`/api/tasks/${encodeURIComponent(task.id)}`, { method: "GET", signal: abortController.signal })
               : null;
             if (fullDetail) {
               const current = targetController.getState();
-              const authoritative = stateFromTaskDetail(fullDetail);
+              const authoritative = stateFromTaskDetail(fullDetail, current.stoppedTurns);
+              const completedDuringRefresh = current.turns.filter((turn) => turnCandidates(turn).some((candidate) => !versionsBeforeRefresh.has(candidate.version?.id)));
+              const completedIds = new Set(completedDuringRefresh.map((turn) => turn.id).filter(Boolean));
+              const completedJobIds = new Set(completedDuringRefresh.flatMap((turn) => turnCandidates(turn).map((candidate) => candidate.version?.jobId)).filter(Boolean));
+              const settledDuringRefresh = new Set();
+              for (const turn of current.settledTurns) {
+                if (settledBeforeRefresh.has(turn.id)) continue;
+                settledDuringRefresh.add(turn.id);
+                if (turn.jobId) settledDuringRefresh.add(turn.jobId);
+              }
+              const completedVersionIds = new Set(completedDuringRefresh.flatMap((turn) => turnCandidates(turn).map((candidate) => candidate.version?.id)));
+              authoritative.pendingTurns = authoritative.pendingTurns.filter((turn) => !completedIds.has(turn.id) && !completedJobIds.has(turn.jobId)
+                && !settledDuringRefresh.has(turn.id) && !settledDuringRefresh.has(turn.jobId));
+              authoritative.turns = [
+                ...authoritative.turns.filter((turn) => !completedJobIds.has(turn.version?.jobId)
+                  && !turnCandidates(turn).some((candidate) => completedVersionIds.has(candidate.version?.id))),
+                ...completedDuringRefresh
+              ].sort((a, b) => (a.order ?? 0) - (b.order ?? 0));
+              authoritative.latestVersion = authoritative.turns.at(-1)?.version || null;
+              authoritative.latestAsset = authoritative.turns.at(-1)?.asset || null;
+              authoritative.phase = authoritative.pendingTurns.length ? "generating" : authoritative.turns.length ? "ready" : "idle";
               restoredState = dirtyContextKeys.has(key) ? {
                 ...authoritative,
                 fixedFiles: current.fixedFiles,
@@ -639,18 +828,22 @@
           }
           if (!restoredState) {
             const current = targetController.getState();
-            const resumed = stateFromTaskDetail({ ...detail, task });
+            const resumed = stateFromTaskDetail({ ...detail, task }, current.stoppedTurns);
+            const resumedTurn = current.pendingTurns.find((turn) => turn.jobId === jobId);
             const knownVersionIds = new Set(current.turns.flatMap((turn) => turnCandidates(turn).map((candidate) => candidate.version?.id).filter(Boolean)));
             restoredState = {
               ...resumed,
               fixedFiles: current.fixedFiles,
               fixedAssets: current.fixedAssets,
+              pendingTurns: current.pendingTurns.filter((turn) => turn.jobId !== jobId),
               turns: [
                 ...current.turns,
                 ...resumed.turns.filter((turn) => turnCandidates(turn).some((candidate) => !knownVersionIds.has(candidate.version?.id)))
-              ]
+                  .map((turn) => resumedTurn ? { ...turn, id: resumedTurn.id, order: resumedTurn.order, prompt: resumedTurn.prompt } : turn)
+              ].sort((a, b) => (a.order ?? 0) - (b.order ?? 0))
             };
           }
+          if (abortController.signal.aborted) return;
           targetController.restore(restoredState);
           syncPartition(workspaceRef, targetController);
           if (workspaceStore.isActive(workspaceRef) && controller === targetController) {
@@ -659,27 +852,31 @@
           return detail;
         })
         .catch((error) => {
+          if (abortController.signal.aborted) return;
           targetController.restore({
-            ...targetController.getState(), phase: "error", error: error.message || String(error)
+            ...targetController.getState(), phase: "error", pendingTurn: null,
+            pendingTurns: targetController.getState().pendingTurns.filter((turn) => turn.jobId !== jobId), error: error.message || String(error)
           });
           syncPartition(workspaceRef, targetController);
           if (workspaceStore.isActive(workspaceRef) && controller === targetController) {
             status.textContent = targetController.getState().error;
-            submitButton.disabled = false;
+            renderSubmitButton();
+            renderThread();
           }
         })
         .finally(() => {
-          if (resumedJobs.get(key) === pending) resumedJobs.delete(key);
+          if (resumedJobs.get(pollKey) === pending) resumedJobs.delete(pollKey);
+          if (resumedPolls.get(pollKey) === abortController) resumedPolls.delete(pollKey);
         });
-      resumedJobs.set(key, pending);
+      resumedJobs.set(pollKey, pending);
       return pending;
     }
 
     function renderContext() {
       const state = controller.getState();
-      filesInput.disabled = state.phase === "generating";
+      filesInput.disabled = false;
       filesInput.parentElement.classList.toggle("is-disabled", filesInput.disabled);
-      if (countInput) countInput.disabled = state.phase === "generating";
+      if (countInput) countInput.disabled = false;
       contextCount.textContent = state.fixedFiles.length
         ? `${state.fixedFiles.length} 张图片`
         : "添加图片";
@@ -724,13 +921,44 @@
       });
     }
 
-    function renderThread() {
+    function createWaitingPlaceholder(turn) {
+      const pending = document.createElement("div");
+      pending.className = "single-conversation-result-pending";
+      pending.setAttribute("role", "status");
+      const label = document.createElement("span");
+      label.textContent = turn.status === "stop_failed" ? "服务器取消失败，请重试停止"
+        : turn.id === "preparing" ? "正在提交…"
+        : turn.requestedCount > 1 ? `正在生成 ${turn.requestedCount} 张图片…` : "正在生成…";
+      const stop = document.createElement("button");
+      stop.type = "button";
+      stop.className = "single-conversation-stop-turn";
+      stop.title = turn.status === "stop_failed" ? "重试停止" : "停止生成";
+      stop.setAttribute("data-stop-turn", turn.id);
+      stop.setAttribute("aria-label", `停止生成：${turn.prompt}`);
+      stop.addEventListener("click", () => { void stopActiveGeneration(turn.id); });
+      pending.append(label, stop);
+      return pending;
+    }
+
+    function renderThread({ followLatest = false } = {}) {
       const state = controller.getState();
+      const previousTop = thread.scrollTop || 0;
+      const shouldFollow = followLatest || renderedController !== controller
+        || thread.scrollHeight - thread.clientHeight - previousTop < 48;
+      const imageSizes = new Map(Array.from(thread.querySelectorAll?.("img") || [])
+        .filter((image) => image.naturalWidth && image.naturalHeight)
+        .map((image) => [image.src, `${image.naturalWidth} / ${image.naturalHeight}`]));
+      renderedController = controller;
       thread.innerHTML = "";
-      state.turns.forEach((turn, index) => {
+      const pendingTurns = [...state.pendingTurns];
+      if (preparingDraft) pendingTurns.push({ id: "preparing", prompt: preparingDraft.prompt });
+      const visibleTurns = [...state.turns, ...pendingTurns.filter((pending) => !pending.jobId || !state.turns.some((turn) => turn.version?.jobId === pending.jobId))]
+        .map((turn, index) => ({ turn, order: turn.order ?? index }))
+        .sort((a, b) => a.order - b.order).map(({ turn }) => turn);
+      visibleTurns.forEach((turn, index) => {
         const candidates = turnCandidates(turn);
         const activeCandidate = candidates.find((candidate) => candidate.version?.id === state.latestVersion?.id) || candidates[0];
-        if (!activeCandidate?.version) return;
+        if (!activeCandidate?.version && !pendingTurns.includes(turn)) return;
         const user = document.createElement("article");
         user.className = "single-conversation-message user";
         const userBody = document.createElement("div");
@@ -740,11 +968,53 @@
         const userPrompt = document.createElement("p");
         userPrompt.textContent = turn.prompt;
         userBody.append(userRound, userPrompt);
+        const copyButton = document.createElement("button");
+        copyButton.type = "button";
+        copyButton.className = "single-conversation-copy";
+        copyButton.textContent = "复制";
+        copyButton.setAttribute("aria-label", `复制第 ${index + 1} 轮用户消息`);
+        copyButton.setAttribute("aria-live", "polite");
+        let copyFeedbackTimeout;
+        copyButton.addEventListener("click", async () => {
+          clearTimeout(copyFeedbackTimeout);
+          copyButton.disabled = true;
+          try {
+            try {
+              await navigator.clipboard.writeText(turn.prompt);
+            } catch {
+              const textarea = document.createElement("textarea");
+              textarea.value = turn.prompt;
+              textarea.style.cssText = "position:fixed;opacity:0;pointer-events:none";
+              document.body.append(textarea);
+              try {
+                textarea.select();
+                if (!document.execCommand("copy")) throw new Error("Copy failed");
+              } finally {
+                textarea.remove();
+              }
+            }
+            copyButton.textContent = "已复制";
+          } catch {
+            copyButton.textContent = "复制失败，请重试";
+          } finally {
+            copyButton.disabled = false;
+            copyButton.focus({ preventScroll: true });
+            copyFeedbackTimeout = setTimeout(() => { copyButton.textContent = "复制"; }, 1500);
+          }
+        });
         const userAvatar = document.createElement("span");
         userAvatar.textContent = "你";
-        user.append(userBody, userAvatar);
+        user.append(userBody, userAvatar, copyButton);
         const assistant = document.createElement("article");
         assistant.className = "single-conversation-message assistant result";
+        if (pendingTurns.includes(turn)) {
+          assistant.setAttribute("aria-busy", "true");
+          const body = document.createElement("div");
+          body.append(createWaitingPlaceholder(turn));
+          assistant.append(body);
+          thread.append(user, assistant);
+          return;
+        }
         if (state.latestVersion?.id === activeCandidate.version.id) assistant.classList.add?.("is-editing-source");
         const avatar = document.createElement("span");
         avatar.textContent = "AI";
@@ -764,6 +1034,10 @@
         if (activeAssetUrl) {
           const image = document.createElement("img");
           image.src = activeAssetUrl;
+          if (imageSizes.has(image.src)) image.style.aspectRatio = imageSizes.get(image.src);
+          image.addEventListener("load", () => {
+            if (followingLatest) scrollThread(thread.scrollHeight);
+          });
           image.title = "点击查看大图";
           if (typeof openImage === "function") {
             image.addEventListener("click", () => openImage(image.src, `V${activeCandidate.version.versionNumber || index + 1} 已生成`));
@@ -785,7 +1059,7 @@
             slot.type = "button";
             slot.className = "single-conversation-result-slot";
             slot.classList.toggle("is-active", candidate.version.id === activeCandidate.version.id);
-            slot.disabled = state.phase === "generating";
+            slot.disabled = false;
             slot.setAttribute("aria-label", `查看候选 ${candidateIndex + 1}`);
             const slotUrl = candidate.asset?.thumbnailUrl || candidate.asset?.url;
             if (slotUrl) {
@@ -813,24 +1087,35 @@
           gallery.append(slots);
         }
         body.append(gallery);
+        const pendingResult = pendingTurns.find((pending) => pending.jobId && turn.version?.jobId === pending.jobId);
+        if (pendingResult) {
+          assistant.setAttribute("aria-busy", "true");
+          body.append(createWaitingPlaceholder(pendingResult));
+        }
         const actions = document.createElement("div");
         actions.className = "single-conversation-result-actions";
         const saveButton = document.createElement("button");
         saveButton.type = "button";
-        saveButton.textContent = "保存图片";
+        saveButton.textContent = candidates.length > 1 ? "保存全部图片" : "保存图片";
         saveButton.setAttribute("data-save-result", "true");
-        saveButton.disabled = state.phase === "generating";
+        saveButton.disabled = false;
         saveButton.addEventListener("click", async () => {
-          if (saveButton.disabled || typeof downloadImage !== "function") return;
+          if (saveButton.disabled || typeof downloadImages !== "function") return;
           saveButton.disabled = true;
-          status.textContent = "正在保存图片…";
+          status.textContent = candidates.length > 1 ? `正在保存 ${candidates.length} 张图片…` : "正在保存图片…";
           try {
-            await downloadImage(activeCandidate.version.id, activeCandidate.asset || null);
-            status.textContent = "图片已保存到本地";
+            const result = await downloadImages(candidates.map((candidate) => candidate.version.id));
+            if (result.unauthorized) {
+              status.textContent = "登录已失效，请重新登录后重试保存。";
+            } else if (result.failed.length) {
+              status.textContent = `已发起 ${result.succeeded.length} 张，${result.failed.length} 张下载失败，请重试。`;
+            } else {
+              status.textContent = `已发起 ${result.succeeded.length} 张图片下载。`;
+            }
           } catch (error) {
             status.textContent = `保存图片失败：${error.message || "请稍后重试"}`;
           } finally {
-            saveButton.disabled = state.phase === "generating";
+            saveButton.disabled = false;
           }
         });
         actions.append(saveButton);
@@ -838,7 +1123,8 @@
         assistant.append(avatar, body);
         thread.append(user, assistant);
       });
-      thread.scrollTop = thread.scrollHeight;
+      followingLatest = shouldFollow;
+      scrollThread(shouldFollow ? thread.scrollHeight : previousTop);
     }
 
     function renderEditContext() {
@@ -966,7 +1252,10 @@
       editorCancel?.addEventListener("click", closeLocalEditor);
     }
 
-    promptInput.addEventListener("input", () => resizePromptInput(promptInput));
+    promptInput.addEventListener("input", () => {
+      resizePromptInput(promptInput);
+      syncActiveForm();
+    });
     modelInput.addEventListener("change", () => {
       syncTransparentBackgroundControl();
       syncRequestedCountControl();
@@ -1003,27 +1292,31 @@
     promptInput.addEventListener("keydown", (event) => {
       if (event.isComposing || event.shiftKey || event.key !== "Enter" || submitButton.disabled) return;
       event.preventDefault();
+      if (preparingDraft) return;
       form.requestSubmit();
     });
-    let preparingDraft = false;
     form.addEventListener("submit", async (event) => {
       event.preventDefault();
       if (!promptInput.value.trim() || submitButton.disabled || preparingDraft) return;
       const submissionEpoch = lifecycleEpoch;
-      preparingDraft = true;
-      submitButton.disabled = true;
+      const preparation = { cancelled: false, prompt: promptInput.value.trim(), abortController: new AbortController() };
+      preparingDraft = preparation;
+      renderSubmitButton();
+      renderThread({ followLatest: true });
       try {
         if (activeRef?.id === legacyRef.id) {
-          const draft = await ensureDraft(captureDraft());
+          const draft = await ensureDraft(captureDraft(), { signal: preparation.abortController.signal });
           if (draft && activeRef?.id !== draft.id) return;
         }
-        if (submissionEpoch !== lifecycleEpoch) return;
+        if (submissionEpoch !== lifecycleEpoch || preparation.cancelled) return;
       } catch (error) {
-        status.textContent = error.message || "新建对话失败，请重试。";
-        submitButton.disabled = false;
+        if (!preparation.cancelled) status.textContent = error.message || "新建对话失败，请重试。";
         return;
       } finally {
-        preparingDraft = false;
+        if (preparingDraft === preparation) {
+          preparingDraft = null;
+          renderSubmitButton();
+        }
       }
       if (!activeRef) {
         status.textContent = "请先新建或打开一个对话任务。";
@@ -1031,14 +1324,18 @@
         return;
       }
       const prompt = promptInput.value.trim();
-      let operationRef = { ...activeRef };
+      const operationRef = { ...activeRef };
       const operationController = controller;
+      const turnId = `${crypto.randomUUID()}:generation:single-conversation`;
+      const run = { cancelled: false, controller: operationController, workspaceRef: operationRef };
+      submissions.set(turnId, run);
+      const submittedFiles = operationController.getState().fixedFiles;
       const operationModel = modelInput.value;
       const operationRatio = ratioInput.value;
       const operationResolution = resolutionInput.value;
       const operationRequestedCount = Number(countInput?.value || 1);
       const operationTransparentBackground = transparentBackgroundInput?.checked === true;
-      let operationKey = workspaceKey(operationRef);
+      const operationKey = () => workspaceKey(operationRef);
       const operationEpoch = lifecycleEpoch;
       const assertCurrent = () => {
         if (operationEpoch !== lifecycleEpoch) {
@@ -1047,12 +1344,12 @@
           throw error;
         }
       };
-      submitButton.disabled = true;
       status.textContent = operationController.getState().latestVersion
         ? `正在基于对话框附件生成 ${operationRequestedCount} 张候选…`
         : `正在生成 ${operationRequestedCount} 张图片…`;
       try {
         const pending = operationController.submit({
+          turnId,
           prompt,
           requestedCount: operationRequestedCount,
           modelConfig: {
@@ -1065,13 +1362,14 @@
               : {})
           },
           onJobUpdate: (detail) => {
+            if (run.cancelled || controller !== operationController || !workspaceStore.isActive(operationRef)) return;
             const job = detail?.job;
             if (!job || !Number(job.requestedCount || 0)) return;
             status.textContent = `正在生成 ${Number(job.completedCount || 0)}/${Number(job.requestedCount)} 张候选…`;
           },
           onTaskCreated: async (task) => {
             if (operationRef.source !== "local-draft") return;
-            const handle = draftHandles.get(operationKey) || getDraftHandle(operationRef);
+            const handle = draftHandles.get(operationKey()) || getDraftHandle(operationRef);
             const promoted = await handle?.promote?.(task.id, { task });
             if (promoted?.sessionExpired) {
               const error = new Error("登录状态已变化，请重新打开任务。");
@@ -1082,45 +1380,67 @@
               source: "server-task", id: task.id, workflowType: "single_conversation"
             };
             promotePartition(operationRef, nextRef);
-            operationRef = nextRef;
-            operationKey = workspaceKey(nextRef);
           },
           assertCurrent
         });
-        syncPartition(operationRef, operationController);
-        if (workspaceStore.isActive(operationRef)) {
-          renderContext();
-          renderThread();
-          renderEditContext();
-        }
-        await pending;
-        syncPartition(operationRef, operationController);
-        const completedForm = formStates.get(operationKey) || { ...defaultFormState };
-        formStates.set(operationKey, { ...completedForm, promptText: "" });
-        if (!workspaceStore.isActive(operationRef) || controller !== operationController) return;
+        submittedFiles.forEach((entry) => {
+          operationController.removeFile(entry.id);
+          const url = previewUrls.get(entry.id);
+          if (url) URL.revokeObjectURL(url);
+          previewUrls.delete(entry.id);
+        });
+        markContextDirty(operationRef);
         promptInput.value = "";
         resizePromptInput(promptInput);
         syncActiveForm();
-        status.textContent = operationRequestedCount > 1
+        syncPartition(operationRef, operationController);
+        if (workspaceStore.isActive(operationRef)) {
+          renderSubmitButton();
+          renderContext();
+          renderThread({ followLatest: true });
+          renderEditContext();
+        }
+        await pending;
+        if (run.cancelled) return;
+        syncPartition(operationRef, operationController);
+        if (!workspaceStore.isActive(operationRef) || controller !== operationController) return;
+        const remaining = operationController.getState().pendingTurns.filter((turn) => turn.status !== "stop_failed").length;
+        status.textContent = remaining ? `还有 ${remaining} 个任务正在生成，可继续发送。` : operationRequestedCount > 1
           ? `已完成 ${operationRequestedCount} 张候选，点击右侧槽位切换查看。`
-          : "已完成。继续输入要求即可基于对话框附件修改。";
+          : "本轮已完成，可添加图片并发送新任务。";
         submitButton.textContent = "发送修改";
         renderContext();
         renderThread();
         renderEditContext();
       } catch (error) {
+        if (run.cancelled) return;
         syncPartition(operationRef, operationController);
+        const failedForm = formStates.get(operationKey()) || { ...defaultFormState };
+        if (!failedForm.promptText) formStates.set(operationKey(), { ...failedForm, promptText: prompt });
         if (workspaceStore.isActive(operationRef) && controller === operationController) {
+          if (!promptInput.value) {
+            promptInput.value = prompt;
+            resizePromptInput(promptInput);
+            syncActiveForm();
+          }
           status.textContent = error.message || "生成失败，请重试";
+          renderThread();
         }
       } finally {
-        if (workspaceStore.isActive(operationRef) && controller === operationController) submitButton.disabled = false;
+        if (workspaceStore.isActive(operationRef) && controller === operationController) {
+          syncPartition(operationRef, operationController);
+          renderSubmitButton();
+          renderContext();
+          if (operationController.getState().phase === "stop_failed") status.textContent = operationController.getState().error;
+        }
+        submissions.delete(turnId);
       }
     });
 
     renderContext();
     renderThread();
     renderEditContext();
+    renderSubmitButton();
 
     function renderActiveWorkspace({ restored = false } = {}) {
       closeLocalEditor();
@@ -1137,10 +1457,12 @@
       syncTransparentBackgroundControl();
       syncRequestedCountControl();
       const state = controller.getState();
-      submitButton.disabled = state.phase === "generating";
-      submitButton.textContent = state.latestVersion ? "发送修改" : "生成第一张";
+      renderSubmitButton();
       status.textContent = state.phase === "generating"
         ? (state.latestVersion ? "正在基于对话框附件修改…" : "正在生成第一张图片…")
+        : state.phase === "stop_failed" ? state.error
+        : state.phase === "stopping" ? "正在停止本轮生成…"
+        : state.phase === "stopped" ? "已停止本轮生成"
         : restored ? "已恢复本次对话，可继续添加参考图或修改。" : "Enter 发送，Shift + Enter 换行";
       renderContext();
       renderThread();
@@ -1177,9 +1499,11 @@
       };
       const key = workspaceKey(workspaceRef);
       const existed = controllers.has(key);
-      const hadLocalGeneration = existed && controllers.get(key)?.getState().phase === "generating";
+      const stoppedTurns = controllers.get(key)?.getState().stoppedTurns || [];
+      detail = withoutStoppedTurns(detail, stoppedTurns);
+      const hadLocalGeneration = existed && ["generating", "stopping", "stop_failed"].includes(controllers.get(key)?.getState().phase);
       activatePartition(workspaceRef, existed ? {} : stateFromTaskDetail(detail));
-      if (existed && !hadLocalGeneration && !resumedJobs.has(key)) {
+      if (existed && !hadLocalGeneration) {
         const current = controller.getState();
         const authoritative = stateFromTaskDetail(detail);
         const selectedTurn = current.selectedVersionId
@@ -1204,10 +1528,10 @@
       }
       renderActiveWorkspace({ restored: true });
       const activeStatuses = new Set(["queued", "running", "submitting", "polling", "waiting_recovery", "saving", "verifying"]);
-      const activeJob = (detail?.jobs || []).find((job) => activeStatuses.has(job?.status)
+      const activeJobs = (detail?.jobs || []).filter((job) => activeStatuses.has(job?.status)
         || job?.slots?.some((slot) => activeStatuses.has(slot?.status)));
-      if (activeJob && !hadLocalGeneration && !resumedJobs.has(key)) {
-        void resumeServerJob(workspaceRef, activeJob.id);
+      if (!hadLocalGeneration) {
+        activeJobs.forEach((job) => { void resumeServerJob(workspaceRef, job.id); });
       }
       return controller.getState();
     }
@@ -1246,7 +1570,12 @@
       });
       controllers.delete(key);
       draftHandles.delete(key);
-      resumedJobs.delete(key);
+      for (const [pollKey, poll] of resumedPolls) {
+        if (!pollKey.startsWith(`${key}:`)) continue;
+        poll.abort();
+        resumedPolls.delete(pollKey);
+        resumedJobs.delete(pollKey);
+      }
       formStates.delete(key);
       dirtyContextKeys.delete(key);
       workspaceStore.remove(workspaceRef);
@@ -1259,8 +1588,16 @@
       previewUrls.forEach((url) => URL.revokeObjectURL(url));
       previewUrls.clear();
       controllers.clear();
+      submissions.clear();
       draftHandles.clear();
       resumedJobs.clear();
+      resumedPolls.forEach((poll) => poll.abort());
+      resumedPolls.clear();
+      if (preparingDraft) {
+        preparingDraft.cancelled = true;
+        preparingDraft.abortController.abort();
+        preparingDraft = null;
+      }
       formStates.clear();
       dirtyContextKeys.clear();
       workspaceStore.clear();
@@ -1299,6 +1636,7 @@
       reset,
       restore: (...args) => controller.restore(...args),
       restoreDraft,
+      stop: stopActiveGeneration,
       submit: (...args) => controller.submit(...args)
     };
   }

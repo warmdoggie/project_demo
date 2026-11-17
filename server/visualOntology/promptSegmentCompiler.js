@@ -160,8 +160,9 @@ const MAX_PROMPT_FACTS = 12;
 function productLines(productFacts) {
   if (!productFacts || typeof productFacts !== "object") return [];
   const lines = [REFERENCE_AUTHORITY_ZH];
-  if (productFacts.showBrand === false) lines.push("不展示品牌名、Logo 或品牌标识，包括参考图包装上的品牌；此选择优先于印刷细节保真要求，其余产品外观保持不变");
-  if (productFacts.showProductName === false) lines.push("不展示产品名称，包括参考图包装上的产品名称；此选择优先于印刷细节保真要求，可继续展示卖点与规格");
+  lines.push("产品及包装上的原有印刷、品牌标识、产品名称和文字必须按产品图完整保留，不得擦除、遮盖、替换或翻译；品牌和品名开关仅控制画面额外添加的文字");
+  if (productFacts.showBrand === false) lines.push("不额外添加产品之外的品牌名、Logo 或品牌标识；产品及包装上已有的品牌印刷保持不变");
+  if (productFacts.showProductName === false) lines.push("不额外添加产品之外的产品名称或品名标题；产品及包装上已有的品名印刷保持不变，卖点与规格可继续展示");
   const mustAppear = (Array.isArray(productFacts.mustAppear) ? productFacts.mustAppear : [])
     .filter((item) => typeof item === "string" && item.trim());
   if (mustAppear.length) lines.push(`画面上必须可见：${mustAppear.join("；")}`);
@@ -221,7 +222,7 @@ function renderImagePrompt({ facts, styleEn, card, plan, contract, platformNegat
   // otherwise different suites converge on the same literal answer.
   if (card.mustHave.length) jobs.push(`Key elements to make clear: ${card.mustHave.join("; ")}.`);
   if (card.slotId === "core_selling_point" && suiteSlotIds.includes("product_detail")) {
-    jobs.push("This suite also has a separate product-detail frame, so this core benefit frame must show the approved practical function on its real application target as the dominant evidence. Do not use magnified crops, circles, inset panels, or leader-line component callouts here. Keep the evidence as one clear application/result scene with the tool identified at realistic scale; the separate product-detail frame owns close-up construction views.");
+    jobs.push("This suite also has a separate product-detail frame, so this core benefit frame must show the approved practical function on its real application target as the dominant evidence. Do not use isolated component macros, circular component insets, boxed detail panels or leader-line part callouts here. A single unobstructed close crop of the real application target is allowed; it is not a component detail inset. Keep one clear application/result scene with the tool identified at realistic scale; this shared evidence may support several approved benefit groups without repeating the product. The separate product-detail frame owns close-up construction views.");
   }
   if (showBrand) {
     if (card.productRequired === false) jobs.push("If the product is deliberately absent, still place any required brand wordmark as a separate graphic mark in a clear margin; the mark does not require adding the product or packaging to this frame.");
@@ -259,10 +260,8 @@ function renderImagePrompt({ facts, styleEn, card, plan, contract, platformNegat
   const copyLine = describeSlotCopy(copy, contract.copyLanguage);
   const copySentence = copyLine
     ? `${copyLine} Place it in ${card.textSlot.zone}, across ${card.textSlot.levels} type levels.`
-    : `Set no text at all in this frame. Space would be available in ${card.textSlot.zone}, but no approved copy was produced, so the frame stays wordless rather than inventing any.`;
-  // The language constraint holds either way: a wordless frame still has to stay wordless, and the
-  // generator is the one most likely to add text of its own.
-  paragraphs.push(`${copySentence} Every word that appears in the image must be in ${languageName}.`);
+    : `Set no added text in this frame. No approved overlay copy was produced for ${card.textSlot.zone}; preserve the product's existing printed text rather than inventing new copy.`;
+  paragraphs.push(`${copySentence} Added overlay copy must be in ${languageName}; existing product and packaging print retains its original wording and language.`);
 
   // The suite's own negatives live on the contract; the slot contributes its own mustNot list.
   const mirrorRequestSource = `${userStyleBrief} ${userNegatives.join(" ")}`;
@@ -293,7 +292,7 @@ function styleLinesEn(contract) {
     `Density: ${contract.density}.`,
     `Mood: ${contract.mood.join(", ")}.`,
     ...(contract.backgroundFamily?.members?.length && contract.backgroundFamily.members.every((member) => /#FFFFFF/i.test(member))
-      ? ["BACKGROUND LOCK: uniform solid pure #FFFFFF from edge to edge across the full frame and every slot. No gradient, off-white cast, colored panel, visible horizon, reflective counter or textured tabletop. Only the product, approved evidence, typography/diagram graphics and natural contact shadow may appear."]
+      ? ["BACKGROUND LOCK: uniform solid pure #FFFFFF from edge to edge across the full frame and every slot. No background gradient, off-white cast, colored background panel, visible horizon, reflective counter or textured tabletop. Foreground product evidence, requested models, approved copy, typography/diagram graphics and thematic graphics are permitted over the white field, with natural contact shadows. Do not turn thematic graphics into background tint, texture or a wallpaper pattern."]
       : [])
   ];
 }
@@ -313,8 +312,9 @@ function dimensionValueEn(value) {
 function productLinesEn(productFacts) {
   if (!productFacts || typeof productFacts !== "object") return [];
   const lines = [REFERENCE_AUTHORITY_EN];
-  if (productFacts.showBrand === false) lines.push("Do not display any brand names, logos or wordmarks anywhere, including on the photographed packaging. This explicit visibility choice overrides printed-detail preservation and any conflicting style or layout instruction; preserve all other product features");
-  if (productFacts.showProductName === false) lines.push("Do not display the product name anywhere, including on the photographed packaging or as a headline. This explicit visibility choice overrides printed-detail preservation and any conflicting style or layout instruction; approved selling points and specifications may still appear");
+  lines.push("Preserve all existing product and packaging print exactly as photographed, including brand names, logos, product names and labels. Never erase, cover, replace or translate that print. Name visibility choices control added overlay copy only");
+  if (productFacts.showBrand === false) lines.push("Do not add extra brand names, logos or wordmarks outside the product as standalone graphics or overlay copy. Preserve the brand print already present on the product and packaging unchanged");
+  if (productFacts.showProductName === false) lines.push("Do not add an extra product name outside the product as a headline or overlay copy. Preserve the product-name print already present on the product and packaging unchanged; approved selling points and specifications may still appear");
   if (productFacts.productName) lines.push(`Product: ${productFacts.productName}`);
   const productCount = productFacts.productImageCount;
   const styleCount = productFacts.styleReferenceImageCount;

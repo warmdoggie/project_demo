@@ -25,7 +25,8 @@
   const REVIEWED_MODELS = Object.freeze([
     Object.freeze({ id: NANO_MODEL_ID, label: "Nano Banana Pro", provider: "apimart", providers: Object.freeze(["apimart"]) }),
     Object.freeze({ id: GPT_MODEL_ID, label: "GPT Image 2", provider: "apimart", providers: Object.freeze(["apimart", "pixai"]) }),
-    Object.freeze({ id: GPT_IMAGE_25_MODEL_ID, label: "GPT Image 2.5 Flare", provider: "apimart", providers: Object.freeze(["apimart", "pixai"]) })
+    Object.freeze({ id: GPT_IMAGE_25_MODEL_ID, label: "GPT Image 2.5 Flare", provider: "apimart", providers: Object.freeze(["apimart", "pixai"]) }),
+    Object.freeze({ id: "midjourney", label: "MidJourney", provider: "apimart", providers: Object.freeze(["apimart"]) })
   ]);
   const DEGRADED_MODELS = Object.freeze(REVIEWED_MODELS);
 

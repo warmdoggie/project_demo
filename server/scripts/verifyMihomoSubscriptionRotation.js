@@ -80,6 +80,28 @@ function verifyProviderNormalizer() {
   fs.rmSync(temporaryDirectory, { recursive: true, force: true });
 }
 
+function verifyGeneratedValidationRule() {
+  const temporaryDirectory = fs.mkdtempSync(path.join(os.tmpdir(), "mihomo-validation-rule-"));
+  const fixture = path.join(temporaryDirectory, "provider.yaml");
+  const captured = path.join(temporaryDirectory, "validation.yaml");
+  fs.writeFileSync(fixture, "proxies: []\n");
+  const bash = process.platform === "win32" ? "C:/Program Files/Git/bin/bash.exe" : "/usr/bin/bash";
+  const toBashPath = (value) => value.replaceAll("\\", "/").replace(/^([A-Za-z]):/, (_, drive) => `/${drive.toLowerCase()}`);
+  try {
+    const result = childProcess.spawnSync(bash, ["-c",
+      'source "$1"; PROVIDER_DIRECTORY="$2"; DOWNLOAD="$3"; CAPTURED_CONFIG="$4"; capture_config(){ cp -- "${@: -1}" "$CAPTURED_CONFIG"; }; MIHOMO_BINARY=capture_config; validate_provider; cleanup',
+      "validation-rule", toBashPath(path.join(projectRoot, "deploy/scripts/mihomo-subscription-rotate.sh")),
+      toBashPath(temporaryDirectory), toBashPath(fixture), toBashPath(captured)], { encoding: "utf8" });
+    assert.equal(result.status, 0, `validation config generation must succeed: ${result.stderr}`);
+    const rules = fs.readFileSync(captured, "utf8").match(/^rules:\s*(\[.*\])$/m);
+    assert(rules, "generated validation config must contain its terminal rule");
+    assert.doesNotThrow(() => JSON.parse(rules[1]), "flow-list rules must quote the comma-containing rule as one scalar");
+    assert.deepEqual(JSON.parse(rules[1]), ["MATCH,DIRECT"], "validation must emit one complete Mihomo rule");
+  } finally {
+    fs.rmSync(temporaryDirectory, { recursive: true, force: true });
+  }
+}
+
 function verifyRotationScript() {
   const source = readRequired("deploy/scripts/mihomo-subscription-rotate.sh");
   const refresh = readRequired("deploy/scripts/frame-mihomo-refresh.sh");
@@ -182,6 +204,7 @@ function verifyPackageScript() {
 
 verifyRotationScript();
 verifyProviderNormalizer();
+verifyGeneratedValidationRule();
 verifyLauncher();
 verifyPackageScript();
-console.log(JSON.stringify({ ok: true, checks: 4 }, null, 2));
+console.log(JSON.stringify({ ok: true, checks: 5 }, null, 2));

@@ -83,6 +83,14 @@ router.post("/:id/generation-cancellation", requireRole(["admin", "operator", "d
   }
 });
 
+router.post("/:id/conversation-stop", requireRole(["admin", "operator", "designer"]), async (req, res, next) => {
+  try {
+    sendSuccess(res, await taskService.stopConversationGeneration(req.params.id, req.body, req.currentUser));
+  } catch (error) {
+    next(error);
+  }
+});
+
 router.get("/:id", requireAuth, async (req, res, next) => {
   try {
     const detail = await taskService.getTaskDetail(req.params.id, req.currentUser);

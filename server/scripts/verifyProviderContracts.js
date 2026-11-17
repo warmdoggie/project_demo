@@ -1442,14 +1442,17 @@ async function main() {
     expect(apimartRequest.body.size === "16:9", "APIMart GPT Image should preserve the ratio so resolution remains effective");
     expect(apimartRequest.body.aspect_ratio === undefined, "APIMart should not send an unconfigured aspect_ratio parameter");
 
-    for (const [model, resolution] of [
+    for (const [model, resolution, sizeParameter = "size"] of [
       ["gpt-image-2", "1K"],
       ["gpt-image-2", "2K"],
       ["gpt-image-2", "4K"],
       ["gpt-image-2.5-flare", "1K"],
       ["gpt-image-2.5-flare", "2K"],
-      ["gpt-image-2.5-flare", "4K"]
+      ["gpt-image-2.5-flare", "4K"],
+      ["gpt-image-2", "2K", "aspect_ratio"],
+      ["gpt-image-2.5-flare", "2K", "aspect_ratio"]
     ]) {
+      process.env.APIMART_IMAGE_SIZE_PARAMETER = sizeParameter;
       await apimartProvider.generate({
         prompt: { userPrompt: `GPT resolution ${resolution}` },
         modelConfig: { model, size: "16:9", resolution },
@@ -1457,6 +1460,8 @@ async function main() {
       });
       expect(apimartRequest.body.model === model && apimartRequest.body.resolution === resolution.toLowerCase(),
         `${model} must send the selected ${resolution} tier to APIMart`);
+      expect(apimartRequest.body.size === "16:9" && apimartRequest.body.aspect_ratio === undefined,
+        `${model} must use the documented size field despite the shared ${sizeParameter} configuration`);
     }
 
     const originalGptReferenceFetch = global.fetch;
@@ -1497,8 +1502,8 @@ async function main() {
       "GPT reference uploads must send a multipart FormData body");
     expect(gptReferenceCalls[0]?.url.endsWith("/images/generations"),
       "GPT reference generation should happen after upload");
-    expect(apimartRequest.body.aspect_ratio === "9:16" && apimartRequest.body.size === undefined && apimartRequest.body.resolution === "2k",
-      "GPT image-to-image should preserve the selected aspect ratio with the configured APIMart field");
+    expect(apimartRequest.body.size === "9:16" && apimartRequest.body.aspect_ratio === undefined && apimartRequest.body.resolution === "2k",
+      "GPT image-to-image should preserve the selected ratio using the documented size field");
     expect(apimartRequest.body.image_urls[0] === "https://upload.apimart.test/reference.png",
       "GPT image-to-image should send the uploaded public reference URL");
     process.env.APIMART_IMAGE_MODEL = "gemini-3-pro-image-preview";
@@ -1625,24 +1630,31 @@ async function main() {
     expect(taskFailure.provider === "apimart", "APIMart task errors should retain the provider identity");
     expect(taskFailure.model === "gemini-contract-image-model", "APIMart task errors should retain the actual model");
 
-    let policyRequestCount = 0;
-    global.fetch = async () => {
-      policyRequestCount += 1;
-      return policyRequestCount === 1
-        ? jsonResponse({ data: [{ status: "submitted", task_id: "task_policy_failure" }] })
-        : jsonResponse({ data: { id: "task_policy_failure", status: "failed", error: {
-          message: "Please try a new call. Your current call may be flagged as containing prohibited words or images."
-        } } });
-    };
-    const policyFailure = await apimartProvider.generate({
-      prompt: { userPrompt: "ordinary product image" }, modelConfig: {}, requestedCount: 1
-    }).then(
-      () => { throw new Error("Content policy failure should fail"); },
-      (error) => error
-    );
-    expect(policyFailure.failureCategory === "content_policy", "Content policy rejection has a terminal category");
-    expect(policyFailure.providerStatus === "failed", "Content policy rejection retains the terminal state");
-    expect(!policyFailure.message.includes("prohibited words or images"), "Raw provider policy copy must not cross the boundary");
+    for (const policyMessage of [
+      "Please try a new call. Your current call may be flagged as containing prohibited words or images.",
+      "Your request did not pass content safety review. Please adjust your prompt or input files and try again. No image was generated."
+    ]) {
+      let policyRequestCount = 0;
+      global.fetch = async () => {
+        policyRequestCount += 1;
+        return policyRequestCount === 1
+          ? jsonResponse({ data: [{ status: "submitted", task_id: "task_policy_failure" }] })
+          : jsonResponse({ data: { id: "task_policy_failure", status: "failed", error: {
+            message: policyMessage
+          } } });
+      };
+      const policyFailure = await apimartProvider.generate({
+        prompt: { userPrompt: "ordinary product image" }, modelConfig: {}, requestedCount: 1
+      }).then(
+        () => { throw new Error("Content policy failure should fail"); },
+        (error) => error
+      );
+      expect(policyFailure.failureCategory === "content_policy", "Content policy rejection has a terminal category");
+      expect(policyFailure.providerStatus === "failed", "Content policy rejection retains the terminal state");
+      expect(!policyFailure.message.includes("prohibited words or images"), "Raw provider policy copy must not cross the boundary");
+      expect(!policyFailure.message.includes("content safety review"), "Raw safety-review copy must not cross the boundary");
+      expect(!classifyTransportError(policyFailure).retryable, "Policy rejections must not permit automatic retry");
+    }
 
     let terminalMessageCalls = 0;
     global.fetch = async () => {

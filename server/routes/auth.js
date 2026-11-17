@@ -10,6 +10,9 @@ const loginRateLimit = createLoginRateLimit();
 router.post("/login", loginRateLimit, async (req, res, next) => {
   try {
     const authenticatedUser = await authService.login(req.body, { ip: req.ip });
+    await new Promise((resolve, reject) => {
+      req.session.regenerate((error) => error ? reject(error) : resolve());
+    });
     req.session.userId = authenticatedUser.id;
     req.session.sessionVersion = authenticatedUser.sessionVersion;
     const user = authService.publicUser(authenticatedUser);

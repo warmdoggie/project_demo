@@ -559,6 +559,53 @@ async function cancelTaskGeneration(id, actorInput, options = {}) {
   return result;
 }
 
+async function stopConversationGeneration(id, input, actorInput, options = {}) {
+  const actor = normalizeActor(actorInput);
+  const generationRunner = options.generationRunner || defaultGenerationRunner;
+  const idempotencyKey = normalizeString(input?.idempotencyKey);
+  const jobId = normalizeString(input?.jobId);
+  if ((!idempotencyKey && !jobId) || idempotencyKey.length > 200) {
+    throw createHttpError(400, "VALIDATION_ERROR", "A conversation turn key or jobId is required");
+  }
+  const cancelledSlots = [];
+  await updateDatabase((db) => {
+    const task = findTaskForAccess(db, id, actor, "write");
+    if (task.workflowType !== "single_conversation") {
+      throw createHttpError(400, "VALIDATION_ERROR", "Only conversation tasks support stopping a turn");
+    }
+    const targetJob = jobId ? db.generationJobs.find((job) => job.id === jobId && job.taskId === id) : null;
+    if (jobId && !targetJob) throw createHttpError(404, "NOT_FOUND", "Generation job was not found");
+    const turnKey = idempotencyKey || targetJob?.idempotencyKey;
+    const now = new Date().toISOString();
+    const activeStatuses = new Set(["queued", "running", "submitting", "polling", "waiting_recovery", "saving", "verifying"]);
+    const matchesTurn = (job) => job.taskId === id && (jobId ? job.id === jobId : job.idempotencyKey === turnKey);
+    const generationJobs = db.generationJobs.map((job) => {
+      if (!matchesTurn(job)) return job;
+      const slots = (job.slots || []).map((slot) => {
+        if (!activeStatuses.has(slot.status)) return slot;
+        cancelledSlots.push({ jobId: job.id, slotId: slot.id });
+        return { ...slot, status: "cancelled", cancelledAt: now, cancellationReason: "user_request", nextRetryAt: undefined };
+      });
+      return { ...job, slots, ...summarizeSlots(slots), updatedAt: now };
+    });
+    const stillGenerating = generationJobs.some((job) => job.taskId === id && job.slots?.some((slot) => activeStatuses.has(slot.status)));
+    const latestJob = generationJobs.filter((job) => job.taskId === id)
+      .sort((left, right) => String(right.createdAt || "").localeCompare(String(left.createdAt || "")))[0];
+    return {
+      ...db,
+      generationJobs,
+      tasks: db.tasks.map((item) => item.id === id ? {
+        ...item,
+        stoppedGenerationKeys: [...new Set([...(item.stoppedGenerationKeys || []), ...(turnKey ? [turnKey] : [])])],
+        status: stillGenerating ? "generating" : !latestJob || matchesTurn(latestJob) ? "cancelled" : item.status,
+        updatedAt: now
+      } : item)
+    };
+  });
+  if (cancelledSlots.length) generationRunner.cancelGenerationSlots(cancelledSlots);
+  return { taskId: id, cancelledSlotCount: cancelledSlots.length };
+}
+
 async function removeTaskFromSidebar(id, actorInput, options = {}) {
   const actor = normalizeActor(actorInput);
   const generationRunner = options.generationRunner || defaultGenerationRunner;
@@ -710,6 +757,7 @@ async function deleteTask(id, actorInput, options = {}) {
 }
 
 module.exports = {
+  stopConversationGeneration,
   cancelTaskGeneration,
   createTask,
   createTaskFromProductCard,

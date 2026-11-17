@@ -103,7 +103,7 @@ normalize_provider() {
 }
 validate_provider() {
   [[ -s "$DOWNLOAD" ]] || return 1; VALIDATION_CONFIG="$(mktemp "$PROVIDER_DIRECTORY/.rotation-validation.XXXXXX")" || return 1
-  printf 'proxy-providers:\n  subscription:\n    type: file\n    path: %s\nproxy-groups:\n  - name: Validation\n    type: select\n    proxies: [DIRECT]\nrules: [MATCH,DIRECT]\n' "$DOWNLOAD" > "$VALIDATION_CONFIG"
+  printf 'proxy-providers:\n  subscription:\n    type: file\n    path: %s\nproxy-groups:\n  - name: Validation\n    type: select\n    proxies: [DIRECT]\nrules: ["MATCH,DIRECT"]\n' "$DOWNLOAD" > "$VALIDATION_CONFIG"
   "$MIHOMO_BINARY" -t -d /var/lib/mihomo -f "$VALIDATION_CONFIG" >/dev/null 2>&1
 }
 publish_subscription() {

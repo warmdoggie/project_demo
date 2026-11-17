@@ -8,6 +8,20 @@
   const SOURCES = new Set(["local-draft", "server-task"]);
   const WORKFLOW_TYPES = new Set(["suite", "single", "single_conversation", "sku_image", "precision"]);
 
+  function isEmptyConversationDraft(draft) {
+    if (draft?.workflowType !== "single_conversation" || draft.status !== "draft"
+      || draft.serverTaskId || draft.submissionError) return false;
+    const title = String(draft.title || "").trim();
+    if (title && title !== "未命名对话式单图") return false;
+    const form = draft.formState || {};
+    const state = form.conversationState || {};
+    return ![form.promptText, form.prompt].some((value) => String(value || "").trim())
+      && !draft.selectedAssets?.length && !draft.attachments?.length
+      && !state.fixedFiles?.length && !state.fixedAssets?.length && !state.turns?.length
+      && !state.task && !state.latestVersion && !state.latestAsset && !state.selectedVersionId
+      && !state.editRegion && !state.error && (!state.phase || state.phase === "idle");
+  }
+
   function normalizeRef(workspaceRef) {
     const source = String(workspaceRef?.source || "");
     const id = String(workspaceRef?.id || "").trim();
@@ -35,6 +49,7 @@
     let pendingActiveSaveRef = null;
     const draftMutationTails = new Map();
     const draftFailureStates = new Map();
+    let conversationDraftCreation = Promise.resolve();
 
     function serializeDraftMutation(localDraftId, operation) {
       const previous = draftMutationTails.get(localDraftId) || Promise.resolve();
@@ -119,8 +134,8 @@
       }
     }
 
-    async function activate(workspaceRef, { propagateSupersededSaveError = false } = {}) {
-      if (disposed) return;
+    async function activate(workspaceRef, { propagateSupersededSaveError = false, signal } = {}) {
+      if (disposed || signal?.aborted) return;
       const nextRef = normalizeRef(workspaceRef);
       const token = ++activeToken;
       const attempt = { token, ref: nextRef };
@@ -141,9 +156,10 @@
             throw error;
           }
         }
-        if (disposed || token !== activeToken) return;
+        if (disposed || token !== activeToken || signal?.aborted) return;
         activeAbort?.abort();
         const controller = new AbortController();
+        signal?.addEventListener("abort", () => controller.abort(), { once: true, signal: controller.signal });
         activeAbort = controller;
         let workspace;
         try {
@@ -223,7 +239,58 @@
       activeRef = null;
     }
 
-    async function createDraft(workflowType, initialState = {}) {
+    function createDraft(workflowType, initialState = {}, { signal } = {}) {
+      if (workflowType !== "single_conversation") return createNewDraft(workflowType, initialState);
+      const pending = conversationDraftCreation.catch(() => {}).then(() => createConversationDraft(initialState, signal));
+      if (signal) {
+        let onAbort;
+        const cancelled = new Promise((resolve) => {
+          onAbort = () => resolve(null);
+          if (signal.aborted) onAbort();
+          else signal.addEventListener("abort", onAbort, { once: true });
+        });
+        conversationDraftCreation = Promise.race([pending, cancelled])
+          .finally(() => signal.removeEventListener("abort", onAbort));
+        return conversationDraftCreation;
+      }
+      conversationDraftCreation = pending;
+      return pending;
+    }
+
+    async function createConversationDraft(initialState, signal) {
+      if (disposed || signal?.aborted) return null;
+      const previousRef = activeRef;
+      const token = activeToken + 1;
+      await deactivate();
+      if (disposed || activeToken !== token || signal?.aborted) return null;
+      const drafts = await draftStore.list(currentUserId);
+      if (disposed || activeToken !== token || signal?.aborted) return null;
+      const emptyDrafts = drafts.filter(isEmptyConversationDraft).sort((a, b) =>
+        Number(b.id === previousRef?.id) - Number(a.id === previousRef?.id)
+        || String(b.updatedAt).localeCompare(String(a.updatedAt)));
+      const reusable = emptyDrafts[0];
+      for (const duplicate of emptyDrafts.slice(1)) {
+        await serializeDraftMutation(duplicate.id, async () => {
+          const current = await draftStore.get(currentUserId, duplicate.id);
+          if (!disposed && activeToken === token && !signal?.aborted && isEmptyConversationDraft(current)) {
+            await draftStore.delete(currentUserId, duplicate.id);
+          }
+        });
+      }
+      if (disposed || activeToken !== token || signal?.aborted) return null;
+      if (!reusable) return createNewDraft("single_conversation", initialState, { signal });
+      const draft = Object.keys(initialState).length ? await updateDraft(reusable.id, {
+        title: initialState.title || "",
+        formState: initialState.formState || {},
+        selectedAssets: initialState.selectedAssets || [],
+        attachments: initialState.attachments || []
+      }) : reusable;
+      if (signal?.aborted) return null;
+      await activate({ source: "local-draft", id: draft.id, workflowType: "single_conversation" }, { signal });
+      return draft;
+    }
+
+    async function createNewDraft(workflowType, initialState = {}, { signal } = {}) {
       const draft = {
         ...draftModel.createDraft({ userId: currentUserId, workflowType }),
         title: initialState.title || "",
@@ -241,7 +308,7 @@
       try {
         await activate(
           { source: "local-draft", id: draft.id, workflowType },
-          { propagateSupersededSaveError: true }
+          { propagateSupersededSaveError: true, signal }
         );
       } catch (error) {
         await removeIfInactive();

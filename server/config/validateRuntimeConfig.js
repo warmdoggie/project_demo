@@ -242,7 +242,7 @@ function validateRuntimeConfig(env = process.env) {
       errors.push("OSS_PUBLIC_ENDPOINT must use the browser-reachable Heyuan endpoint in production");
     }
     if (String(env.OSS_PREFIX || "") !== "frame/") errors.push("OSS_PREFIX=frame/ is required in production");
-    if (Number(env.SESSION_TTL_MS || 28800000) !== 28800000) errors.push("SESSION_TTL_MS must be 28800000 in production");
+    if (![28800000, 32400000].includes(Number(env.SESSION_TTL_MS || 32400000))) errors.push("SESSION_TTL_MS must be 28800000 or 32400000 in production");
     if (String(env.TRUST_PROXY_HOPS || "") !== "1") errors.push("TRUST_PROXY_HOPS must be 1 in production");
     for (const [key, fallback, maximum] of [
       ["GENERATION_GLOBAL_CONCURRENCY", 12, 12],
