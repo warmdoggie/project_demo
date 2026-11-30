@@ -510,6 +510,15 @@
     const contextCount = root.querySelector("#singleConversationContextCount");
     const contextList = root.querySelector("#singleConversationContextList");
     const thread = root.querySelector("#singleConversationThread");
+    const searchInput = root.querySelector("#singleConversationSearchInput");
+    const searchResults = root.querySelector("#singleConversationSearchResults");
+    const searchStatus = root.querySelector("#singleConversationSearchStatus");
+    const searchClear = root.querySelector("#singleConversationSearchClear");
+    const searchPrevious = root.querySelector("#singleConversationSearchPrevious");
+    const searchNext = root.querySelector("#singleConversationSearchNext");
+    let searchEntries = [];
+    let searchMatches = [];
+    let selectedSearchKey = null;
     const status = root.querySelector("#singleConversationStatus");
     const submitButton = root.querySelector("#singleConversationSubmit");
     let preparingDraft = null;
@@ -524,6 +533,84 @@
       if (thread.scrollTop === programmaticScrollTop) return;
       followingLatest = thread.scrollHeight - thread.clientHeight - thread.scrollTop < 48;
     });
+
+    function updateSearchSelection() {
+      const selectedIndex = searchMatches.findIndex((entry) => entry.key === selectedSearchKey);
+      searchEntries.forEach((entry) => entry.element.classList.toggle("is-search-current", entry.key === selectedSearchKey));
+      searchResults.querySelectorAll("button").forEach((button, index) => {
+        button.setAttribute("aria-current", String(index === selectedIndex));
+      });
+      searchStatus.textContent = !searchInput.value.trim() ? "输入关键词，定位历史提示词"
+        : !searchMatches.length ? "未找到匹配的提示词"
+        : selectedIndex < 0 ? `${searchMatches.length} 处匹配`
+        : `${selectedIndex + 1} / ${searchMatches.length} 处匹配`;
+    }
+
+    function selectSearchMatch(index) {
+      if (!searchMatches.length) return;
+      const entry = searchMatches[(index + searchMatches.length) % searchMatches.length];
+      selectedSearchKey = entry.key;
+      followingLatest = false;
+      scrollThread(thread.scrollTop + entry.element.getBoundingClientRect().top - thread.getBoundingClientRect().top - 16);
+      updateSearchSelection();
+    }
+
+    function moveSearchMatch(direction) {
+      const index = searchMatches.findIndex((entry) => entry.key === selectedSearchKey);
+      selectSearchMatch(index < 0 ? (direction > 0 ? 0 : searchMatches.length - 1) : index + direction);
+    }
+
+    function renderPromptSearch() {
+      if (!searchInput) return;
+      const query = searchInput.value.trim().toLowerCase();
+      searchMatches = query ? searchEntries.filter((entry) => entry.prompt.toLowerCase().includes(query)) : [];
+      if (!searchMatches.some((entry) => entry.key === selectedSearchKey)) selectedSearchKey = null;
+      searchClear.hidden = !searchInput.value;
+      searchPrevious.disabled = searchNext.disabled = !searchMatches.length;
+      searchResults.innerHTML = "";
+      searchMatches.forEach((entry, index) => {
+        const item = document.createElement("li");
+        const button = document.createElement("button");
+        button.type = "button";
+        button.title = entry.prompt;
+        button.setAttribute("aria-controls", entry.element.id);
+        const round = document.createElement("small");
+        round.textContent = `第 ${entry.round} 轮`;
+        const preview = document.createElement("span");
+        const matchStart = entry.prompt.toLowerCase().indexOf(query);
+        const start = Math.max(0, matchStart - 18);
+        const end = Math.min(entry.prompt.length, matchStart + query.length + 48);
+        const highlight = document.createElement("mark");
+        highlight.textContent = entry.prompt.slice(matchStart, matchStart + query.length);
+        preview.append(
+          document.createTextNode(`${start ? "…" : ""}${entry.prompt.slice(start, matchStart)}`),
+          highlight,
+          document.createTextNode(`${entry.prompt.slice(matchStart + query.length, end)}${end < entry.prompt.length ? "…" : ""}`)
+        );
+        button.append(round, preview);
+        button.addEventListener("click", () => selectSearchMatch(index));
+        item.append(button);
+        searchResults.append(item);
+      });
+      updateSearchSelection();
+    }
+
+    searchInput?.addEventListener("input", () => {
+      selectedSearchKey = null;
+      renderPromptSearch();
+    });
+    searchInput?.addEventListener("keydown", (event) => {
+      if (event.key !== "Enter" || event.isComposing) return;
+      event.preventDefault();
+      moveSearchMatch(event.shiftKey ? -1 : 1);
+    });
+    searchClear?.addEventListener("click", () => {
+      searchInput.value = "";
+      renderPromptSearch();
+      searchInput.focus({ preventScroll: true });
+    });
+    searchPrevious?.addEventListener("click", () => moveSearchMatch(-1));
+    searchNext?.addEventListener("click", () => moveSearchMatch(1));
 
     function renderSubmitButton() {
       const state = controller.getState();
@@ -944,7 +1031,12 @@
       const state = controller.getState();
       const previousTop = thread.scrollTop || 0;
       const shouldFollow = followLatest || renderedController !== controller
-        || thread.scrollHeight - thread.clientHeight - previousTop < 48;
+        || (followingLatest && thread.scrollHeight - thread.clientHeight - previousTop < 48);
+      if (renderedController !== controller && searchInput) {
+        searchInput.value = "";
+        selectedSearchKey = null;
+      }
+      searchEntries = [];
       const imageSizes = new Map(Array.from(thread.querySelectorAll?.("img") || [])
         .filter((image) => image.naturalWidth && image.naturalHeight)
         .map((image) => [image.src, `${image.naturalWidth} / ${image.naturalHeight}`]));
@@ -961,6 +1053,13 @@
         if (!activeCandidate?.version && !pendingTurns.includes(turn)) return;
         const user = document.createElement("article");
         user.className = "single-conversation-message user";
+        user.id = `singleConversationTurn-${index}`;
+        searchEntries.push({
+          key: turn.jobId || turn.version?.jobId || turn.id || turn.version?.id || String(index),
+          round: index + 1,
+          prompt: String(turn.prompt || ""),
+          element: user
+        });
         const userBody = document.createElement("div");
         const userRound = document.createElement("small");
         userRound.textContent = `第 ${index + 1} 轮`;
@@ -1125,6 +1224,7 @@
       });
       followingLatest = shouldFollow;
       scrollThread(shouldFollow ? thread.scrollHeight : previousTop);
+      renderPromptSearch();
     }
 
     function renderEditContext() {

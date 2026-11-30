@@ -38,6 +38,23 @@ or authoritative evidence; bypass the root launcher without an explicit scoped
 exception; change disk capacity without its own authorization; or resume a
 user-paused release merely because the original service recovered.
 
+### Image-package capacity guard before the 2026-11-26 model release
+
+The package preflight needed 3,220,722,775 bytes while only about 2.06 GiB was
+free. The running application was healthy and had not been replaced. Read-only
+Docker inventory identified an unused older 35f8e8d4 image with 1.747 GB unique
+space, separate from the current and previous release images. Its retained
+local OCI package matched the historical SHA-256.
+
+Separate explicit approval named only that exact historical image removal.
+The guarded cleanup checked every container reference and retained image ID,
+removed the exact tag without force or prune, then rechecked container state
+and health. Free space rose to 3,960,270,848 bytes. The approved exact-SHA
+release subsequently passed the unchanged capacity guard and full acceptance.
+Evidence is `/srv/frame/releases/apimart-models-20261126/approved-image-cleanup.json`.
+Do not weaken the capacity guard, delete current/previous images or volumes,
+or generalize this one-image approval into recurring cleanup authority.
+
 ## Release wrapper corrupts a full base SHA during text substitution
 
 **Symptom:** A temporary release wrapper rejects its base-state assertion before
@@ -494,7 +511,7 @@ All three Prompt Agent roles load `qwen3.7-plus`, DashScope model authentication
 
 Do not expose the Qwen key, edit protected configuration in place, rebuild unrelated services, or run model inference to prove configuration acceptance.
 
-## Windows local verification stops on expected stderr or fixture timeout
+## Windows local verification stops on expected stderr, fixture timeout or long paths
 
 ### Symptom
 
@@ -508,6 +525,15 @@ PowerShell error preference can promote stderr from a native `.cmd` process to a
 
 Distinguish wrapper termination from the native process exit code. Check only generic process identity, selected temporary-directory ancestry, and owned fixture residue; do not print environment values or terminate unrelated Node processes.
 
+On 2026-11-23, the candidate-policy harness passed nine graph cases but its
+temporary checkout failed with `Filename too long` on an existing deeply nested
+tracked storage fixture. This was a local Windows checkout limitation, after
+production acceptance had already passed.
+The same limitation recurred on 2026-11-26: the main repository enabled long
+paths locally, but its temporary clone did not inherit that setting. A focused
+diagnostic reproduced the filename-length errors; the diagnostic fixture was
+retained under the local model-release evidence directory.
+
 ### Fix
 
 Capture native output with non-terminating PowerShell error handling, then decide success only from `$LASTEXITCODE`. For fixture checks, select a uniquely owned writable temporary directory whose Windows and Git Bash ancestry is trusted. After a timeout, remove only the verified fixture directory and stop only a process whose full command identity proves it belongs to that run.
@@ -515,6 +541,11 @@ Capture native output with non-terminating PowerShell error handling, then decid
 ### Acceptance
 
 The native verifier returns zero, expected negative-test stderr does not abort the wrapper, all owned temporary containers/directories/processes are absent, and no real provider request ran.
+
+For the long-path case, rerunning with process-scoped Git configuration
+`core.longpaths=true` passed all ten candidate-policy cases and exited zero.
+The 2026-11-26 record refresh also passed all ten cases with that process-only setting.
+No global Git setting, tracked fixture or production service was changed.
 
 ### Forbidden actions
 
@@ -706,7 +737,7 @@ An exact-SHA fetch pauses at a GitLab username/password prompt, or a Workbench s
 
 ### Root cause
 
-The deployment intentionally uses command-scoped credentials and does not persist a token. Browser-hosted terminal sessions are also independent of Git authorization and may expire or close.
+The deployment intentionally uses command-scoped credentials and does not persist a token. Browser-hosted terminal sessions are also independent of Git authorization and may expire or close. File Management can separately report an expired session while its SSH terminal still works; the 2026-11-27 release recovered by reloading its dedicated Workbench tab and using the existing authorized password-free login, then reopening the file tree. Recheck the approved staging directory and production state before resuming uploads.
 
 ### Read-only diagnosis
 
@@ -723,3 +754,28 @@ The exact approved commit resolves locally, the checkout is clean, no credential
 ### Forbidden actions
 
 Do not type, copy, inspect, store, or echo the user's credential; do not add a token to a remote URL or environment file; do not treat successful authentication as a push, release, OSS, provider, or network authorization.
+
+## Workbench large-file transfer stalls before image import
+
+- **Symptom:** an 873267200-byte image transfer stalled; an old chunk queue also stopped making progress. Running production containers were unchanged.
+- **Root cause:** the browser-hosted transfer/session stalled. The old terminal-tab switch correlated with the stall; causation was not established.
+- **Read-only diagnosis:** inspect visible upload progress and exact RAM staging filenames/sizes; independently verify production health. Never treat a browser progress bar as a package-integrity check.
+- **Authorized fix:** cancel the stale transfer, use a fresh connection to the same approved ECS, and upload 14 fixed parts (64 MiB except the final part) while keeping the file view active. Validate each part and the original complete-package digest in the approved root-only RAM directory before import; remove parts only after the full digest passes.
+- **Acceptance:** all 14 transfers succeeded; per-part hashes and whole-package SHA-256 matched. The fixed launcher subsequently completed the production trial; verified trial staging was removed after acceptance.
+- **Forbidden actions:** do not disable integrity/capacity checks, load an incomplete package, use an unapproved destination, prune retained images, or rerun a partially completed production mutation without checking its actual state.
+
+## Runtime template changes would be replaced by an application image
+
+- **Symptom:** the 2026-11-25 search release stopped before activation because the running template manifest differed from the image baseline. Production had 229 templates and 458 image files; the candidate baseline had 230 templates and 460 files.
+- **Root cause:** template maintenance writes to `/app/assets/templates.json` and `/app/assets/templates` in the container layer. Installed operations fa727586 do not preserve this layer when replacing the application.
+- **Read-only diagnosis:** compare manifest and image-set digests and inspect the container's mounts. PostgreSQL backup alone does not contain these filesystem assets. Do not print template contents.
+- **Authorized fix:** operations snapshot `90a9bf845c7b249d38ccb4eba97155bb28c99f68` was installed on 2026-11-26 after separate approval. It preserves the stopped application's complete assets in a verified root-only snapshot, publishes `/srv/frame/template-assets`, and mounts it for replacements. Only `mint-ui/boot.js` and `mint-ui/theme.css` are synchronized from each activated or recovered image so persistence does not hide UI updates.
+- **Acceptance:** real isolated Docker migration, UI update/rollback and retention of both original and later uploads passed. The production search release then verified every preserved file against the migration snapshot except the two intentional UI updates; these matched the exact application image. The public template manifest matched the snapshot, the writable bind was present, and all 229 templates remained available. Root-only evidence is `/srv/frame/releases/prompt-search-20261125`.
+- **Forbidden actions:** do not ignore the manifest mismatch, replace the live library with image defaults, or reuse an old static UI beneath a new application. Do not install an unapproved operations snapshot.
+
+## Post-reload retirement-page check sees the previous Nginx response
+
+- **Symptom:** the first GitLab retirement-page check returned the old redirect/login response immediately after a successful Nginx reload. The operation restored the original site before stopping GitLab.
+- **Diagnosis and cause:** original site hash, healthy GitLab and successful Nginx configuration/recovery were verified. Access logs showed 302/200 at the failed check; the subsequent bounded readiness probe observed `[200, 410]`. Reload completion alone did not prove that a new request was served by the new configuration.
+- **Fix and acceptance:** wait for the expected public retirement response with a bounded probe before stopping the service; fail closed and restore the site if it never converges. The subsequent authorized uninstall passed all 18 independent checks, with FRAME/LOGO container identities unchanged and GitLab data retained.
+- **Forbidden actions:** do not suppress the response gate, stop unrelated services, or blindly rerun a partially completed uninstall. Confirm actual container/site state and retain each attempt's protected recovery evidence.

@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>FRAME · Creative Workflow</title>
   <link rel="stylesheet" href="styles.css">
-  <script src="/assets/mint-ui/boot.js?v=20261111-conversation-center-1"></script>
+  <script src="/assets/mint-ui/boot.js?v=20261125-prompt-search-1"></script>
 </head>
 <body>
   <div class="app-shell dock-layout">
@@ -1000,6 +1000,20 @@
         </div>
 
         <div class="single-conversation-shell">
+          <aside id="singleConversationSearch" class="single-conversation-search" aria-label="提示词搜索">
+            <label for="singleConversationSearchInput">搜索提示词</label>
+            <div class="single-conversation-search-field">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5"></circle><path d="m16 16 4 4"></path></svg>
+              <input id="singleConversationSearchInput" type="search" placeholder="搜索当前对话…" aria-label="搜索当前对话提示词" aria-controls="singleConversationSearchResults" autocomplete="off">
+              <button id="singleConversationSearchClear" type="button" aria-label="清空搜索" hidden>×</button>
+            </div>
+            <div class="single-conversation-search-navigation">
+              <small id="singleConversationSearchStatus" role="status">输入关键词，定位历史提示词</small>
+              <button id="singleConversationSearchPrevious" type="button" aria-label="上一个匹配" title="上一个匹配（Shift + Enter）" disabled>↑</button>
+              <button id="singleConversationSearchNext" type="button" aria-label="下一个匹配" title="下一个匹配（Enter）" disabled>↓</button>
+            </div>
+            <ol id="singleConversationSearchResults" class="single-conversation-search-results" aria-label="匹配的提示词"></ol>
+          </aside>
           <main class="single-conversation-main">
             <section id="singleConversationThread" class="single-conversation-thread" aria-live="polite"></section>
 
@@ -1776,7 +1790,7 @@
   <script src="singleConversationContext.js"></script>
   <script src="precisionRegionSelection.js"></script>
   <script src="templateDock.js"></script>
-  <script src="singleConversationWorkspace.js?v=20261116-pending-style-1"></script>
+  <script src="singleConversationWorkspace.js?v=20261125-prompt-search-1"></script>
   <script src="suiteStudio.js"></script>
   <script src="templateApply.js"></script>
   <script src="workspaceDraftModel.js"></script>

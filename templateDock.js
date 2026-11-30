@@ -26,6 +26,9 @@
     let actionMessage = "";
     let actionError = false;
     let busyAction = "";
+    let latestLoad = 0;
+    let manifestSnapshot = "";
+    let fetching = false;
 
     function el(tag, className, text) {
       const node = document.createElement(tag);
@@ -71,24 +74,49 @@
       return templates.filter((t) => t.region === activeRegion && t.category === activeCategory);
     }
 
-    async function loadTemplates({ region = activeRegion, category = activeCategory } = {}) {
-      loading = true;
-      loadError = "";
-      render();
+    async function loadTemplates({ region = activeRegion, category = activeCategory, quiet = false } = {}) {
+      const requestId = ++latestLoad;
+      let changed = false;
+      fetching = true;
+      if (!quiet) {
+        loading = true;
+        loadError = "";
+        render();
+      }
       try {
         const response = await fetch(`${SOURCE}&refresh=${Date.now()}`, { cache: "no-store" });
         if (!response.ok) throw new Error(`模板库加载失败（${response.status}）`);
         const payload = await response.json();
+        if (requestId !== latestLoad) return;
+        const snapshot = JSON.stringify(payload);
+        changed = snapshot !== manifestSnapshot || Boolean(loadError);
+        manifestSnapshot = snapshot;
+        loadError = "";
         templates = Array.isArray(payload?.templates) ? payload.templates : [];
-        activeRegion = region;
-        activeCategory = category;
+        if (!quiet) {
+          activeRegion = region;
+          activeCategory = category;
+        }
         index(templates, payload?.regions);
       } catch (error) {
-        loadError = error.message || String(error);
+        if (requestId === latestLoad && !quiet) loadError = error.message || String(error);
       } finally {
-        loading = false;
-        render();
+        if (requestId === latestLoad) {
+          fetching = false;
+          loading = false;
+          if (!quiet || changed) {
+            const scrollTop = container.querySelector(".single-conversation-dock-grid")?.scrollTop || 0;
+            render();
+            const grid = container.querySelector(".single-conversation-dock-grid");
+            if (quiet && grid) grid.scrollTop = scrollTop;
+          }
+        }
       }
+    }
+
+    function syncLibrary() {
+      if (document.hidden || busyAction || fetching || !container.getClientRects().length) return;
+      void loadTemplates({ quiet: true });
     }
 
     async function requestJson(url, options) {
@@ -203,6 +231,7 @@
       if (expanded === next) return;
       expanded = next;
       render();
+      if (expanded) syncLibrary();
     }
 
     function render() {
@@ -213,9 +242,9 @@
       head.addEventListener("click", () => setExpanded(!expanded));
       const grip = el("i", "single-conversation-dock-grip");
       grip.setAttribute("aria-hidden", "true");
-      const title = el("strong", null, "垫图模板库");
+      const title = el("strong", null, "公共垫图模板库");
       const sub = el("small", null, loading ? "加载中…" : (expanded
-        ? `${templates.length} 张爆款参考 · 点击加入本次对话 · 上滚收起`
+        ? `${templates.length} 张 · 全员共享维护 · 点击加入本次对话 · 上滚收起`
         : `${templates.length} 张 · 向下滚动或点击展开`));
       head.append(grip, title, sub);
       container.append(head);
@@ -389,9 +418,12 @@
 
     render();
     void loadTemplates();
+    window.addEventListener("focus", syncLibrary);
+    document.addEventListener("visibilitychange", syncLibrary);
+    setInterval(() => { if (expanded) syncLibrary(); }, 15000);
 
     return {
-      refresh: render,
+      refresh: () => loadTemplates({ quiet: true }),
       expand: () => setExpanded(true),
       collapse: () => setExpanded(false),
       syncPicked(ids) { pickedIds = new Set(ids); if (expanded) render(); }

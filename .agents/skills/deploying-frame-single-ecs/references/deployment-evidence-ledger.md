@@ -6,12 +6,237 @@ This is a current non-secret state ledger, not a substitute for root-only eviden
 
 | Item | Current record |
 | --- | --- |
-| Current deployment SHA | `d04dda31c5c5048c2694b6cb1469cf38b028b98f` |
-| Active frontend package SHA | `35f8e8d41b2f5f5fb5d5d7343012c6d8b7c9a97f` (frontend only; backend identity above is unchanged) |
-| Approved application rollback SHA | `6918f33ad3f9e445b70d97a078d7b7c4efdb876e` |
-| GitLab `main` at release | `f70e75aed9b4b6153e5e17fd2f8f7d8f1f60f153` |
+| Current deployment SHA | `d8e3e771b25949565b230cbe2f45695bd67eaa44` |
+| Active frontend package SHA | None; frontend files are served from the full application image. |
+| Approved application rollback SHA | `9dc84c6556b5d2dbf259342ccf14f3ee3220c26d` for failure recovery of the approved 2026-11-27 transparency release. |
+| GitLab `main` at release | Unavailable after service retirement; historical last recorded ref is retained below. |
 
-## Concurrent conversation frontend package active (2026-11-16)
+## Transparent-background selection for every model (2026-11-27)
+
+Explicit approval covered exact application `d8e3e771b25949565b230cbe2f45695bd67eaa44`,
+FRAME production ECS, the release backup to the existing private OSS scope,
+and the post-recreation Mihomo route refresh. The application is one direct
+child of 9dc84c65. All six APIMart image models now allow transparent-background
+selection. Follow-default resolves the actual model, switching models preserves
+the checkbox, and transparent PNG parameters use the existing alpha processing
+and validation. No paid provider request was made.
+
+The unchanged fixed operations launcher `90a9bf845c7b249d38ccb4eba97155bb28c99f68`
+exited zero. Public and loopback exact version, OCI identity, PostgreSQL/auth,
+all-six-model catalog, deployed regressions, static-file digests, fresh backup,
+Mihomo and retained 9dc84c65 recovery image passed. Existing asset digests and
+other container identities/images/health were unchanged. Browser checks covered
+all six models plus follow-default and retained checked state on selection.
+No image cleanup was needed for this release.
+
+Package SHA-256:
+`69583a97b047aa59ab4ea52b76f0c52e3eb1f0392cdd23f5fe5d727044fdb10c`.
+Runtime image:
+`sha256:3284fdd48a52b45bb1681eaa7dfeb78d6af780f4dd6889a94f91abbd3db378c3`.
+Source archive SHA-256:
+`302d98082a5ef65d76ce74b3670236199d5ab19b34ff1cb8408564e4e6c2fd2c`.
+All 14 transport parts and the assembled package passed independent hashes;
+18 owned staging files were removed only after acceptance. Root-only evidence:
+`/srv/frame/releases/all-models-transparency-20261127`. Sanitized local evidence:
+`.local/all-models-transparency-20261127`.
+
+Local main remains `71164dc457e2fd3faeb0929db5563cfd49b76c18`. The fresh GitHub
+main query failed at the local network connection; its last verified value is
+the same SHA from 2026-11-26, not a fresh synchronization claim. GitLab remains
+retired/unavailable. Production was independently verified as the exact SHA
+above. No Git push or ref synchronization was performed.
+
+## APIMart model additions and PixAI selection retirement (2026-11-26)
+
+The explicitly approved exact application `9dc84c6556b5d2dbf259342ccf14f3ee3220c26d`
+is one direct child of 32b90475. It adds GPT Image 2.6 Flare, GPT Image 2.6
+Sunburst and GPT Image 2.5 Sunburst. APIMart is the only selectable provider;
+stale PixAI selections fall back to APIMart. Existing historical PixAI adapter
+compatibility remains. The default selection stays GPT Image 2.5 Flare.
+The 2.6 choices map to upstream `gpt-image-2.6-ext` with the matching `version`;
+transparent background is disabled for 2.6. No paid generation was performed.
+
+The fixed launcher from unchanged operations snapshot
+`90a9bf845c7b249d38ccb4eba97155bb28c99f68` exited zero. Exact public/loopback
+version, PostgreSQL/authentication, OCI identity, public static hashes, deployed
+authorization/model regressions, fresh verified OSS backup, Mihomo and retained
+32b90475 rollback image passed. The live model API and browser show all three
+new choices and APIMart only. Every existing asset digest was preserved; the
+online library still contains 229 templates. Other container identities,
+images and health were unchanged.
+
+Before upload, read-only preflight found 2,213,261,312 bytes free, below the
+3,220,722,775-byte package requirement. Separate explicit user approval covered
+only removal of unused `frame-app:35f8e8d41b2f5f5fb5d5d7343012c6d8b7c9a97f`.
+Its local recovery package was independently rehashed against the historical
+digest. Removal raised free space to 3,960,270,848 bytes; current/previous and
+other recovery images, containers, volumes, assets and backups were retained.
+This is not standing approval for future image cleanup.
+
+Package SHA-256:
+`ced579a718e8336f5615a368093e08e7db88dde34875c1cb4e7250dd59dc7285`.
+Runtime image:
+`sha256:aa8c3e40d17111bc21fe6f9198ff58dec419adf0bc2fcaf2bc5a6e9c0509dd62`.
+Source archive SHA-256:
+`ae0db1f10d150043f37eb9ae6433f225cf3959fe53e0e40b16f9db79b763dbe5`.
+Root-only evidence: `/srv/frame/releases/apimart-models-20261126`.
+Sanitized local evidence: `.local/apimart-models-release-20261126`.
+All 14 transport parts and the assembled package passed independent checks.
+After acceptance, all 18 files in this release's RAM staging directory and the
+empty directory were removed after hash verification. Delivery helpers and
+manifests remain with the root-only evidence. Final public exact-version health
+passed; 2,206,089,216 bytes remained free on the containerd filesystem.
+
+Local main and freshly queried GitHub main both remain
+`71164dc457e2fd3faeb0929db5563cfd49b76c18`; GitLab remains retired/unavailable.
+Production is the separate exact application above. No Git push or ref
+synchronization was performed.
+The refreshed Skill passed validation, the counts-only secret scan was zero,
+and all ten candidate-policy cases passed with process-scoped Windows Git
+long-path support. No global Git configuration or production code was changed
+by that local verification setting.
+
+## Conversation prompt search released (2026-11-26)
+
+The approved exact application `32b904752d4b70ad45ee16974032d5a4018ba4b6`
+is a direct child of b1623550. It adds left-side prompt search, a result for each
+matching prompt, click-to-scroll highlighting and previous/next keyboard
+navigation. The six-file release excludes unrelated local template changes.
+
+The separately approved operations snapshot
+`90a9bf845c7b249d38ccb4eba97155bb28c99f68` replaced fa727586 through the fixed
+launcher. Its manifest verified; checkout and origin were restored unchanged.
+The release completed successfully, with public/loopback exact-version health,
+PostgreSQL and authentication checks, five frontend hashes, deployed template
+authorization regression, fresh verified OSS backup, active Mihomo and retained
+b1623550 recovery image. Other container IDs/images/health were unchanged.
+
+Before recreation, the complete live assets were preserved in a root-only
+snapshot and migrated to `/srv/frame/template-assets`, mounted at `/app/assets`.
+Acceptance verified every live file against that snapshot except the two
+intentionally updated Mint UI files, which matched the exact candidate image.
+The public template manifest also matched the snapshot. The online UI displays
+the left-side search and the preserved 229-template library.
+
+Package SHA-256:
+`49ed59a0f12f56e6248c14d6b74cee8013436d4453dd615136245ea88229f9f0`.
+Runtime image:
+`sha256:c884349255814e2439149062a5c82263227eb3c5c5857d4972461c9bee5e78b9`.
+Source archive SHA-256:
+`00a8efee2d8674a2af4f6e5ca9095c9fa1d766c550076d68732560eaaf1ba910`.
+Root-only evidence: `/srv/frame/releases/prompt-search-20261125`.
+Sanitized local evidence: `.local/prompt-search-release-20261125`.
+After checksum verification, all 20 files in this release's RAM staging directory
+and the empty directory were removed. Small delivery artifacts were retained in
+the root-only evidence directory. Asset snapshots and recovery images remain
+retained. Cleanup and final public exact-version health checks passed.
+
+Local main remains `71164dc457e2fd3faeb0929db5563cfd49b76c18`; a fresh GitHub
+main comparison timed out, so its last verified matching value from 2026-11-25
+is historical only. GitLab remains retired/unavailable. Production is the
+separate exact application above; no push or ref synchronization is implied.
+
+## Template-library permissions released (2026-11-23)
+
+The explicitly confirmed release completed with exit 0 through installed fixed
+launcher snapshot `fa7275862f52d222ba222849edbd5d1489c9b6c5`, unchanged.
+Candidate `b162355045e8675129074bd294f8fb84c4f069cc` is a direct child of
+production base `35f8e8d41b2f5f5fb5d5d7343012c6d8b7c9a97f`. Its two-file change
+allows admin/operator/designer image upload, deletion and region/category
+creation; whole-library import remains admin-only. Reviewer and anonymous
+mutations remain denied.
+
+The 873267200-byte package SHA-256 is
+`6da36c9547268b867c103b042c6e5707afc161e6b42b683ea54379d1a0a52ed7`;
+running image ID is
+`sha256:010aeea9099c3d333dc375a66ffa5d38b35577ef3dd7fbfd0f1f3a3beffb8246`.
+Source archive SHA-256 is
+`8f6a0a858591c6644a83fd90903a943c71415e71b670835ca62d3a9d57804d6a`.
+All 14 transport parts and the assembled package passed independent host checks.
+Local candidate checks, isolated PostgreSQL startup and authorization regression
+passed before activation. The fixed launcher created a fresh verified OSS backup
+and refreshed the existing Mihomo route after recreation.
+
+Live acceptance passed public/loopback exact version, PostgreSQL/auth health,
+OCI image/labels, deployed route/test/template hashes, three public static-file
+hashes, anonymous tasks 401, authorization regression inside the actual deployed
+image, fresh backup, active Mihomo and retained rollback image. Other running
+container identities/images/health were unchanged. Release state is `[b1623550,
+35f8e8d4]`. No paid generation, account mutation or database restore occurred.
+Only this release's verified RAM staging files were removed after acceptance;
+root evidence and prior application images were retained.
+
+Root-only evidence: `/srv/frame/releases/template-permissions-20261123`.
+Sanitized local evidence: `.local/template-permissions-release-20261123`.
+Independent ref comparison: local main and GitHub main both
+`71164dc457e2fd3faeb0929db5563cfd49b76c18`; GitLab is retired/unavailable;
+production is the separate exact b1623550 application above. No push or branch
+synchronization is implied.
+
+## Local-image backend delivery completed (2026-11-17)
+
+### Subsequent GitLab retirement at 03:27:35 UTC
+
+The user's explicit request to delete GitLab authorized service removal. The
+exact GitLab container `a0bc1730bd6ef5b222ef29ed194368d049e34853e67a995c1a39fe36644bf6da`
+and its exclusive image
+`sha256:560f58f46dce1470c7ac8acd1777d68e3ac8d631d27206587bf0d2a32eb4af1d`
+were removed without forced removal, volume deletion or global pruning.
+GitLab's HTTPS proxy location now returns 410; TLS/ACME, shared Nginx and
+FRAME/LOGO sites remain available. Repository data, configuration, logs and all
+admin/shared-ingress backups under `/srv/gitlab` were retained.
+
+All four FRAME/LOGO containers retain their exact IDs/images and are healthy;
+FRAME remains 35f, root operations remain fa727586 and Mihomo remains active.
+The GitLab rollback watchdog was already inactive and disabled; it was not
+changed. Legacy manual Mihomo cohost procedures still require a future approved
+adaptation before use without GitLab; current release/backup/health paths work
+without it. Do not restore GitLab merely to satisfy a historical cohost guide.
+
+After removal, disk available was 8033546240 bytes and MemAvailable was
+12068900864 bytes. Protected recovery evidence is
+`/srv/gitlab/admin-backups/decommission-20261117-attempt2`; sanitized local
+evidence is `.local/gitlab-decommission-20261117`. The first attempt restored the
+original site before stopping GitLab because an immediate post-reload check
+still saw the old 302/200 response. A bounded readiness check on the verified
+restored baseline observed `[200, 410]` before the successful removal.
+
+### Earlier image-release evidence
+
+The explicitly confirmed production trial completed at 02:04:25 UTC with exit 0.
+Fixed launcher operations snapshot `fa7275862f52d222ba222849edbd5d1489c9b6c5`
+replaced d8; its root manifest verified. The approved cd255 helper first removed
+the frontend overlay and restored the original FRAME Nginx site. The temporary
+operations checkout was restored to clean 35f; origin was unchanged.
+
+The 873267200-byte local OCI package SHA-256 is
+`d87450c318934b03fc0aa0ff0e7490c4c1e66f3e7279607d023a62f4f072d96d`;
+running image ID is
+`sha256:c32b179a2c53c2f8bc95904e6261b2e08e5f74b3e982736a33b5e9bd92011897`.
+Source archive SHA-256 is
+`2de04e1b4639d431db06f7974a0430bfca875267b5f40e396048203c17bcf890`.
+The fixed launcher verified an OSS backup before import and refreshed the active
+Mihomo route after recreation. Production did not fetch from GitLab or build an
+image. GitLab was not stopped or removed.
+
+At 02:04:54 UTC all 22 acceptance checks passed: public/loopback version, OCI
+identity/labels, three frontend hashes, security headers, anonymous tasks 401,
+fresh backup, build evidence, operations manifest, clean checkout, route service,
+release state and capacity. The authoritative state is `[35f, d04]`; d04 and dca
+images remain available. PostgreSQL, GitLab and both LOGO container IDs and images
+are unchanged and healthy. No paid generation, account mutation or database
+restore was performed. Only verified trial RAM staging files/directories were
+removed; after cleanup disk available was 2407256064 bytes and MemAvailable was
+5932736512 bytes.
+
+Root evidence: `/srv/frame/releases/image-delivery-20261117`.
+Sanitized local evidence: `.local/backend-gitlab-independent-20261116/production-trial`.
+Independent ref comparison: local main and GitHub main both
+`71164dc457e2fd3faeb0929db5563cfd49b76c18`; GitLab main remains
+`f70e75aed9b4b6153e5e17fd2f8f7d8f1f60f153`; production is the separate exact
+35f application above. No synchronization or remote push is implied.
+
+## Historical frontend package pilot (2026-11-16; removed 2026-11-17)
 
 After the full-image release failed for disk exhaustion and the original backend
 was recovered, the user approved a scoped frontend-package pilot outside the

@@ -1472,3 +1472,16 @@ Search by the visible message first, then by module, workflow, status code, or s
 - Evidence: 2026-11-12 本地 RED/GREEN 输出；生产只读重建请求与 [APIMart GPT Image 2.5 文档](https://docs.apimart.ai/en/api-reference/images/gpt-image-2.5/generation.md) 对照。仅本地工作区已修正，生产未发布，未新增真实 Provider 上传或付费生成。尚未通过实际生图证明字段修正影响输出尺寸或审核结果。
 - Confirmed: 2026-11-12
 - Supersedes: None
+## 公共垫图模板库看起来按用户分开，其他用户的上传不出现
+
+- Module: `templateDock.js`, `server/services/templateLibraryService.js`
+- Trigger: 两个用户同时打开模板库，其中一个上传图片或修改分类，另一个继续使用原页面；多人并发维护同一库。
+- Error signature: 重新展开仍显示旧图片数量；两个并发新增分类操作完成后，清单中只剩一个新增分类。
+- Misleading wrapper: 页面各自持有旧快照，看起来像每个用户使用独立的模板库。
+- Root cause: 服务端使用同一个 `assets/templates.json`，没有用户归属筛选。客户端只在首次加载及自身修改后读取清单，展开和 `refresh` 仅重新渲染；服务端多个读改写操作未串行化，会覆盖彼此的快照。
+- Fix: 展开、窗口聚焦及页面恢复可见时重新读取公共库，展开可见期间每 15 秒同步；保留已选图片和滚动位置，忽略过期响应，后台暂时失败保留可用快照。按库目录串行执行分类、上传、删除及导入操作。
+- Regression test: `verifyTemplateLibrarySync.js` 修复前复现另一用户上传后展开仍仅一张；`verifyTemplateLibraryConcurrent.js` 修复前复现并发新增分类丢失。修复后分别通过 10 项同步检查和 5 项并发检查。
+- Verification: `npm.cmd run verify:template-library`; `npm.cmd run verify:template-library-ui`; `npm.cmd run encoding:check`; `git diff --check`
+- Evidence: 本地候选 `1d7c42ce61f2d38663ba49ad2d1d81ce4e11bbf4`，尚未发布；2026-11-24 公共接口和服务器清单均为 229 张，原图和缩略图无缺失。用户指定账号已核对为有效 operator，数据库没有独立的模板集合；运行容器尚未挂载持久 assets 目录。已准备保留完整 assets 的发布迁移，真实 Linux 容器演练证明迁移、普通运行用户写入、容器替换及回滚均保留图片；部署前仍须完成新的准确版本授权，不得使用镜像初始库覆盖。
+- Confirmed: 2026-11-24
+- Supersedes: None

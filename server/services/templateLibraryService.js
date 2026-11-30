@@ -7,6 +7,19 @@ const sharp = require("sharp");
 const DEFAULT_ASSETS_DIR = path.join(__dirname, "..", "..", "assets");
 const XLSX_CONTENT_TYPE = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
 const TEMPLATE_IMAGE_SIZE = 120;
+const libraryWrites = new Map();
+
+function serializeLibraryWrite(assetsDir = DEFAULT_ASSETS_DIR, operation) {
+  const key = path.resolve(assetsDir);
+  const previous = libraryWrites.get(key) || Promise.resolve();
+  const result = previous.then(operation);
+  const settled = result.then(() => undefined, () => undefined);
+  libraryWrites.set(key, settled);
+  void settled.then(() => {
+    if (libraryWrites.get(key) === settled) libraryWrites.delete(key);
+  });
+  return result;
+}
 
 function cleanText(value) {
   return String(value ?? "").replace(/\s+/g, " ").trim();
@@ -554,12 +567,12 @@ async function createTemplateWorkbookBuffer({ manifest, assetsDir = DEFAULT_ASSE
 module.exports = {
   DEFAULT_ASSETS_DIR,
   XLSX_CONTENT_TYPE,
-  addTemplateCategory,
-  addTemplateRegion,
-  appendTemplateImages,
+  addTemplateCategory: (options) => serializeLibraryWrite(options?.assetsDir, () => addTemplateCategory(options)),
+  addTemplateRegion: (options) => serializeLibraryWrite(options?.assetsDir, () => addTemplateRegion(options)),
+  appendTemplateImages: (options) => serializeLibraryWrite(options?.assetsDir, () => appendTemplateImages(options)),
   createTemplateWorkbookBuffer,
-  importTemplateWorkbook,
+  importTemplateWorkbook: (filePath, options) => serializeLibraryWrite(options?.assetsDir, () => importTemplateWorkbook(filePath, options)),
   publicManifest,
   readTemplateWorkbook,
-  removeTemplateImage
+  removeTemplateImage: (options) => serializeLibraryWrite(options?.assetsDir, () => removeTemplateImage(options))
 };

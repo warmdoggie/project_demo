@@ -729,7 +729,7 @@ html[data-ui="mint"] body .single-conversation-page-head small,
 html[data-ui="mint"] body .mint-idle-hint { display:none !important; }
 html[data-ui="mint"] body .main::before,html[data-ui="mint"] body .main::after { display:none; }
 html[data-ui="mint"] body .main { height:calc(100dvh - 28px); overflow:auto; }
-html[data-ui="mint"] body .single-conversation-shell { height:auto; min-height:0; overflow:visible; }
+html[data-ui="mint"] body .single-conversation-shell { display:grid; height:auto; min-height:0; overflow:visible; }
 html[data-ui="mint"] body .single-conversation-main { height:auto; min-height:0; width:100%; margin:0 auto; overflow:visible; gap:16px; }
 html[data-ui="mint"] body .single-conversation-thread { flex:none; min-height:0; max-height:none; overflow:visible; }
 html[data-ui="mint"] body .single-conversation-thread:empty { display:none; }

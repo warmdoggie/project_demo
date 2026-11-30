@@ -12739,7 +12739,8 @@ body[data-view="singleConversation"] .main { height: calc(100vh - 36px); overflo
 .single-conversation-page-head { margin-bottom: 12px; }
 .single-conversation-shell {
   display: grid;
-  grid-template-columns: minmax(0, 1fr);
+  grid-template-columns: 224px minmax(0, 1fr);
+  gap: 20px;
   min-height: 0;
   overflow: hidden;
   border: 0;
@@ -12747,6 +12748,27 @@ body[data-view="singleConversation"] .main { height: calc(100vh - 36px); overflo
   background: transparent;
   box-shadow: none;
 }
+.single-conversation-search { display: flex; flex-direction: column; align-self: start; min-width: 0; max-height: min(640px, calc(100dvh - 220px)); padding: 16px 0; color: var(--text); }
+.single-conversation-search > label { margin-bottom: 12px; font-size: 13px; font-weight: 600; }
+.single-conversation-search-field { display: flex; flex: none; align-items: center; gap: 8px; padding: 0 10px; border: 1px solid #d4ded8; border-radius: 10px; background: rgba(255, 255, 255, .78); }
+.single-conversation-search-field:focus-within { outline: 2px solid #6d9685; outline-offset: 2px; }
+.single-conversation-search-field svg { flex: none; width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.6; }
+#singleConversationSearchInput { width: 100%; min-width: 0; height: 38px; padding: 0; border: 0; border-radius: 0; outline: none; background: transparent; box-shadow: none; color: inherit; font: inherit; font-size: 12px; }
+#singleConversationSearchInput:focus-visible { outline: none; }
+.single-conversation-search-field input::-webkit-search-cancel-button { display: none; }
+.single-conversation-search-field button, .single-conversation-search-navigation button { flex: none; width: 28px; height: 28px; padding: 0; border: 0; border-radius: 6px; background: transparent; color: inherit; cursor: pointer; }
+.single-conversation-search-navigation { display: flex; flex: none; align-items: center; gap: 2px; margin: 8px 0; }
+.single-conversation-search-navigation small { flex: 1; color: var(--muted); font-size: 11px; }
+.single-conversation-search-navigation button:disabled { opacity: .35; cursor: default; }
+.single-conversation-search button:focus-visible { outline: 2px solid #6d9685; outline-offset: -2px; }
+.single-conversation-search-results { min-height: 0; margin: 0; padding: 0; overflow-y: auto; overscroll-behavior: contain; list-style: none; }
+.single-conversation-search-results button { display: grid; gap: 6px; width: 100%; padding: 12px 10px; border: 0; border-bottom: 1px solid rgba(153, 169, 160, .22); border-radius: 8px; background: transparent; color: inherit; text-align: left; cursor: pointer; }
+.single-conversation-search-results button:hover, .single-conversation-search-navigation button:hover:not(:disabled), .single-conversation-search-field button:hover { background: rgba(224, 238, 231, .7); }
+.single-conversation-search-results button[aria-current="true"] { background: #e0eee7; }
+.single-conversation-search-results small { color: var(--muted); font-size: 11px; }
+.single-conversation-search-results span { font-size: 12px; line-height: 1.7; overflow-wrap: anywhere; }
+.single-conversation-search-results mark { border-radius: 2px; background: #ddd2f2; color: #423454; }
+#singleConversationThread .single-conversation-message.is-search-current > div { outline: 2px solid #779b87; outline-offset: 3px; }
 .single-conversation-setup {
   padding: 22px;
   overflow-y: auto;
@@ -12955,7 +12977,11 @@ body[data-view="singleConversation"] .main { height: calc(100vh - 36px); overflo
   .method-picker:has(.conversation-method) { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
 @media (max-width: 850px) {
-  .single-conversation-shell { grid-template-columns: 1fr; }
+  .single-conversation-shell { grid-template-columns: 1fr; grid-template-rows: auto minmax(0, 1fr); gap: 8px; }
+  .single-conversation-search { max-height: none; padding: 0; }
+  .single-conversation-search > label { margin-bottom: 6px; }
+  .single-conversation-search-navigation { margin: 4px 0; }
+  .single-conversation-search-results { max-height: 124px; }
   .single-conversation-setup { border-right: 0; border-bottom: 1px solid rgba(187, 198, 221, .68); }
   .single-conversation-message { max-width: 92%; }
 }

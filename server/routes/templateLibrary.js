@@ -70,7 +70,7 @@ router.get("/download", async (_req, res, next) => {
   }
 });
 
-router.post("/regions", requireRole("admin"), async (req, res, next) => {
+router.post("/regions", requireRole(["admin", "operator", "designer", "reviewer"]), async (req, res, next) => {
   try {
     const result = await addTemplateRegion({ name: req.body?.name });
     sendSuccess(res, { region: result.manifest.regions.at(-1), regions: result.manifest.regions });
@@ -79,7 +79,7 @@ router.post("/regions", requireRole("admin"), async (req, res, next) => {
   }
 });
 
-router.post("/categories", requireRole("admin"), async (req, res, next) => {
+router.post("/categories", requireRole(["admin", "operator", "designer", "reviewer"]), async (req, res, next) => {
   try {
     const result = await addTemplateCategory({ region: req.body?.region, name: req.body?.name });
     const region = result.manifest.regions.find((item) => item.name === req.body?.region);
@@ -89,7 +89,7 @@ router.post("/categories", requireRole("admin"), async (req, res, next) => {
   }
 });
 
-router.post("/images", requireRole("admin"), uploadImages.array("files", 8), async (req, res, next) => {
+router.post("/images", requireRole(["admin", "operator", "designer", "reviewer"]), uploadImages.array("files", 8), async (req, res, next) => {
   try {
     const files = req.files || [];
     for (const file of files) await validateImageFile(file);
@@ -112,7 +112,7 @@ router.post("/images", requireRole("admin"), uploadImages.array("files", 8), asy
   }
 });
 
-router.delete("/images/:id", requireRole("admin"), async (req, res, next) => {
+router.delete("/images/:id", requireRole(["admin", "operator", "designer", "reviewer"]), async (req, res, next) => {
   try {
     const result = await removeTemplateImage({ id: req.params.id });
     sendSuccess(res, { id: Number(req.params.id), total: result.manifest.total });

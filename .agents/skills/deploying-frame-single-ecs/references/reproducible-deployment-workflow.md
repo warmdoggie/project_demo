@@ -1,16 +1,16 @@
 # Reproducible Single-ECS Deployment Workflow
 
-Use this workflow only for the approved Ubuntu 24.04 ECS that cohosts FRAME and GitLab. The production authority is an exact full lowercase Git SHA, never a branch name, tag alone, or `latest`. Current production is `d04dda31c5c5048c2694b6cb1469cf38b028b98f`; the approved application rollback is `6918f33ad3f9e445b70d97a078d7b7c4efdb876e`.
+Use this workflow only for the approved Ubuntu 24.04 ECS. GitLab formerly shared this host and was retired on 2026-11-17; historical coexistence stages below are not instructions to recreate it. Use the verified image-package path for subsequent delivery without GitLab. The production authority is an exact full lowercase Git SHA, never a branch name, tag alone, or `latest`. Current production is `d8e3e771b25949565b230cbe2f45695bd67eaa44`; the failure recovery target for the approved 2026-11-27 transparency release is `9dc84c6556b5d2dbf259342ccf14f3ee3220c26d`. Future releases or rollbacks still consume their own gates.
 
 Every privileged FRAME deployment action after bootstrap is dispatched through `sudo /usr/local/sbin/frame-operations`; do not run a checkout `deploy/scripts/*`, Compose release command, backup, restore, or ingress-switch script directly. Use the authoritative [production runbook](../../../../docs/operations/frame-production-runbook.md) and [shared-ingress runbook](../../../../docs/operations/frame-gitlab-cohost-runbook.md) for their full, reviewed command blocks.
 
-## Active frontend pilot prerequisite
+## Frontend overlay prerequisite
 
-The 2026-11-16 explicitly approved frontend-package exception is active:
-frontend `35f8e8d41b2f5f5fb5d5d7343012c6d8b7c9a97f` overlays unchanged backend
-`d04dda31c5c5048c2694b6cb1469cf38b028b98f`. Its state and rollback evidence
-are separate under `/var/www/frame-frontend`. The installed backend launcher
-does not know about this overlay.
+The 2026-11-16 explicitly approved frontend-package exception was removed before
+the successful 2026-11-17 full-image trial. After the 2026-11-27 transparency release, both frontend and backend are served by
+`d8e3e771b25949565b230cbe2f45695bd67eaa44`; frontend state is absent.
+Historical recovery evidence remains under `/var/www/frame-frontend`.
+Installed operations 90a9bf84 enforce an overlay guard and a shared release lock.
 
 Before any ordinary full-image release, rollback, ingress finalization or
 operations-snapshot replacement, inspect `/var/www/frame-frontend/state.json`.
@@ -21,6 +21,18 @@ Do not publish a new backend beneath an old frontend or silently overwrite the
 approved frontend Nginx include. A frontend verb and enforced backend-launcher
 guard must be reviewed and installed before this becomes a default workflow.
 The pilot approval does not grant standing exceptions to the root launcher.
+
+The confirmed image-package delivery uses `frame-operations release
+--confirm-mihomo-route-refresh --image-package <root-owned-package>
+<approved-package-sha256> <approved-full-source-sha>` from the installed 90a9bf84
+snapshot. It validates package/OCI identity and capacity, performs the existing
+verified backup, imports without a production build or GitLab fetch, and reuses
+the existing activation, route-readiness and failure-recovery gates. Live assets
+are preserved in `/srv/frame/template-assets`; activation and recovery copy only
+Mint `boot.js` and `theme.css` from the selected image. Retain root-only template
+and UI snapshots, and verify all other asset digests remain unchanged. See the
+ledger for the exact trial artifacts and evidence; this record is not a standing
+approval for a different package or application.
 
 ## Independent approvals
 
@@ -77,7 +89,7 @@ Shared-ingress evidence is path-sensitive in hotfix mode. When the exact diff le
 | 18. Enable timers | Successful first-release acceptance, backup, and restore evidence; Timer/service enablement or disablement gate naming the target ECS, each unit (`frame-backup.timer` and `frame-health.timer`), `enable` action, schedule or service effect, and intended scope. The recurring backup timer separately consumes the OSS mutation gate naming bucket `heci-002`, object scope `frame/backups/postgres/...`, and `PutObject`. Enable and inspect only those units per the production runbook. | Both timers are enabled and show next runs. | Disable only the affected timer under operations approval; preserve its logs and markers. | The Timer/service enablement or disablement gate is absent or mismatched, the recurring OSS mutation gate is absent or mismatched, any prior acceptance/backup/restore gate is incomplete, or either timer is invalid. |
 | 19. Observe | Active timers, Nginx log rotation, notification hook, and health baseline. Use `sudo /usr/local/sbin/frame-operations check` and non-secret service status. | `frame-health` reports `status: ok`; backup freshness is at most 36 hours; certificate has more than 14 days; disk is below warning threshold. | Keep the service baseline and investigate; do not restart unrelated services. | Unhealthy container set, public/loopback health failure, stale/future backup marker, certificate warning, disk warning/critical, or failed notification. |
 | 20. Update release | Exact-SHA release approval naming a new immutable SHA, target ECS environment, and `release` action; clean fetched checkout, validated root snapshot, and verified pre-update backup. The release backup also requires OSS-mutation approval naming bucket `heci-002`, object scope `frame/backups/postgres/...`, and `PutObject`. If Mihomo Stage B is active, separately approve its route refresh and run `sudo /usr/local/sbin/frame-operations release --confirm-mihomo-route-refresh <sha>`; otherwise run without the option. | Exact archive build evidence, healthy matching labels/health, verified backup, and atomically updated release state. With active Stage B, Mihomo restarts after each candidate or recovery app recreation and host/container non-billed APIMart TLS passes before FRAME health. | Release recovers the recorded app/state or stops explicitly; recovery also refreshes the active route; database restore is not part of update rollback. | Missing release/OSS/required route-refresh gate, SHA/archive/label/TLS/health/backup/state mismatch, or destructive schema requirement. |
-| 21. Roll back application | Exact-SHA rollback approval naming immutable SHA `6918f33ad3f9e445b70d97a078d7b7c4efdb876e`, target ECS environment, and `rollback` action; the approved local rollback image exists. If Mihomo Stage B is active, separately approve its route refresh and run `sudo /usr/local/sbin/frame-operations release --confirm-mihomo-route-refresh --rollback 6918f33ad3f9e445b70d97a078d7b7c4efdb876e`; otherwise omit the confirmation option. | Both OCI labels, health, and atomically published state identify the rollback SHA; active Stage B also passes host/container non-billed APIMart TLS. | The release script restores original app version/state on activation failure or stops the app if recovery cannot be proven. | Missing rollback/required route-refresh gate, image absent/unverified, a database restore is implied, or TLS/state/health recovery fails. |
+| 21. Roll back application | Exact-SHA rollback approval naming immutable SHA `d04dda31c5c5048c2694b6cb1469cf38b028b98f`, target ECS environment, and `rollback` action; the approved local rollback image exists. If Mihomo Stage B is active, separately approve its route refresh and run `sudo /usr/local/sbin/frame-operations release --confirm-mihomo-route-refresh --rollback d04dda31c5c5048c2694b6cb1469cf38b028b98f`; otherwise omit the confirmation option. | Both OCI labels, health, and atomically published state identify the rollback SHA; active Stage B also passes host/container non-billed APIMart TLS. | The release script restores original app version/state on activation failure or stops the app if recovery cannot be proven. | Missing rollback/required route-refresh gate, image absent/unverified, a database restore is implied, or TLS/state/health recovery fails. |
 | 22. Clean evidence safely | Completed or stopped stage with a non-secret evidence record. Remove only transient credential helpers, temporary build/restore files, and operator-session secret copies through their owning procedure. | Required root-only evidence, release state, checksums, backups, manifests, logs, and exact ingress rollback directory remain available. | No rollback for deleted transients; never delete authoritative evidence as cleanup. | Cleanup would remove a backup, manifest, release state, rollback directory, root-only evidence, or could expose a secret. |
 
 ## Pre-activation protected-key preflight
